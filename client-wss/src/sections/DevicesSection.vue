@@ -222,11 +222,7 @@ const renaming = computed<RenameTarget | null>(() => {
 	}
 	const device = servers.value.find((server) => server.id === id);
 	if (!device) return null;
-	return {
-		name: device.name,
-		hint: device.server && t('serverRenameHint', { name: device.server.name }),
-		rename: (name) => serverApi.renameServer(device.id, name),
-	};
+	return { name: device.name, rename: (name) => serverApi.renameServer(device.id, name) };
 });
 
 onMounted(async () => {

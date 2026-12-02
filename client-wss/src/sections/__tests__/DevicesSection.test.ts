@@ -170,7 +170,7 @@ describe('DevicesSection on a main', () => {
 		expect(button('Make it the main').disabled).toBe(true);
 	});
 
-	it('renames a linked server, which keeps its own name', async () => {
+	it('renames a linked server', async () => {
 		vi.spyOn(serverApi, 'devices').mockResolvedValue([{ ...laptop, name: 'Work laptop' }]);
 		const rename = vi.spyOn(serverApi, 'renameServer').mockResolvedValue(null);
 		mountPage(Page);
@@ -179,7 +179,6 @@ describe('DevicesSection on a main', () => {
 		labelled('Rename Work laptop').click();
 		await settle();
 		const dialog = document.querySelector('[role="dialog"]') as HTMLElement;
-		expect(dialog.textContent).toContain('The server itself keeps its own name: Laptop.');
 		const input = dialog.querySelector('input') as HTMLInputElement;
 		expect(input.value).toBe('Work laptop');
 		input.value = 'Travel laptop';

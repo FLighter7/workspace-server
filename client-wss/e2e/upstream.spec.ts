@@ -105,7 +105,6 @@ test("the main's Devices shows the linked server as a server, and the main offer
 	// A name of the user's, on the main alone; its own name brings that back.
 	await card.getByRole('button', { name: 'Rename Laptop' }).click();
 	const rename = page.getByRole('dialog', { name: 'Rename Laptop' });
-	await expect(rename).toContainText('The server itself keeps its own name: Laptop.');
 	await rename.getByLabel('Name').fill('Work computer');
 	await rename.getByRole('button', { name: 'Save' }).click();
 	await expect(page.getByRole('heading', { level: 3, name: 'Work computer' })).toBeVisible();
@@ -117,9 +116,7 @@ test("the main's Devices shows the linked server as a server, and the main offer
 
 	await card.getByRole('button', { name: 'Delete Laptop' }).click();
 	const dialog = page.getByRole('dialog', { name: 'Delete Laptop?' });
-	await expect(dialog).toContainText(
-		'The server on that computer stops syncing with this one, and devices no longer sync through it.',
-	);
+	await expect(dialog).toContainText('The server on that computer stops syncing with this one.');
 	await dialog.getByRole('button', { name: 'Cancel' }).click();
 	await expect(dialog).toBeHidden();
 

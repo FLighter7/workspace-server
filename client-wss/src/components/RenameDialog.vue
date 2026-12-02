@@ -22,8 +22,6 @@
 							persistent-counter
 							maxlength="64"
 							:rules="[rules.required]"
-							:hint="target.hint"
-							persistent-hint
 						/>
 					</VDefaultsProvider>
 					<StatusLine :message="message" />
@@ -53,9 +51,8 @@ import StatusLine from './StatusLine.vue';
 
 /**
  * A new name for one of the user's devices ("Alex's phone" instead of the
- * "iPhone" it took from the first app paired on it) or for a linked server,
- * whose own name a hint under the field gives. The name is the server's, so
- * every page of the family shows it.
+ * "iPhone" it took from the first app paired on it) or for a linked server.
+ * The name is the server's, so every page of the family shows it.
  */
 const props = defineProps<{ target: RenameTarget | null }>();
 const open = defineModel<boolean>({ required: true });
