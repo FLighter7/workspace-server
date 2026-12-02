@@ -112,6 +112,7 @@ import { useI18n } from 'vue-i18n';
 import { mdiChevronRight, mdiDeleteOutline, mdiPencilOutline } from '@mdi/js';
 import type { DeviceInfo } from '@/api/types';
 import { deviceKindIcon } from '@/composables/deviceKind';
+import { presenceOf } from '@/composables/presence';
 import { useFormat } from '@/composables/useFormat';
 import DeviceCard from './DeviceCard.vue';
 
@@ -148,12 +149,7 @@ const pairedAt = computed(() =>
 	),
 );
 /** The latest any of its apps was seen. */
-const lastSeen = computed(() =>
-	props.devices.reduce(
-		(latest, d) => (Date.parse(d.lastSeen) > Date.parse(latest) ? d.lastSeen : latest),
-		props.devices[0]?.lastSeen ?? '',
-	),
-);
+const lastSeen = computed(() => presenceOf(props.devices).lastSeen);
 
 /** The Apps tile's name: the device, the number, and how many are connected now. */
 const appsLabel = computed(() => {

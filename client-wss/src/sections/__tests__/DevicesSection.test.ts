@@ -205,7 +205,7 @@ describe('DevicesSection on a main', () => {
 		expect(text()).toContain('Deleted');
 	});
 
-	it('shows each device once, with its apps, by name', async () => {
+	it('shows each device once, with its apps', async () => {
 		vi.spyOn(serverApi, 'devices').mockResolvedValue([laptop, phone, phoneNotes, desk]);
 		mountPage(Page);
 		await settle();
@@ -214,6 +214,28 @@ describe('DevicesSection on a main', () => {
 		expect(labelled("Apps on Alex's phone: 2, connected now: 1")).not.toBeNull();
 		expect(labelled('Apps on Desk: 1')).not.toBeNull();
 		expect(text()).toContain('Connected now');
+	});
+
+	it('lists a device with an app connected first, then the latest seen, not by name', async () => {
+		const zeta = { ...desk, id: 'Zeta000000000001', machine: 'Machine000000003' };
+		vi.spyOn(serverApi, 'machines').mockResolvedValue([
+			{ id: 'Machine000000001', name: "Alex's phone" },
+			{ id: 'Machine000000002', name: 'Desk' },
+			{ id: 'Machine000000003', name: 'Zeta' },
+		]);
+		const away = { ...laptop, id: 'Server0000000002', name: 'Annex', connected: false };
+		vi.spyOn(serverApi, 'devices').mockResolvedValue([
+			away,
+			laptop,
+			// The phone's app seen last is not connected now; its other app, seen earlier, is.
+			{ ...phone, connected: false, lastSeen: '2026-11-12T11:00:00Z' },
+			{ ...phoneNotes, connected: false },
+			{ ...desk, lastSeen: '2026-11-12T08:00:00Z' },
+			{ ...zeta, connected: true, lastSeen: '2026-11-01T10:00:00Z' },
+		]);
+		mountPage(Page);
+		await settle();
+		expect(headings('h3')).toEqual(['Laptop', 'Annex', 'Zeta', "Alex's phone", 'Desk']);
 	});
 
 	it('says when the first app of a device was paired', async () => {

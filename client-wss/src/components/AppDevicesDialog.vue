@@ -163,6 +163,7 @@ import { mdiCellphone, mdiLinkVariantOff, mdiMonitor, mdiTablet } from '@mdi/js'
 import { serverApi } from '@/api/client';
 import type { AppInfo, DeviceInfo } from '@/api/types';
 import { errorMessage, info } from '@/composables/messages';
+import { byPresence } from '@/composables/presence';
 import { ask } from '@/composables/useConfirm';
 import { useFormat } from '@/composables/useFormat';
 import { notify } from '@/composables/useNotify';
@@ -193,12 +194,6 @@ const heading = useTemplateRef<{ $el: HTMLElement }>('heading');
 const removing = ref<string | null>(null);
 /** What the dialog showed as it closed, kept while it fades out. */
 const closing = ref<DeviceInfo[]>([]);
-
-/** The connected ones first, then by when they were last seen, the latest first. */
-function byPresence(a: DeviceInfo, b: DeviceInfo): number {
-	if (a.connected !== b.connected) return a.connected ? -1 : 1;
-	return Date.parse(b.lastSeen) - Date.parse(a.lastSeen);
-}
 
 const sorted = computed(() => [...(props.devices ?? [])].sort(byPresence));
 const shown = computed(() => (open.value ? sorted.value : closing.value));

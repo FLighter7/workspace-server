@@ -2,6 +2,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '@/api/client';
 import { errorKey, errorMessage } from '../messages';
+import { byPresence, presenceOf } from '../presence';
 import { haltedKey, upstreamError } from '../upstream';
 import { formatLeft } from '../usePairingCode';
 import { formatBytes, formatWhen } from '../useFormat';
@@ -130,5 +131,33 @@ describe('formatWhen', () => {
 	it('names the year of another one', () => {
 		expect(formatWhen('2025-11-03T12:00:00Z', 'en', now)).toMatch(/^Nov 3, 2025, \d/);
 		expect(formatWhen('2025-11-03T12:00:00Z', 'ru', now)).toMatch(/^3 нояб\. 2025 г\., \d/);
+	});
+});
+
+describe('byPresence', () => {
+	it('puts the connected first, then the latest seen', () => {
+		const list = [
+			{ id: 'old', connected: false, lastSeen: '2026-11-01T10:00:00Z' },
+			{ id: 'on-old', connected: true, lastSeen: '2026-11-02T10:00:00Z' },
+			{ id: 'new', connected: false, lastSeen: '2026-11-20T10:00:00Z' },
+			{ id: 'on-new', connected: true, lastSeen: '2026-11-21T10:00:00Z' },
+		];
+		expect(list.sort(byPresence).map((d) => d.id)).toEqual(['on-new', 'on-old', 'new', 'old']);
+	});
+});
+
+describe('presenceOf', () => {
+	it('is connected while any pairing is, and last seen when the latest was', () => {
+		expect(
+			presenceOf([
+				{ connected: false, lastSeen: '2026-11-01T10:00:00Z' },
+				{ connected: true, lastSeen: '2026-11-03T10:00:00Z' },
+				{ connected: false, lastSeen: '2026-11-02T10:00:00Z' },
+			]),
+		).toEqual({ connected: true, lastSeen: '2026-11-03T10:00:00Z' });
+		expect(presenceOf([{ connected: false, lastSeen: '2026-11-01T10:00:00Z' }])).toEqual({
+			connected: false,
+			lastSeen: '2026-11-01T10:00:00Z',
+		});
 	});
 });

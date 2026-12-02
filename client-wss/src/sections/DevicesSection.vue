@@ -145,6 +145,7 @@ import type { RenameTarget } from '@/components/renameTarget';
 import ServerCard from '@/components/ServerCard.vue';
 import StatusLine from '@/components/StatusLine.vue';
 import { errorMessage, info, type Message } from '@/composables/messages';
+import { byPresence, type Presence, presenceOf } from '@/composables/presence';
 import { upstreamError } from '@/composables/upstream';
 import { ask } from '@/composables/useConfirm';
 import { usePolling } from '@/composables/usePolling';
@@ -182,11 +183,21 @@ const renameOpen = ref(false);
 /** The device or the linked server being renamed, by id: its copy follows the polls. */
 const renamingId = ref<{ kind: 'machine' | 'server'; id: string } | null>(null);
 
-/** The servers linked to this one: its subordinates. */
-const servers = computed(() => devices.value.filter((device) => device.kind === 'server'));
+/** In the order of the Apps tab's devices, and by name where that ties. */
+function byPresenceThenName(
+	a: Presence & { id: string; name: string },
+	b: Presence & { id: string; name: string },
+): number {
+	return byPresence(a, b) || a.name.localeCompare(b.name) || a.id.localeCompare(b.id);
+}
+
+/** The servers linked to this one, its subordinates: the connected first, then the latest seen. */
+const servers = computed(() =>
+	devices.value.filter((device) => device.kind === 'server').sort(byPresenceThenName),
+);
 
 /** One of the user's devices, with the pairings of the apps on it. */
-interface Card {
+interface Card extends Presence {
 	id: string;
 	name: string;
 	machine: MachineInfo;
@@ -194,8 +205,10 @@ interface Card {
 }
 
 /**
- * The devices of apps by the machine each is paired on, by name. A pairing
- * the server names no machine for stands alone, under its own name.
+ * The devices of apps by the machine each is paired on: those with an app
+ * connected now first, then by when an app on them was last seen, the latest
+ * first. A pairing the server names no machine for stands alone, under its own
+ * name.
  */
 const cards = computed<Card[]>(() => {
 	const byMachine = new Map<string, DeviceInfo[]>();
@@ -207,9 +220,9 @@ const cards = computed<Card[]>(() => {
 	return [...byMachine]
 		.map(([id, list]) => {
 			const name = machines.value.find((m) => m.id === id)?.name ?? list[0].name;
-			return { id, name, machine: { id, name }, devices: list };
+			return { id, name, machine: { id, name }, devices: list, ...presenceOf(list) };
 		})
-		.sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+		.sort(byPresenceThenName);
 });
 
 const listing = computed(() => cards.value.find((card) => card.id === listingId.value) ?? null);
