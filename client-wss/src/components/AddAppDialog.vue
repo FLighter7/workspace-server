@@ -11,7 +11,7 @@
 			<VCardTitle :id="titleId" tag="h2" class="text-wrap">{{ t('addApp') }}</VCardTitle>
 
 			<VForm ref="form" @submit.prevent="add">
-				<VCardText :class="['pt-0', $style.fields]">
+				<VCardText :class="['pt-2', $style.fields]">
 					<VTextField
 						ref="input"
 						v-model="id"
