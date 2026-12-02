@@ -398,9 +398,9 @@ describe('DevicesSection on a main', () => {
 		expect(issue()).toBe(1);
 		// No text of the code: Copy the code puts it on the clipboard.
 		expect(dialog.querySelector('textarea')).toBeNull();
-		// The device's field, compact and outlined, with no hint under it.
+		// The device's field, comfortable and outlined, with no hint under it.
 		expect(
-			dialog.querySelector('.v-select.v-input--density-compact .v-field--variant-outlined'),
+			dialog.querySelector('.v-select.v-input--density-comfortable .v-field--variant-outlined'),
 		).not.toBeNull();
 		expect(dialog.textContent).not.toContain('If another app on this device is paired already');
 		const qr = dialog.querySelector('img') as HTMLImageElement;

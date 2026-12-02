@@ -48,7 +48,7 @@
 			class="mb-4"
 			:model-value="code.machine"
 			variant="outlined"
-			density="compact"
+			density="comfortable"
 			hide-details
 			@update:model-value="newCode"
 		/>
