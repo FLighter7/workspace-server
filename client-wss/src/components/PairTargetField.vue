@@ -1,27 +1,7 @@
-<style lang="scss" module>
-.field {
-	max-width: 24rem;
-
-	// Vuetify sets the hint's lines as tall as its letters, and the box under the
-	// field hides what overflows it: the last of the hint's three lines lost its
-	// descenders.
-	:global(.v-messages__message) {
-		line-height: 1.25;
-	}
-}
-</style>
-
 <template>
-	<!-- With no device paired yet there is nothing to choose: the code is for a new one. -->
-	<VSelect
-		v-if="machines.length"
-		v-model="target"
-		:class="[$style.field, 'mb-4']"
-		:label="t('device')"
-		:items="items"
-		:hint="t('pairForHint')"
-		persistent-hint
-	/>
+	<!-- With no device paired yet there is nothing to choose: the code is for a new one.
+	     How it looks (its width, variant, density, a hint) is the caller's, by its attributes. -->
+	<VSelect v-if="machines.length" v-model="target" :label="t('device')" :items="items" />
 </template>
 
 <script setup lang="ts">

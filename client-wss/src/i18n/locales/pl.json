@@ -88,7 +88,6 @@
 	"pair": "Sparuj",
 	"close": "Zamknij",
 	"pairIntro": "Na urządzeniu otwórz ustawienia synchronizacji aplikacji i zeskanuj ten kod albo wklej jego tekst.",
-	"pairRules": "Kod działa dla jednego urządzenia przez 10 minut. Nowy kod unieważnia poprzedni.",
 	"newCode": "Nowy kod",
 	"qrAlt": "Kod parowania jako kod QR",
 	"codeText": "Kod jako tekst",

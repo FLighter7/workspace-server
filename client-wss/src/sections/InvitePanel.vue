@@ -1,3 +1,16 @@
+<style lang="scss" module>
+.field {
+	max-width: 24rem;
+
+	// Vuetify sets the hint's lines as tall as its letters, and the box under the
+	// field hides what overflows it: the last of the hint's three lines lost its
+	// descenders.
+	:global(.v-messages__message) {
+		line-height: 1.25;
+	}
+}
+</style>
+
 <template>
 	<div>
 		<p class="mb-2">
@@ -8,7 +21,13 @@
 			</I18nT>
 		</p>
 		<p class="text-medium-emphasis mb-4">{{ t('inviteRules') }}</p>
-		<PairTargetField :model-value="invitedCode.state.machine" @update:model-value="newCode" />
+		<PairTargetField
+			:class="[$style.field, 'mb-4']"
+			:model-value="invitedCode.state.machine"
+			:hint="t('pairForHint')"
+			persistent-hint
+			@update:model-value="newCode"
+		/>
 		<div :class="s.actions">
 			<VBtn color="primary" variant="flat" @click="newCode()">{{ t('newCode') }}</VBtn>
 		</div>

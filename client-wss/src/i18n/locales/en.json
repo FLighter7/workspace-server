@@ -88,7 +88,6 @@
 	"pair": "Pair",
 	"close": "Close",
 	"pairIntro": "On the device, open the app's sync settings and scan this code, or paste its text.",
-	"pairRules": "A code works for one device, for 10 minutes. A new code cancels the previous one.",
 	"newCode": "New code",
 	"qrAlt": "The pairing code as a QR code",
 	"codeText": "The code as text",

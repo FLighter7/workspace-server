@@ -10,7 +10,7 @@ export interface PairingCodeState {
 	expiresAt: number;
 	/** Whole seconds left. */
 	left: number;
-	/** The code on screen ran out; shown until a new one arrives. */
+	/** The code on screen ran out and was not renewed; shown until a new one arrives. */
 	expired: boolean;
 	/**
 	 * The machine the code is for: the device that pairs with it joins that
@@ -33,6 +33,14 @@ export interface PairingCode {
 	valid: () => boolean;
 	/** Forgets the code on screen, so that opening its dialog again issues a new one. */
 	drop: () => void;
+	/**
+	 * What replaces a code that runs out on screen: called instead of hiding it,
+	 * which leaves it there until the new one arrives, so the QR code does not go
+	 * blank; a request that fails hides it then. Null, the default, hides it at
+	 * once. A code that arrives run out is hidden either way, so a clock out of
+	 * step cannot ask again and again.
+	 */
+	renewWith: (renew: (() => void) | null) => void;
 }
 
 /**
@@ -54,6 +62,9 @@ export function createPairingCode(request: (machine: string) => Promise<Pairing>
 	let issuing: string | null = null;
 	/** The machine asked for while another was in flight. */
 	let next: string | null = null;
+	let renewal: (() => void) | null = null;
+
+	const valid = (): boolean => state.expiresAt > Date.now();
 
 	function hide(): void {
 		clearInterval(countdown);
@@ -62,12 +73,18 @@ export function createPairingCode(request: (machine: string) => Promise<Pairing>
 		state.left = 0;
 	}
 
-	function tick(): void {
+	function expire(): void {
+		hide();
+		state.expired = true;
+	}
+
+	/** Counts down; at zero, renews a code that has been on screen, or hides it. */
+	function tick(onScreen: boolean): void {
 		state.left = Math.max(0, Math.ceil((state.expiresAt - Date.now()) / 1000));
-		if (state.left === 0) {
-			hide();
-			state.expired = true;
-		}
+		if (state.left > 0) return;
+		clearInterval(countdown);
+		if (onScreen && renewal) renewal();
+		else expire();
 	}
 
 	async function issue(machine = state.machine): Promise<void> {
@@ -84,11 +101,13 @@ export function createPairingCode(request: (machine: string) => Promise<Pairing>
 			state.expired = false;
 			state.machine = machine;
 			clearInterval(countdown);
-			countdown = setInterval(tick, 1000);
-			tick();
+			countdown = setInterval(() => tick(true), 1000);
+			tick(false);
 		} catch (error) {
 			// The error is said; whatever was asked meanwhile is asked again by hand.
 			next = null;
+			// A code that ran out stays on screen only until its renewal arrives.
+			if (state.qr && !valid()) expire();
 			throw error;
 		} finally {
 			issuing = null;
@@ -103,13 +122,16 @@ export function createPairingCode(request: (machine: string) => Promise<Pairing>
 	return {
 		state,
 		issue,
-		valid: () => state.expiresAt > Date.now(),
+		valid,
 		drop() {
 			state.expiresAt = 0;
 			state.expired = false;
 			state.machine = '';
 			next = null;
 			hide();
+		},
+		renewWith(renew) {
+			renewal = renew;
 		},
 	};
 }

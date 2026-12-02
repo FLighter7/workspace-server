@@ -43,9 +43,15 @@
 <template>
 	<div ref="panel">
 		<!-- The dialog's text drops its first child's margin; the panel's first is its own. -->
-		<p class="mt-0 mb-2">{{ t('pairIntro') }}</p>
-		<p class="text-medium-emphasis mb-4">{{ t('pairRules') }}</p>
-		<PairTargetField :model-value="code.machine" @update:model-value="newCode" />
+		<p class="mt-0 mb-4">{{ t('pairIntro') }}</p>
+		<PairTargetField
+			class="mb-4"
+			:model-value="code.machine"
+			variant="outlined"
+			density="compact"
+			hide-details
+			@update:model-value="newCode"
+		/>
 
 		<div :class="$style.code">
 			<template v-if="code.qr">
@@ -60,7 +66,7 @@
 				<VBtn
 					:class="$style.button"
 					color="primary"
-					variant="flat"
+					variant="tonal"
 					:prepend-icon="mdiContentCopy"
 					@click="copy"
 				>
@@ -71,7 +77,7 @@
 			<VBtn
 				:class="$style.button"
 				color="primary"
-				variant="tonal"
+				variant="flat"
 				:prepend-icon="mdiRefresh"
 				@click="newCode()"
 			>
@@ -116,7 +122,7 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, ref, useTemplateRef } from 'vue';
+import { onBeforeUnmount, onMounted, ref, useTemplateRef } from 'vue';
 import { I18nT, useI18n } from 'vue-i18n';
 import { mdiContentCopy, mdiRefresh } from '@mdi/js';
 import { serverApi } from '@/api/client';
@@ -164,11 +170,14 @@ async function copy(): Promise<void> {
 }
 
 // Opening the dialog issues a code unless the one on screen is still valid,
-// so opening it again does not revoke it. An expired code is replaced only on
-// opening again or by the New code button, never by itself.
+// so opening it again does not revoke it. While it is open, a code that runs
+// out is replaced by itself, the QR code staying on screen meanwhile; a closed
+// dialog's code just runs out.
 onMounted(() => {
+	ownCode.renewWith(() => void newCode());
 	if (!ownCode.valid()) void newCode();
 });
+onBeforeUnmount(() => ownCode.renewWith(null));
 
 async function loadRefusals(): Promise<void> {
 	try {

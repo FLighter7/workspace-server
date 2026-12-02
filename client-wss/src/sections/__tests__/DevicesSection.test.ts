@@ -107,6 +107,7 @@ const labelled = (label: string, within: ParentNode = document): HTMLButtonEleme
 	within.querySelector(`button[aria-label="${label}"]`) as HTMLButtonElement;
 
 afterEach(() => {
+	vi.useRealTimers();
 	vi.restoreAllMocks();
 	invitedCode.drop();
 	ownCode.drop();
@@ -374,29 +375,34 @@ describe('DevicesSection on a main', () => {
 		expect(labelled('Delete Laptop')).not.toBeNull();
 	});
 
-	/** Opens Pair a device on a code that expires in `ms`. */
-	async function openPair(ms: number): Promise<{ dialog: HTMLElement; issue: () => number }> {
-		const issue = vi.spyOn(serverApi, 'issuePairing').mockResolvedValue({
+	/** Opens Pair a device, whose codes each last 10 minutes from when they are issued. */
+	async function openPair() {
+		const spy = vi.spyOn(serverApi, 'issuePairing').mockImplementation(async () => ({
 			code: 'wsrv1.own-code',
-			expiresAt: new Date(Date.now() + ms).toISOString(),
-			qr: 'data:image/png;base64,iVBORw0KGgo=',
-		});
+			expiresAt: new Date(Date.now() + 600_000).toISOString(),
+			qr: `data:image/png;base64,${spy.mock.calls.length}`,
+		}));
 		vi.spyOn(serverApi, 'refusals').mockResolvedValue([]);
 		mountPage(Page);
 		await settle();
 		button('Pair').click();
 		await settle();
 		const dialog = document.querySelector('[role="dialog"]') as HTMLElement;
-		return { dialog, issue: () => issue.mock.calls.length };
+		return { dialog, spy, issue: () => spy.mock.calls.length };
 	}
 
 	it('pairs a device in a dialog: the time left over the QR code, the buttons under it', async () => {
 		const writeText = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue();
-		const { dialog, issue } = await openPair(600_000);
+		const { dialog, issue } = await openPair();
 		expect(dialog.querySelector('h2')?.textContent?.trim()).toBe('Pair a device');
 		expect(issue()).toBe(1);
 		// No text of the code: Copy the code puts it on the clipboard.
 		expect(dialog.querySelector('textarea')).toBeNull();
+		// The device's field, compact and outlined, with no hint under it.
+		expect(
+			dialog.querySelector('.v-select.v-input--density-compact .v-field--variant-outlined'),
+		).not.toBeNull();
+		expect(dialog.textContent).not.toContain('If another app on this device is paired already');
 		const qr = dialog.querySelector('img') as HTMLImageElement;
 		expect(qr.alt).toBe('The pairing code as a QR code');
 		expect(
@@ -427,14 +433,31 @@ describe('DevicesSection on a main', () => {
 		expect(issue()).toBe(2);
 	});
 
-	it('says that the code ran out, in place of its QR code, and offers a new one', async () => {
-		const { dialog, issue } = await openPair(-1000);
-		expect(dialog.querySelector('img')).toBeNull();
-		expect(button('Copy the code', dialog)).toBeUndefined();
-		expect(dialog.textContent).toContain('The code has expired. Press “Get a new code”.');
-		button('Get a new code', dialog).click();
+	it('renews the code by itself as it runs out, and says so when it cannot', async () => {
+		vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] });
+		const { dialog, spy, issue } = await openPair();
+		const qr = (): string | undefined =>
+			dialog.querySelector('img')?.getAttribute('src') ?? undefined;
+		expect(qr()).toBe('data:image/png;base64,1');
+
+		vi.advanceTimersByTime(600_000);
 		await settle();
 		expect(issue()).toBe(2);
+		expect(qr()).toBe('data:image/png;base64,2');
+		expect(dialog.textContent).toContain('Valid for 10:00');
+		expect(dialog.textContent).not.toContain('The code has expired.');
+
+		// Renewing failed: the code that ran out leaves, and the error is said.
+		spy.mockRejectedValueOnce(new ApiError('network', ''));
+		vi.advanceTimersByTime(600_000);
+		await settle();
+		expect(qr()).toBeUndefined();
+		expect(button('Copy the code', dialog)).toBeUndefined();
+		expect(dialog.textContent).toContain('The code has expired. Press “Get a new code”.');
+		expect(dialog.textContent).toContain('Connection to the server failed.');
+		button('Get a new code', dialog).click();
+		await settle();
+		expect(qr()).toBe('data:image/png;base64,4');
 	});
 });
 
@@ -478,6 +501,8 @@ describe('DevicesSection on a subordinate', () => {
 		expect(dialog.textContent).toContain('This is a pairing code of the main server, Desk.');
 		expect(dialog.querySelector('img')?.getAttribute('alt')).toBe('The pairing code as a QR code');
 		expect(dialog.querySelector('textarea')?.value).toBe('wsrv1.main-code');
+		// Its device's field keeps the hint the Pair a device dialog leaves out.
+		expect(dialog.textContent).toContain('If another app on this device is paired already');
 	});
 
 	it('says that only a reachable main issues a code', async () => {
