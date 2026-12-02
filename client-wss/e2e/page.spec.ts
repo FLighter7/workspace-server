@@ -141,7 +141,11 @@ test('the pairing dialog on Devices shows a code with its QR and countdown', asy
 	const box = await dialog.locator('.v-card').boundingBox();
 	expect(box?.width).toBeLessThanOrEqual(560);
 	await dialog.getByRole('button', { name: 'Copy the code' }).click();
-	await expect(dialog.getByText('Copied.')).toBeVisible();
+	// The button says so for a while, then offers to copy again.
+	await expect(dialog.getByRole('button', { name: 'Copied', exact: true })).toBeVisible();
+	await expect(dialog.getByRole('button', { name: 'Copy the code' })).toBeVisible({
+		timeout: 5000,
+	});
 	expect(await page.evaluate(() => navigator.clipboard.readText())).toMatch(/^wsrv1\./);
 
 	await dialog.getByRole('button', { name: 'Close' }).click();

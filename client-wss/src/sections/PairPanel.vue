@@ -68,10 +68,10 @@
 					:class="$style.button"
 					color="primary"
 					variant="tonal"
-					:prepend-icon="mdiContentCopy"
+					:prepend-icon="copied ? mdiCheck : mdiContentCopy"
 					@click="copy"
 				>
-					{{ t('copyCode') }}
+					{{ t(copied ? 'codeCopied' : 'copyCode') }}
 				</VBtn>
 			</template>
 			<p v-else-if="code.expired" :class="$style.expired">{{ t('pairExpired') }}</p>
@@ -85,6 +85,8 @@
 				{{ t('getNewCode') }}
 			</VBtn>
 		</div>
+		<!-- The button shows that the code was copied; a screen reader hears it here. -->
+		<p role="status" class="d-sr-only">{{ copied ? t('copied') : '' }}</p>
 		<StatusLine :class="$style.status" :message="message" />
 
 		<div v-if="refusals.length">
@@ -123,9 +125,9 @@
 </template>
 
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref, useTemplateRef } from 'vue';
+import { onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue';
 import { I18nT, useI18n } from 'vue-i18n';
-import { mdiContentCopy, mdiRefresh } from '@mdi/js';
+import { mdiCheck, mdiContentCopy, mdiRefresh } from '@mdi/js';
 import { serverApi } from '@/api/client';
 import { validAppId } from '@/api/ids';
 import type { Refusal } from '@/api/types';
@@ -159,15 +161,35 @@ async function newCode(machine?: string): Promise<void> {
 	message.value = null;
 }
 
-/** The code's text, which the panel no longer shows, to paste on the device. */
+/** How long Copy the code shows a check mark and "Copied" after a copy. */
+const COPIED_MS = 3000;
+/** The code was copied just now: its button says so. */
+const copied = ref(false);
+let copiedTimer: ReturnType<typeof setTimeout> | undefined;
+
+function showCopied(on: boolean): void {
+	clearTimeout(copiedTimer);
+	copied.value = on;
+	if (on) copiedTimer = setTimeout(() => (copied.value = false), COPIED_MS);
+}
+
+// A new code is not the one copied.
+watch(
+	() => code.text,
+	() => showCopied(false),
+);
+
+/** The code's text, which the panel does not show, to paste on the device. */
 async function copy(): Promise<void> {
 	try {
 		await navigator.clipboard.writeText(code.text);
 	} catch {
+		showCopied(false);
 		message.value = { key: 'copyCodeFailed', error: true };
 		return;
 	}
-	message.value = info('copied');
+	message.value = null;
+	showCopied(true);
 }
 
 // Opening the dialog issues a code unless the one on screen is still valid,
@@ -178,7 +200,10 @@ onMounted(() => {
 	ownCode.renewWith(() => void newCode());
 	if (!ownCode.valid()) void newCode();
 });
-onBeforeUnmount(() => ownCode.renewWith(null));
+onBeforeUnmount(() => {
+	ownCode.renewWith(null);
+	clearTimeout(copiedTimer);
+});
 
 async function loadRefusals(): Promise<void> {
 	try {

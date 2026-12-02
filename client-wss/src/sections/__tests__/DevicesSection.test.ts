@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { flushPromises } from '@vue/test-utils';
 import { defineComponent, h } from 'vue';
 import { ApiError, serverApi } from '@/api/client';
 import type { DeviceInfo, UpstreamStatus } from '@/api/types';
@@ -378,7 +379,7 @@ describe('DevicesSection on a main', () => {
 	/** Opens Pair a device, whose codes each last 10 minutes from when they are issued. */
 	async function openPair() {
 		const spy = vi.spyOn(serverApi, 'issuePairing').mockImplementation(async () => ({
-			code: 'wsrv1.own-code',
+			code: `wsrv1.own-code-${spy.mock.calls.length}`,
 			expiresAt: new Date(Date.now() + 600_000).toISOString(),
 			qr: `data:image/png;base64,${spy.mock.calls.length}`,
 		}));
@@ -417,10 +418,33 @@ describe('DevicesSection on a main', () => {
 			'Get a new code',
 		]);
 
+		// Copied: the button says so with a check mark for 3 seconds, and a
+		// screen reader hears it; no line under the buttons.
+		vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
 		button('Copy the code', dialog).click();
-		await settle();
-		expect(writeText).toHaveBeenCalledWith('wsrv1.own-code');
-		expect(dialog.textContent).toContain('Copied.');
+		await flushPromises();
+		expect(writeText).toHaveBeenCalledWith('wsrv1.own-code-1');
+		expect(button('Copy the code', dialog)).toBeUndefined();
+		expect(button('Copied', dialog)).toBeDefined();
+		const said = (): string[] =>
+			[...dialog.querySelectorAll('[role="status"]')].map((e) => e.textContent?.trim() ?? '');
+		expect(said()).toEqual(['Copied.', '']);
+		vi.advanceTimersByTime(2999);
+		await flushPromises();
+		expect(button('Copied', dialog)).toBeDefined();
+		vi.advanceTimersByTime(1);
+		await flushPromises();
+		expect(button('Copy the code', dialog)).toBeDefined();
+		expect(said()).toEqual(['', '']);
+
+		// A new code is not the one copied.
+		button('Copy the code', dialog).click();
+		await flushPromises();
+		button('Get a new code', dialog).click();
+		await flushPromises();
+		expect(issue()).toBe(2);
+		expect(button('Copy the code', dialog)).toBeDefined();
+		vi.useRealTimers();
 
 		writeText.mockRejectedValueOnce(new DOMException('denied', 'NotAllowedError'));
 		button('Copy the code', dialog).click();
@@ -431,7 +455,7 @@ describe('DevicesSection on a main', () => {
 
 		button('Get a new code', dialog).click();
 		await settle();
-		expect(issue()).toBe(2);
+		expect(issue()).toBe(3);
 	});
 
 	it('renews the code by itself as it runs out, and says so when it cannot', async () => {

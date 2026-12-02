@@ -97,6 +97,7 @@
 	"expiresIn": "Valid for {time}",
 	"expired": "The code has expired. Press “New code”.",
 	"copyCode": "Copy the code",
+	"codeCopied": "Copied",
 	"getNewCode": "Get a new code",
 	"copyCodeFailed": "Could not copy the code. Try again, or scan the QR code.",
 	"pairExpired": "The code has expired. Press “Get a new code”.",
