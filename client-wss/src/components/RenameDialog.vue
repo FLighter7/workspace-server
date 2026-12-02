@@ -12,7 +12,7 @@
 					</I18nT>
 				</VCardTitle>
 
-				<VCardText class="pt-0">
+				<VCardText class="pt-2">
 					<!-- The counter is always shown, so it never slides in, not even with the dialog. -->
 					<VDefaultsProvider :defaults="{ VCounter: { transition: false } }">
 						<VTextField
