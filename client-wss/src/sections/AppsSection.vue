@@ -22,7 +22,6 @@
 		>
 			{{ t('add') }}
 		</VBtn>
-		<p v-if="followsMain" class="text-medium-emphasis mb-4">{{ t('quotaFollowsMain') }}</p>
 		<StatusLine :message="appsMessage" />
 		<p v-if="loaded && apps.length === 0" class="text-medium-emphasis">{{ t('noApps') }}</p>
 
@@ -83,10 +82,10 @@ import { rescueFocus } from '@/composables/useReturnFocus';
 import s from '@/styles/section.module.scss';
 
 /**
- * The Add button, where the main sets quotas a line saying so, and the apps
- * this server serves, nothing else (no total over the cards). One card each (AppCard): its files, the space they take of its
- * quota, its folder, and what needs the user (a divergence
- * to choose on a device, a sync the quota holds). This section does what the
+ * The Add button and the apps this server serves, nothing else (no total over
+ * the cards). One card each (AppCard): its files, the space they take of its
+ * quota, its folder, and what needs the user (a divergence to choose on a
+ * device, a sync the quota holds). This section does what the
  * cards ask: changing the quota (a card turns Change off for an app a
  * subordinate follows its main for: the main sets that one), opening the
  * folder, listing the app's devices (to remove one), deleting the app, and
@@ -128,11 +127,9 @@ const listingDevices = computed(() =>
  * (AppInfo.followsMain); an app only it serves is its own.
  */
 const linked = computed(() => upstream.value?.linked === true);
-/** Some app's quota is the main's: said once, over the cards, whose Change is off for it. */
-const followsMain = computed(() => apps.value.some((app) => app.followsMain));
 
 /**
- * The apps, and the link, for what Add says. The link is read on its own:
+ * The apps, and the link, for the add form's hint. The link is read on its own:
  * a failure there leaves the list as it comes. An error shown by an earlier
  * poll goes once the server answers again.
  */

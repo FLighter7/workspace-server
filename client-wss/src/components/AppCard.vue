@@ -295,9 +295,7 @@ const devicesLabel = computed(() => {
  * Why Change is off, for an app whose quota the main sets (on a subordinate):
  * its tooltip, and its description for a screen reader.
  */
-const followsMainHint = computed(() =>
-	props.app.followsMain ? t('quotaFollowsMainHint') : undefined,
-);
+const followsMainHint = computed(() => (props.app.followsMain ? t('quotaFollowsMain') : undefined));
 
 const hasMarks = computed(
 	() =>

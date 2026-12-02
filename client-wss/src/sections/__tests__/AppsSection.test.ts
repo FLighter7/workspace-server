@@ -578,7 +578,7 @@ describe('AppsSection on a subordinate', () => {
 		upstream.mockResolvedValue(asSubordinate);
 	});
 
-	it('turns Change off for an app the main lists, with a tooltip, and says once where to change it', async () => {
+	it('turns Change off for an app the main lists, its tooltip saying where to change it', async () => {
 		const mail = { ...todo, id: 'mail', name: 'Mail', followsMain: true };
 		apps.mockResolvedValue([{ ...todo, followsMain: true }, mail, notes]);
 		mountPage(AppsSection);
@@ -590,12 +590,8 @@ describe('AppsSection on a subordinate', () => {
 		expect(change?.parentElement?.getAttribute('title')).toBe(hint);
 		expect(folderButton('Todo')).not.toBeNull();
 		expect(byLabel('Change the quota of Mail')?.disabled).toBe(true);
-		// Said once for every such app, right after the Add button, and in no card.
-		expect(byLabel('Add an app')?.nextElementSibling?.textContent).toBe(
-			'Maximum data sizes can be changed on this same page on the main server.',
-		);
-		expect(text().split('Maximum data sizes')).toHaveLength(2);
-		expect(card('Todo').textContent).not.toContain(hint);
+		// The tooltip alone says where: no line on the page.
+		expect(text()).not.toContain(hint);
 		// An app only this server serves is its own.
 		const own = byLabel('Change the quota of Notes');
 		expect(own?.disabled).toBe(false);
@@ -606,13 +602,6 @@ describe('AppsSection on a subordinate', () => {
 		expect(text()).toContain(
 			"If the main server serves an app with this ID too, the main's quota replaces it.",
 		);
-	});
-
-	it('says nothing about the main while every app is its own', async () => {
-		mountPage(AppsSection);
-		await settle();
-		expect(card('Todo')).toBeTruthy();
-		expect(text()).not.toContain('Maximum data sizes');
 	});
 
 	it('names the main it diverged from, and a sync the quota holds', async () => {
