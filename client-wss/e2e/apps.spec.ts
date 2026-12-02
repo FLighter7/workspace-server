@@ -183,7 +183,13 @@ test("the quota is changed on the main's page, and the laptop follows it, read-o
 	await expect(laptop.getByText(note)).toBeVisible();
 	await expect(subCard).not.toContainText(note);
 	await laptop.screenshot({ path: join(SHOTS, 'apps-linked.png') });
-	await expect(subCard.getByRole('button', { name: /Change the quota/ })).toHaveCount(0);
+	// Change is there but off, and hovering it says so too.
+	const hint = "The maximum storage size can be changed on the main server's page.";
+	const subChange = subCard.getByRole('button', { name: 'Change the quota of Todo' });
+	await expect(subChange).toBeDisabled();
+	await expect(subChange).toHaveAccessibleDescription(hint);
+	await expect(subCard.locator(`[title="${hint}"]`)).toHaveCount(1);
+	await expect(subCard).not.toContainText(hint);
 	// A new app takes a quota of its own, until the main serves it too.
 	await laptop.getByRole('button', { name: 'Add an app' }).click();
 	await expect(laptop.getByLabel('Maximum size', { exact: true })).toHaveValue('50');

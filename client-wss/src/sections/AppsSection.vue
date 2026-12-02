@@ -87,9 +87,10 @@ import s from '@/styles/section.module.scss';
  * this server serves, nothing else (no total over the cards). One card each (AppCard): its files, the space they take of its
  * quota, its folder, and what needs the user (a divergence
  * to choose on a device, a sync the quota holds). This section does what the
- * cards ask: changing the quota (not for an app a subordinate follows its main
- * for: the main sets that one), opening the folder, listing the app's devices
- * (to remove one), deleting the app, and adding one. The list is polled while the section is shown, so the marks
+ * cards ask: changing the quota (a card turns Change off for an app a
+ * subordinate follows its main for: the main sets that one), opening the
+ * folder, listing the app's devices (to remove one), deleting the app, and
+ * adding one. The list is polled while the section is shown, so the marks
  * come and go by themselves.
  */
 const { t } = useI18n();
@@ -127,7 +128,7 @@ const listingDevices = computed(() =>
  * (AppInfo.followsMain); an app only it serves is its own.
  */
 const linked = computed(() => upstream.value?.linked === true);
-/** Some app's quota is the main's: said once, over the cards, which offer no Change for it. */
+/** Some app's quota is the main's: said once, over the cards, whose Change is off for it. */
 const followsMain = computed(() => apps.value.some((app) => app.followsMain));
 
 /**

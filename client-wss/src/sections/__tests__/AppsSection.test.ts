@@ -578,21 +578,28 @@ describe('AppsSection on a subordinate', () => {
 		upstream.mockResolvedValue(asSubordinate);
 	});
 
-	it('shows the quota of an app the main lists without changing it, and says once where to', async () => {
+	it('turns Change off for an app the main lists, with a tooltip, and says once where to change it', async () => {
 		const mail = { ...todo, id: 'mail', name: 'Mail', followsMain: true };
 		apps.mockResolvedValue([{ ...todo, followsMain: true }, mail, notes]);
 		mountPage(AppsSection);
 		await settle();
-		expect(byLabel('Change the quota of Todo')).toBeNull();
+		const hint = "The maximum storage size can be changed on the main server's page.";
+		const change = byLabel('Change the quota of Todo');
+		expect(change?.disabled).toBe(true);
+		expect(change?.getAttribute('aria-description')).toBe(hint);
+		expect(change?.parentElement?.getAttribute('title')).toBe(hint);
 		expect(folderButton('Todo')).not.toBeNull();
-		expect(byLabel('Change the quota of Mail')).toBeNull();
+		expect(byLabel('Change the quota of Mail')?.disabled).toBe(true);
 		// Said once for every such app, right after the Add button, and in no card.
 		expect(byLabel('Add an app')?.nextElementSibling?.textContent).toBe(
 			'Maximum data sizes can be changed on this same page on the main server.',
 		);
 		expect(text().split('Maximum data sizes')).toHaveLength(2);
+		expect(card('Todo').textContent).not.toContain(hint);
 		// An app only this server serves is its own.
-		expect(byLabel('Change the quota of Notes')).not.toBeNull();
+		const own = byLabel('Change the quota of Notes');
+		expect(own?.disabled).toBe(false);
+		expect(own?.parentElement?.hasAttribute('title')).toBe(false);
 		// A new app takes a quota, which the main's replaces if it serves the app too.
 		await openAddDialog();
 		expect([...document.querySelectorAll('form input')]).toHaveLength(3);
