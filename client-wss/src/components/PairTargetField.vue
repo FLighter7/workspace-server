@@ -1,6 +1,13 @@
 <style lang="scss" module>
 .field {
 	max-width: 24rem;
+
+	// Vuetify sets the hint's lines as tall as its letters, and the box under the
+	// field hides what overflows it: the last of the hint's three lines lost its
+	// descenders.
+	:global(.v-messages__message) {
+		line-height: 1.25;
+	}
 }
 </style>
 

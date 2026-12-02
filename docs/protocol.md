@@ -48,7 +48,7 @@ The **pairing code** is `wsrv1.` followed by the base64url encoding, without pad
 - `o`: the UDP port.
 - `h`: the server's `.local` name first, then its current LAN IPv4 addresses.
 - The code carries no token. The device receives its token in `paired` and keeps it. The server stores only its SHA-256.
-- The page shows the code as a QR code and as text with a Copy button.
+- The page shows the code as a QR code, with a button that copies its text.
 
 ### The `.local` name
 

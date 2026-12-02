@@ -124,7 +124,9 @@ test('an app is added and deleted', async ({ browser }) => {
 test('the pairing dialog on Devices shows a code with its QR and countdown', async ({
 	browser,
 }) => {
-	const page = await openPage(browser, '#devices');
+	const page = await openPage(browser, '#devices', {
+		permissions: ['clipboard-read', 'clipboard-write'],
+	});
 
 	const open = page.getByRole('button', { name: 'Pair a device' });
 	await open.click();
@@ -135,7 +137,12 @@ test('the pairing dialog on Devices shows a code with its QR and countdown', asy
 	await expect(qr).toBeVisible();
 	expect(await qr.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
 	await expect(dialog.getByText(/Valid for \d+:\d\d/)).toBeVisible();
-	await expect(dialog.getByLabel('The code as text')).not.toHaveValue('');
+	// A dialog, not the whole window: the code in its middle, the buttons under it.
+	const box = await dialog.locator('.v-card').boundingBox();
+	expect(box?.width).toBeLessThanOrEqual(560);
+	await dialog.getByRole('button', { name: 'Copy the code' }).click();
+	await expect(dialog.getByText('Copied.')).toBeVisible();
+	expect(await page.evaluate(() => navigator.clipboard.readText())).toMatch(/^wsrv1\./);
 
 	await dialog.getByRole('button', { name: 'Close' }).click();
 	await expect(dialog).toBeHidden();
@@ -234,14 +241,16 @@ test('Devices shows each device once, with its apps, and pairs another app on on
 	// a code for it.
 	await page.getByRole('button', { name: 'Pair a device' }).click();
 	const pair = page.getByRole('dialog', { name: 'Pair a device' });
-	await expect(pair.getByLabel('The code as text')).not.toHaveValue('');
+	const qr = pair.getByRole('img', { name: 'The pairing code as a QR code' });
+	await expect(qr).toBeVisible();
+	const first = await qr.getAttribute('src');
 	const issued = page.waitForRequest(
 		(r) => r.url().endsWith('/api/pairing') && r.method() === 'POST',
 	);
 	await pair.locator('.v-select .v-field').click();
 	await page.getByRole('option', { name: "Alex's phone" }).click();
 	expect((await issued).postDataJSON()).toEqual({ machine: 'Machine00000001' });
-	await expect(pair.getByLabel('The code as text')).not.toHaveValue('');
+	await expect(qr).not.toHaveAttribute('src', first ?? '');
 	await page.screenshot({ path: join(shots, 'pair-dialog.png') });
 	await pair.getByRole('button', { name: 'Close' }).click();
 	await expect(pair).toBeHidden();

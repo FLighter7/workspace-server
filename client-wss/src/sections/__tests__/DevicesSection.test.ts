@@ -373,6 +373,69 @@ describe('DevicesSection on a main', () => {
 		expect(labelled('Rename Laptop')).toBeNull();
 		expect(labelled('Delete Laptop')).not.toBeNull();
 	});
+
+	/** Opens Pair a device on a code that expires in `ms`. */
+	async function openPair(ms: number): Promise<{ dialog: HTMLElement; issue: () => number }> {
+		const issue = vi.spyOn(serverApi, 'issuePairing').mockResolvedValue({
+			code: 'wsrv1.own-code',
+			expiresAt: new Date(Date.now() + ms).toISOString(),
+			qr: 'data:image/png;base64,iVBORw0KGgo=',
+		});
+		vi.spyOn(serverApi, 'refusals').mockResolvedValue([]);
+		mountPage(Page);
+		await settle();
+		button('Pair').click();
+		await settle();
+		const dialog = document.querySelector('[role="dialog"]') as HTMLElement;
+		return { dialog, issue: () => issue.mock.calls.length };
+	}
+
+	it('pairs a device in a dialog: the time left over the QR code, the buttons under it', async () => {
+		const writeText = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue();
+		const { dialog, issue } = await openPair(600_000);
+		expect(dialog.querySelector('h2')?.textContent?.trim()).toBe('Pair a device');
+		expect(issue()).toBe(1);
+		// No text of the code: Copy the code puts it on the clipboard.
+		expect(dialog.querySelector('textarea')).toBeNull();
+		const qr = dialog.querySelector('img') as HTMLImageElement;
+		expect(qr.alt).toBe('The pairing code as a QR code');
+		expect(
+			[...(qr.parentElement as HTMLElement).children].map((e) =>
+				e === qr ? 'QR' : e.textContent?.trim(),
+			),
+		).toEqual([
+			expect.stringMatching(/^Valid for \d+:\d\d$/),
+			'QR',
+			'Copy the code',
+			'Get a new code',
+		]);
+
+		button('Copy the code', dialog).click();
+		await settle();
+		expect(writeText).toHaveBeenCalledWith('wsrv1.own-code');
+		expect(dialog.textContent).toContain('Copied.');
+
+		writeText.mockRejectedValueOnce(new DOMException('denied', 'NotAllowedError'));
+		button('Copy the code', dialog).click();
+		await settle();
+		expect(dialog.textContent).toContain(
+			'Could not copy the code. Try again, or scan the QR code.',
+		);
+
+		button('Get a new code', dialog).click();
+		await settle();
+		expect(issue()).toBe(2);
+	});
+
+	it('says that the code ran out, in place of its QR code, and offers a new one', async () => {
+		const { dialog, issue } = await openPair(-1000);
+		expect(dialog.querySelector('img')).toBeNull();
+		expect(button('Copy the code', dialog)).toBeUndefined();
+		expect(dialog.textContent).toContain('The code has expired. Press “Get a new code”.');
+		button('Get a new code', dialog).click();
+		await settle();
+		expect(issue()).toBe(2);
+	});
 });
 
 describe('DevicesSection on a subordinate', () => {

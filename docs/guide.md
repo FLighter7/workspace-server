@@ -128,13 +128,13 @@ On the first start the server creates its folder and an entry for the `todo` app
 
 ## Pairing a device
 
-1. On the web page, open **Devices** and press **Pair a device**. It shows a pairing code as a QR code and as text with a Copy button. If another app on the same device is paired already, choose that device under **Device** first: the page then shows the device once, with both apps. The server cannot tell this by itself.
+1. On the web page, open **Devices** and press **Pair a device**. It shows a pairing code as a QR code, with **Copy the code** under it, to paste the code instead. If another app on the same device is paired already, choose that device under **Device** first: the page then shows the device once, with both apps. The server cannot tell this by itself.
 2. In the app on your device, open its sync settings, and scan the QR code or paste the text.
 3. The device connects and is paired. From now on it syncs by itself whenever the app is open and the server is reachable.
 
 **About the code:**
 
-- A code works for **one device** and for **10 minutes**. "New code" makes a fresh one and cancels the old one.
+- A code works for **one device** and for **10 minutes**. "Get a new code" makes a fresh one and cancels the old one.
 - There is no "confirm" button: having the code proves you were at the server's screen.
 - The code contains no password for later. The device gets its own access key during pairing, and the server keeps only a hash of it.
 
@@ -291,7 +291,7 @@ To run a second, separate server, or one on other ports for one run:
   - `server.log` in the server folder says which addresses the server listens on.
 - **"another workspace-server is already using …":** a server is already running on that folder, but not on the port in its settings. Stop it, or open its page at the port you gave it.
 - **The window closes at once:** a server is probably running already, and its page opened in the browser. Otherwise run the file from a terminal to see the message.
-- **The pairing code expired:** press "New code".
+- **The pairing code expired:** press "Get a new code" ("New code" when pairing the laptop's browser).
 - **The app says the server does not know it:** the Pair a device window offers to add the app. Add it, then pair again.
 - **The web page does not open:** check that the server is running. If you changed the HTTP port, use the new one. `server.log` names the page's address.
 
