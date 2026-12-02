@@ -17,12 +17,6 @@
 		margin: 0;
 	}
 }
-
-// Smaller than the heading's text. A button's size does not reach its icon, which keeps
-// 1.5em of a font size the button's size class does not set.
-.info :global(.v-icon) {
-	font-size: 0.9375rem;
-}
 </style>
 
 <template>
@@ -70,8 +64,8 @@
 			<div :class="[s.subtitle, $style.title]">
 				<h2 class="text-title-large">{{ t('serversTitle') }}</h2>
 				<VBtn
-					:class="['text-medium-emphasis', $style.info]"
-					:icon="mdiInformationOutline"
+					class="text-medium-emphasis"
+					icon
 					variant="text"
 					size="small"
 					density="comfortable"
@@ -79,7 +73,9 @@
 					:aria-label="t('serversInfo')"
 					aria-haspopup="dialog"
 					@click="infoOpen = true"
-				/>
+				>
+					<VIcon :icon="mdiInformationOutline" size="small" />
+				</VBtn>
 			</div>
 			<ul :class="s.cards">
 				<ServerCard
