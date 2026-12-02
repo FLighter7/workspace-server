@@ -17,6 +17,11 @@
 		margin: 0;
 	}
 }
+
+// Centred on the line, the icon sits above the letters; this lowers it to them.
+.info {
+	top: 2px;
+}
 </style>
 
 <template>
@@ -64,7 +69,7 @@
 			<div :class="[s.subtitle, $style.title]">
 				<h2 class="text-title-large">{{ t('serversTitle') }}</h2>
 				<VBtn
-					class="text-medium-emphasis"
+					:class="['text-medium-emphasis', $style.info]"
 					icon
 					variant="text"
 					size="small"
