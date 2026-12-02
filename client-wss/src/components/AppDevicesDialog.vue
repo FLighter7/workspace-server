@@ -117,7 +117,7 @@
 						</span>
 						<div>
 							<h3 :class="['text-title-small', $style.name]">
-								<bdi>{{ device.name }}</bdi>
+								<bdi>{{ deviceLabel(device, machines) }}</bdi>
 							</h3>
 							<p :class="['text-body-small', 'text-medium-emphasis', $style.meta]">
 								{{ t('pairedAt') }} {{ format.when(device.pairedAt) }}
@@ -141,7 +141,7 @@
 							density="comfortable"
 							:disabled="removing !== null"
 							:title="t('disconnect')"
-							:aria-label="t('disconnectLabel', { name: device.name })"
+							:aria-label="t('disconnectLabel', { name: deviceLabel(device, machines) })"
 							@click="remove(device)"
 						/>
 					</li>
@@ -161,7 +161,8 @@ import { computed, ref, useId, useTemplateRef, watch } from 'vue';
 import { I18nT, useI18n } from 'vue-i18n';
 import { mdiCellphone, mdiLinkVariantOff, mdiMonitor, mdiTablet } from '@mdi/js';
 import { serverApi } from '@/api/client';
-import type { AppInfo, DeviceInfo } from '@/api/types';
+import type { AppInfo, DeviceInfo, MachineInfo } from '@/api/types';
+import { deviceLabel } from '@/composables/deviceKind';
 import { errorMessage, info } from '@/composables/messages';
 import { byPresence } from '@/composables/presence';
 import { ask } from '@/composables/useConfirm';
@@ -182,6 +183,8 @@ const props = defineProps<{
 	app: AppInfo | null;
 	/** The app's devices; null until the server has listed them. */
 	devices: DeviceInfo[] | null;
+	/** The names the user gave the devices, each before its pairing's own. */
+	machines: readonly MachineInfo[];
 }>();
 const open = defineModel<boolean>({ required: true });
 const emit = defineEmits<{ removed: [id: string] }>();
@@ -228,7 +231,7 @@ function focusTitle(): void {
 async function remove(device: DeviceInfo): Promise<void> {
 	const question = {
 		title: 'disconnectTitle',
-		name: device.name,
+		name: deviceLabel(device, props.machines),
 		text: 'removeText',
 		ok: 'disconnect',
 	} as const;

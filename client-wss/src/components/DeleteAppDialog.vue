@@ -39,7 +39,8 @@
 						<FactItem :label="t('deleteDevices')">
 							<template v-if="devices.length">
 								<template v-for="(device, i) in devices" :key="device.id"
-									><template v-if="i > 0">, </template><bdi>{{ device.name }}</bdi></template
+									><template v-if="i > 0">, </template
+									><bdi>{{ deviceLabel(device, machines) }}</bdi></template
 								>
 							</template>
 							<template v-else>{{ t('none') }}</template>
@@ -100,7 +101,8 @@ import { ref, useId, useTemplateRef, watch } from 'vue';
 import { I18nT, useI18n } from 'vue-i18n';
 import { mdiFolderOpenOutline } from '@mdi/js';
 import { serverApi } from '@/api/client';
-import type { AppInfo, DeviceInfo } from '@/api/types';
+import type { AppInfo, DeviceInfo, MachineInfo } from '@/api/types';
+import { deviceLabel } from '@/composables/deviceKind';
 import { errorMessage, type Message } from '@/composables/messages';
 import { useFormat } from '@/composables/useFormat';
 import { notify } from '@/composables/useNotify';
@@ -113,6 +115,8 @@ const props = defineProps<{
 	app: AppInfo | null;
 	/** The app's devices, which go with it. */
 	devices: readonly DeviceInfo[];
+	/** The names the user gave the devices, each before its pairing's own. */
+	machines: readonly MachineInfo[];
 }>();
 const open = defineModel<boolean>({ required: true });
 const emit = defineEmits<{ deleted: [] }>();

@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '@/api/client';
 import { errorKey, errorMessage } from '../messages';
-import { browserName } from '../deviceKind';
+import { browserName, deviceLabel } from '../deviceKind';
 import { byPresence, presenceOf } from '../presence';
 import { haltedKey, upstreamError } from '../upstream';
 import { formatLeft } from '../usePairingCode';
@@ -175,5 +175,35 @@ describe('browserName', () => {
 		['MacBook Chrome', 'MacBook Chrome'],
 	])('%s is %s', (name, want) => {
 		expect(browserName(name)).toBe(want);
+	});
+});
+
+describe('deviceLabel', () => {
+	const machines = [
+		{ id: 'M1', name: 'Виндовс' },
+		{ id: 'M2', name: 'Windows' },
+		{ id: 'M3', name: 'Device Browser' },
+	];
+	const pairing = (name: string, machine?: string) => ({
+		id: 'P',
+		app: 'todo',
+		name,
+		machine,
+		pairedAt: '2026-11-01T10:00:00Z',
+		lastSeen: '2026-11-01T10:00:00Z',
+		connected: false,
+	});
+
+	it.each([
+		// Renamed: the device's name, then the pairing's.
+		['Windows Chrome', 'M1', 'Виндовс (Windows Chrome)'],
+		// The server's name for a new device, of the start of its pairing's: nothing to add.
+		['Windows Chrome', 'M2', 'Windows Chrome'],
+		['Device Browser', 'M3', 'Device Browser'],
+		// A device the server does not name.
+		['Windows Chrome', 'M9', 'Windows Chrome'],
+		['Windows Chrome', undefined, 'Windows Chrome'],
+	])('%s on %s is %s', (name, machine, want) => {
+		expect(deviceLabel(pairing(name, machine), machines)).toBe(want);
 	});
 });

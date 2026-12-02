@@ -92,6 +92,7 @@ beforeEach(() => {
 	upstream = vi.spyOn(serverApi, 'upstream').mockResolvedValue(asMain);
 	vi.spyOn(serverApi, 'status').mockResolvedValue({ dataFree: null } as never);
 	vi.spyOn(serverApi, 'devices').mockResolvedValue(todoDevices);
+	vi.spyOn(serverApi, 'machines').mockResolvedValue([]);
 });
 
 afterEach(() => {
@@ -203,6 +204,34 @@ describe('AppsSection on a main', () => {
 		expect(byLabel('Disconnect Laptop')?.getAttribute('title')).toBe('Disconnect');
 		// The linked server is no app's device.
 		expect(dialog().textContent).not.toContain('Laptop server');
+	});
+
+	it('names a device renamed on the Devices page before the name its pairing gave itself', async () => {
+		vi.spyOn(serverApi, 'devices').mockResolvedValue([
+			{ ...todoDevices[0], name: 'Windows Chrome', machine: 'Machine000000001' },
+			// Still called what the server named it after its pairing: nothing to add.
+			{ ...todoDevices[1], name: 'iPhone Safari (PWA)', machine: 'Machine000000002' },
+		]);
+		vi.spyOn(serverApi, 'machines').mockResolvedValue([
+			{ id: 'Machine000000001', name: 'Desk' },
+			{ id: 'Machine000000002', name: 'iPhone' },
+		]);
+		mountPage(AppsSection);
+		await settle();
+		byLabel('Devices of Todo: 2, connected now: 1')?.click();
+		await settle();
+		const names = [...dialog().querySelectorAll('h3')].map((h) => h.textContent?.trim());
+		expect(names).toEqual(['Desk (Windows Chrome)', 'iPhone Safari (PWA)']);
+		expect(byLabel('Disconnect Desk (Windows Chrome)')).not.toBeNull();
+		// And so does the question before the app is deleted, in its list of what it disconnects.
+		byLabel('Delete Todo')?.click();
+		await settle();
+		const disconnected = [...document.querySelectorAll('dt')].find(
+			(dt) => dt.textContent?.trim() === 'To be disconnected',
+		);
+		expect(disconnected?.nextElementSibling?.textContent?.trim()).toBe(
+			'Desk (Windows Chrome), iPhone Safari (PWA)',
+		);
 	});
 
 	it('lists the connected devices first, then the latest seen first', async () => {

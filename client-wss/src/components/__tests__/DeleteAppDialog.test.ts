@@ -27,6 +27,7 @@ function open() {
 	return mountPage(DeleteAppDialog, {
 		modelValue: true,
 		app,
+		machines: [],
 		devices: [
 			{
 				id: 'd1',

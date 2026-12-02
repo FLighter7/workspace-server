@@ -50,6 +50,7 @@
 			v-model="deleteOpen"
 			:app="deleting"
 			:devices="deletingDevices"
+			:machines="machines"
 			@deleted="onDeleted"
 		/>
 		<QuotaDialog v-model="quotaOpen" :app="editing" @saved="onQuotaSaved" />
@@ -57,6 +58,7 @@
 			v-model="devicesOpen"
 			:app="listing"
 			:devices="listingDevices"
+			:machines="machines"
 			@removed="onDeviceRemoved"
 		/>
 	</section>
@@ -67,7 +69,7 @@ import { computed, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { mdiPlus } from '@mdi/js';
 import { serverApi } from '@/api/client';
-import type { AppInfo, DeviceInfo, UpstreamStatus } from '@/api/types';
+import type { AppInfo, DeviceInfo, MachineInfo, UpstreamStatus } from '@/api/types';
 import AddAppDialog from '@/components/AddAppDialog.vue';
 import AppCard from '@/components/AppCard.vue';
 import AppDevicesDialog from '@/components/AppDevicesDialog.vue';
@@ -114,6 +116,8 @@ const opening = ref<string | null>(null);
 
 /** The devices of apps, polled with them; null until the server has listed them. */
 const devices = ref<DeviceInfo[] | null>(null);
+/** The names the user gave the devices, which the Devices page renames. */
+const machines = ref<MachineInfo[]>([]);
 const devicesOpen = ref(false);
 /** The app whose devices the dialog lists, by id: its copy follows the polls. */
 const listingId = ref<string | null>(null);
@@ -160,11 +164,21 @@ async function loadUpstream(): Promise<void> {
  * apps says what matters.
  */
 async function loadDevices(): Promise<void> {
+	void loadMachines();
 	const read = ++devicesRead;
 	try {
 		const list = (await serverApi.devices()).filter((d) => d.kind !== 'server');
 		// A read begun before a removal may still list the removed device.
 		if (read === devicesRead) devices.value = list;
+	} catch {
+		// The next poll tries again.
+	}
+}
+
+/** The devices' names; a failure keeps the last, or shows each pairing's own name. */
+async function loadMachines(): Promise<void> {
+	try {
+		machines.value = await serverApi.machines();
 	} catch {
 		// The next poll tries again.
 	}
