@@ -11,18 +11,21 @@
 
 			<VForm ref="form" @submit.prevent="save">
 				<VCardText class="pt-0">
-					<VTextField
-						ref="input"
-						v-model="name"
-						:label="t('machineName')"
-						autocomplete="off"
-						:counter="64"
-						persistent-counter
-						maxlength="64"
-						:rules="[rules.required]"
-						:hint="target.hint"
-						persistent-hint
-					/>
+					<!-- The counter is always shown, so it never slides in, not even with the dialog. -->
+					<VDefaultsProvider :defaults="{ VCounter: { transition: false } }">
+						<VTextField
+							ref="input"
+							v-model="name"
+							:label="t('machineName')"
+							autocomplete="off"
+							:counter="64"
+							persistent-counter
+							maxlength="64"
+							:rules="[rules.required]"
+							:hint="target.hint"
+							persistent-hint
+						/>
+					</VDefaultsProvider>
 					<StatusLine :message="message" />
 				</VCardText>
 
