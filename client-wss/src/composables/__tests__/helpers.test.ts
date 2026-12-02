@@ -2,6 +2,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '@/api/client';
 import { errorKey, errorMessage } from '../messages';
+import { browserName } from '../deviceKind';
 import { byPresence, presenceOf } from '../presence';
 import { haltedKey, upstreamError } from '../upstream';
 import { formatLeft } from '../usePairingCode';
@@ -159,5 +160,20 @@ describe('presenceOf', () => {
 			connected: false,
 			lastSeen: '2026-11-01T10:00:00Z',
 		});
+	});
+});
+
+describe('browserName', () => {
+	it.each([
+		['Mac Chrome', 'Chrome'],
+		['iPhone Safari (PWA)', 'Safari (PWA)'],
+		['Windows Edge', 'Edge'],
+		['Device Browser', 'Browser'],
+		// A name an app gave otherwise is kept whole.
+		["Alex's laptop", "Alex's laptop"],
+		['iPhone', 'iPhone'],
+		['MacBook Chrome', 'MacBook Chrome'],
+	])('%s is %s', (name, want) => {
+		expect(browserName(name)).toBe(want);
 	});
 });

@@ -265,7 +265,9 @@ describe('DevicesSection on a main', () => {
 		// No linked servers: no Devices heading; the card's name is an h2, as the dialog's title.
 		expect(headings('h2')).toEqual(["Alex's phone", "Apps on Alex's phone"]);
 		expect(headings('h3')).toEqual(['Todo', 'notes']);
-		expect(dialog.textContent).toContain('iPhone Safari (PWA)');
+		// The browser alone: the dialog names the device already.
+		expect(dialog.textContent).toContain('Safari (PWA) · Paired');
+		expect(dialog.textContent).not.toContain('iPhone Safari');
 		labelled('Move notes to another device', dialog).click();
 		await settle();
 		const item = [...document.querySelectorAll('.v-list-item')].find(

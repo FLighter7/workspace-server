@@ -108,7 +108,7 @@
 								<bdi>{{ appName(device.app) }}</bdi>
 							</h3>
 							<p :class="['text-body-small', 'text-medium-emphasis', $style.meta]">
-								<bdi>{{ device.name }}</bdi> · {{ t('pairedAt') }}
+								<bdi>{{ browserName(device.name) }}</bdi> · {{ t('pairedAt') }}
 								{{ format.when(device.pairedAt) }}
 							</p>
 						</div>
@@ -177,6 +177,7 @@ import { I18nT, useI18n } from 'vue-i18n';
 import { mdiLinkVariantOff, mdiSwapHorizontal } from '@mdi/js';
 import { serverApi } from '@/api/client';
 import type { AppInfo, DeviceInfo, MachineInfo } from '@/api/types';
+import { browserName } from '@/composables/deviceKind';
 import { errorMessage, info } from '@/composables/messages';
 import { byPresence } from '@/composables/presence';
 import { ask } from '@/composables/useConfirm';
