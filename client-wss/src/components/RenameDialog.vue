@@ -1,15 +1,17 @@
 <template>
 	<VDialog v-model="open" max-width="560" :aria-labelledby="titleId" @after-enter="focusInput">
-		<VCard v-if="target" variant="elevated">
-			<VCardTitle :id="titleId" tag="h2" class="text-wrap">
-				<I18nT keypath="renameTitle" scope="global">
-					<template #name>
-						<bdi>{{ target.name }}</bdi>
-					</template>
-				</I18nT>
-			</VCardTitle>
+		<!-- The form around the card, not in it: Vuetify gives a dialog card's parts its room
+		     only as the card's own children. -->
+		<VForm v-if="target" ref="form" @submit.prevent="save">
+			<VCard variant="elevated">
+				<VCardTitle :id="titleId" tag="h2" class="text-wrap">
+					<I18nT keypath="renameTitle" scope="global">
+						<template #name>
+							<bdi>{{ target.name }}</bdi>
+						</template>
+					</I18nT>
+				</VCardTitle>
 
-			<VForm ref="form" @submit.prevent="save">
 				<VCardText class="pt-0">
 					<!-- The counter is always shown, so it never slides in, not even with the dialog. -->
 					<VDefaultsProvider :defaults="{ VCounter: { transition: false } }">
@@ -34,8 +36,8 @@
 						{{ t('save') }}
 					</VBtn>
 				</VCardActions>
-			</VForm>
-		</VCard>
+			</VCard>
+		</VForm>
 	</VDialog>
 </template>
 
