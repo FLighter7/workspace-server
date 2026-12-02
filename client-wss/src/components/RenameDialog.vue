@@ -17,6 +17,7 @@
 						:label="t('machineName')"
 						autocomplete="off"
 						:counter="64"
+						persistent-counter
 						maxlength="64"
 						:rules="[rules.required]"
 						:hint="target.hint"
