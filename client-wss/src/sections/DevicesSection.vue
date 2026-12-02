@@ -18,9 +18,10 @@
 	}
 }
 
-// Taller than the heading's line, which keeps its height.
-.info {
-	margin-block: -0.5rem;
+// Smaller than the heading's text. A button's size does not reach its icon, which keeps
+// 1.5em of a font size the button's size class does not set.
+.info :global(.v-icon) {
+	font-size: 0.9375rem;
 }
 </style>
 
@@ -72,6 +73,7 @@
 					:class="['text-medium-emphasis', $style.info]"
 					:icon="mdiInformationOutline"
 					variant="text"
+					size="small"
 					density="comfortable"
 					:title="t('serversInfo')"
 					:aria-label="t('serversInfo')"
