@@ -46,6 +46,7 @@
 		<p class="mt-0 mb-4">{{ t('pairIntro') }}</p>
 		<PairTargetField
 			class="mb-4"
+			:label="t('deviceGroup')"
 			:model-value="code.machine"
 			variant="outlined"
 			density="comfortable"

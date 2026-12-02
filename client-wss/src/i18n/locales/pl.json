@@ -106,6 +106,7 @@
 	"when": "Kiedy",
 	"addIt": "Dodać ją?",
 	"addedRetry": "Dodano. Teraz sparuj urządzenie ponownie.",
+	"deviceGroup": "Grupa urządzeń",
 	"newMachine": "Nowe urządzenie",
 	"pairForHint": "Jeśli na tym urządzeniu sparowano już inną aplikację, wybierz je: strona pokaże wtedy urządzenie raz, ze wszystkimi aplikacjami.",
 	"machineAppsTitle": "Aplikacje urządzenia {name}",

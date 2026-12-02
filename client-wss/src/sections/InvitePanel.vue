@@ -23,6 +23,7 @@
 		<p class="text-medium-emphasis mb-4">{{ t('inviteRules') }}</p>
 		<PairTargetField
 			:class="[$style.field, 'mb-4']"
+			:label="t('device')"
 			:model-value="invitedCode.state.machine"
 			:hint="t('pairForHint')"
 			persistent-hint

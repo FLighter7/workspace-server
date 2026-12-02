@@ -106,6 +106,7 @@
 	"when": "When",
 	"addIt": "Add it?",
 	"addedRetry": "Added. Now pair the device again.",
+	"deviceGroup": "Device group",
 	"newMachine": "A new device",
 	"pairForHint": "If another app on this device is paired already, choose it: the page then shows the device once, with all its apps.",
 	"machineAppsTitle": "Apps on {name}",

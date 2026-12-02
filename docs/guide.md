@@ -128,7 +128,7 @@ On the first start the server creates its folder and an entry for the `todo` app
 
 ## Pairing a device
 
-1. On the web page, open **Devices** and press **Pair a device**. It shows a pairing code as a QR code, with **Copy the code** under it, to paste the code instead. If another app on the same device is paired already, choose that device under **Device** first: the page then shows the device once, with both apps. The server cannot tell this by itself.
+1. On the web page, open **Devices** and press **Pair a device**. It shows a pairing code as a QR code, with **Copy the code** under it, to paste the code instead. If another app on the same device is paired already, choose that device under **Device group** first: the page then shows the device once, with both apps. The server cannot tell this by itself.
 2. In the app on your device, open its sync settings, and scan the QR code or paste the text.
 3. The device connects and is paired. From now on it syncs by itself whenever the app is open and the server is reachable.
 
@@ -157,7 +157,7 @@ Linking deletes nothing by itself. If both servers already hold an app's data an
 
 ### Pairing the laptop's browser
 
-Devices pair only with the main, the laptop's own browser too. On the laptop's page, press **Pair this computer's browser** (under Devices, or under Server → Upstream server). The laptop asks the main for a pairing code and shows it as a QR code and as text with a Copy button; paste it into the app's sync settings in the browser. If another app in it is paired already, choose the laptop under **Device**, as on the main's page. This needs the main to be reachable. As with any new code, the one on the main's page stops working.
+Devices pair only with the main, the laptop's own browser too. On the laptop's page, press **Pair this computer's browser** (under Devices, or under Server → Upstream server). The laptop asks the main for a pairing code and shows it as a QR code and as text with a Copy button; paste it into the app's sync settings in the browser. If another app in it is paired already, choose the laptop under **Device** (**Device group** on the main's page). This needs the main to be reachable. As with any new code, the one on the main's page stops working.
 
 ### At home and away
 

@@ -399,9 +399,10 @@ describe('DevicesSection on a main', () => {
 		// No text of the code: Copy the code puts it on the clipboard.
 		expect(dialog.querySelector('textarea')).toBeNull();
 		// The device's field, comfortable and outlined, with no hint under it.
-		expect(
-			dialog.querySelector('.v-select.v-input--density-comfortable .v-field--variant-outlined'),
-		).not.toBeNull();
+		const field = dialog.querySelector(
+			'.v-select.v-input--density-comfortable .v-field--variant-outlined',
+		) as HTMLElement;
+		expect(field.querySelector('label')?.textContent?.trim()).toBe('Device group');
 		expect(dialog.textContent).not.toContain('If another app on this device is paired already');
 		const qr = dialog.querySelector('img') as HTMLImageElement;
 		expect(qr.alt).toBe('The pairing code as a QR code');
@@ -501,7 +502,8 @@ describe('DevicesSection on a subordinate', () => {
 		expect(dialog.textContent).toContain('This is a pairing code of the main server, Desk.');
 		expect(dialog.querySelector('img')?.getAttribute('alt')).toBe('The pairing code as a QR code');
 		expect(dialog.querySelector('textarea')?.value).toBe('wsrv1.main-code');
-		// Its device's field keeps the hint the Pair a device dialog leaves out.
+		// Its device's field keeps its label, and the hint the Pair a device dialog leaves out.
+		expect(dialog.querySelector('.v-select label')?.textContent?.trim()).toBe('Device');
 		expect(dialog.textContent).toContain('If another app on this device is paired already');
 	});
 

@@ -1,7 +1,8 @@
 <template>
 	<!-- With no device paired yet there is nothing to choose: the code is for a new one.
-	     How it looks (its width, variant, density, a hint) is the caller's, by its attributes. -->
-	<VSelect v-if="machines.length" v-model="target" :label="t('device')" :items="items" />
+	     Its label, and how it looks (its width, variant, density, a hint), are the caller's,
+	     by its attributes. -->
+	<VSelect v-if="machines.length" v-model="target" :items="items" />
 </template>
 
 <script setup lang="ts">
