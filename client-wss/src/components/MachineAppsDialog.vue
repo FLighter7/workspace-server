@@ -132,7 +132,7 @@
 										variant="text"
 										density="comfortable"
 										:disabled="busy !== null"
-										:title="t('moveLabel', { name: appName(device.app) })"
+										:title="t('moveAppTitle')"
 										:aria-label="t('moveLabel', { name: appName(device.app) })"
 									/>
 								</template>
@@ -277,7 +277,7 @@ async function remove(device: DeviceInfo): Promise<void> {
 	const question = {
 		title: 'disconnectTitle',
 		name,
-		text: 'removeText',
+		text: 'disconnectAppText',
 		ok: 'disconnect',
 	} as const;
 	if (!(await ask(question))) return;

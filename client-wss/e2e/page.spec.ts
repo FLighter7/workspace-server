@@ -216,7 +216,7 @@ test('Devices shows each device once, with its apps, and pairs another app on on
 	await expect(dialog.getByRole('listitem')).toHaveCount(2);
 	await expect(dialog.getByRole('listitem').first()).toContainText('Todo');
 	await page.screenshot({ path: join(shots, 'apps-dialog.png') });
-	await dialog.getByRole('button', { name: 'Move notes to another device' }).click();
+	await dialog.getByRole('button', { name: 'Group notes with another device' }).click();
 	await page.locator('.v-overlay--active .v-list-item', { hasText: 'Windows' }).click();
 	await expect(page.locator('.v-snackbar').getByRole('status')).toHaveText('Moved.');
 	await expect(dialog.getByRole('listitem')).toHaveCount(1);

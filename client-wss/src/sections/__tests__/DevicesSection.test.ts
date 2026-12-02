@@ -268,7 +268,10 @@ describe('DevicesSection on a main', () => {
 		// The browser alone: the dialog names the device already.
 		expect(dialog.textContent).toContain('Safari (PWA) · Paired');
 		expect(dialog.textContent).not.toContain('iPhone Safari');
-		labelled('Move notes to another device', dialog).click();
+		// The tooltip without the app, which its tile names; the name for a screen reader with it.
+		const group = labelled('Group notes with another device', dialog);
+		expect(group.title).toBe('Group with another device');
+		group.click();
 		await settle();
 		const item = [...document.querySelectorAll('.v-list-item')].find(
 			(e) => e.textContent?.trim() === 'A device of its own',
@@ -277,6 +280,25 @@ describe('DevicesSection on a main', () => {
 		await settle();
 		expect(move).toHaveBeenCalledWith('Phone00000000002', '');
 		expect(noticeState.current?.key).toBe('moved');
+	});
+
+	it('disconnects an app of a device after a question that names the app', async () => {
+		vi.spyOn(serverApi, 'devices').mockResolvedValue([phone, phoneNotes]);
+		const remove = vi.spyOn(serverApi, 'removeDevice').mockResolvedValue(null);
+		mountPage(Page);
+		await settle();
+		labelled("Apps on Alex's phone: 2, connected now: 1").click();
+		await settle();
+		labelled('Disconnect notes').click();
+		await settle();
+		const question = [...document.querySelectorAll('[role="dialog"]')].find((d) =>
+			d.textContent?.includes('Disconnect notes?'),
+		) as HTMLElement;
+		expect(question.textContent).toContain('The app loses access.');
+		button('Disconnect', question).click();
+		await settle();
+		expect(remove).toHaveBeenCalledWith('Phone00000000002');
+		expect(noticeState.current?.key).toBe('disconnected');
 	});
 
 	it('deletes a device with all its apps after a question, and says so', async () => {
