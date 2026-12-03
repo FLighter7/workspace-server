@@ -39,7 +39,7 @@ test('every section opens from the header, and the CSP blocks nothing', async ({
 	await expect(page.getByRole('heading', { level: 1, name: 'Server' })).toBeVisible();
 	await expect(page.getByText('Server ID')).toBeVisible();
 	await expect(page.getByText('Devices can connect')).toBeVisible();
-	await expect(page.getByText(/^\d+ · after a change, every device pairs again$/)).toBeVisible();
+	await expect(page.getByText(/^\d+ · after a change, devices must pair again$/)).toBeVisible();
 
 	await expect(nav(page).getByRole('link')).toHaveText(['Server', 'Devices', 'Apps']);
 	for (const [link, heading] of [

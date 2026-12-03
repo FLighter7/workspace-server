@@ -135,7 +135,9 @@ describe('ServerSection: the settings', () => {
 		mountPage(Page);
 		await settle();
 		expect(text()).toContain('Home — shown on devices');
-		expect(text()).toContain('47800 · after a change, every device pairs again');
+		expect(text()).toContain('Device sync port');
+		expect(text()).toContain('47800 · after a change, devices must pair again');
+		expect(text()).toContain('Port of this page');
 		expect(text()).toContain('47801');
 		// The free space on a line of its own, under the path.
 		const lines = [...document.querySelectorAll('p')].map((p) => p.textContent?.trim());
@@ -163,7 +165,7 @@ describe('ServerSection: the settings', () => {
 		const setConfig = vi.spyOn(serverApi, 'setConfig');
 		mountPage(Page);
 		await settle();
-		await change('Change the HTTP port', '47801');
+		await change('Change the port of this page', '47801');
 		expect(setConfig).not.toHaveBeenCalled();
 		expect(dialogCount()).toBe(0);
 	});
@@ -172,12 +174,15 @@ describe('ServerSection: the settings', () => {
 		const setConfig = vi.spyOn(serverApi, 'setConfig').mockResolvedValue(null);
 		mountPage(Page);
 		await settle();
-		await change('Change the UDP port', '47900');
+		await change('Change the sync port', '47900');
 		expect(dialog().textContent).toContain('Change the UDP port?');
 		await press('Cancel', dialog());
 		expect(setConfig).not.toHaveBeenCalled();
-		// The setting's dialog stays, to try again.
-		expect(dialog().textContent).toContain('Change the UDP port');
+		// The setting's dialog stays, to try again: titled by the setting's plain name, its field
+		// by the technical one, and its hint says what the port is for.
+		expect(dialog().textContent).toContain('Change the sync port');
+		expect(dialog().querySelector('label')?.textContent).toContain('UDP port');
+		expect(dialog().textContent).toContain('Devices connect to the server through this port');
 
 		dialog().querySelector('form')?.dispatchEvent(new Event('submit'));
 		await settle();
@@ -190,7 +195,7 @@ describe('ServerSection: the settings', () => {
 		const setConfig = vi.spyOn(serverApi, 'setConfig');
 		mountPage(Page);
 		await settle();
-		await change('Change the HTTP port', '70000');
+		await change('Change the port of this page', '70000');
 		expect(dialog().textContent).toContain('Enter a whole number from 1 to 65,535.');
 		expect(setConfig).not.toHaveBeenCalled();
 	});

@@ -105,7 +105,7 @@ On the first start the server creates its folder and an entry for the `todo` app
 
 - **Server** (Сервер):
   - at the top, the server itself: its name, whether it is the main or a linked one, and whether devices can connect. A red line under it means they cannot at the moment (the reason is in `server.log`), and the server keeps trying. A line about the `.local` name means it is not published: devices then find the server only at the addresses they know, and lose it if the computer's address changes. Under them, the server's ID and `.local` name, each with a copy button, and the computer's addresses;
-  - **Settings** (Настройки): the name devices see, the two ports and the **Data folder** (Папка данных), where the apps' data is kept (see "Where your data lives"); **Change** beside each opens a small window to change it;
+  - **Settings** (Настройки): the name devices see, the **Device sync port** (Порт синхронизации устройств: the UDP port devices connect to), the **Port of this page** (Порт текущей страницы: the HTTP port) and the **Data folder** (Папка данных), where the apps' data is kept (see "Where your data lives"); **Change** beside each opens a small window to change it;
   - **Upstream server** (Связь с главным сервером): links this server to a main one, as a laptop's server is linked to the PC's; on a main it is the last line of Settings, with **Link…**, and on a linked server a part of its own; see "A laptop as a second server";
   - **Stopping and deleting** (Остановка и удаление), outlined in red: three actions, each of which asks first:
     - **Stop** (Остановить) stops the server and stops it starting at login, like `stop`. Your data is kept.
@@ -274,9 +274,9 @@ To run a second, separate server, or one on other ports for one run:
 
 ## Ports and network
 
-- **UDP 47801** is for devices: they connect here.
+- **UDP 47801** is for devices: they connect and sync here. The page calls it the **Device sync port**.
   - Changing it means **every device must pair again**, because devices remember it. The page warns you.
-- **HTTP 47800** is for the web page, on this computer only.
+- **HTTP 47800** is for the web page, on this computer only. The page calls it the **Port of this page**.
   - You can change it freely; the page moves to the new port.
 - **Address changes are picked up by themselves.** The server checks the computer's addresses every 30 seconds. On a change, devices reconnect by themselves.
 - **VPNs:** a VPN on the computer does not get in the way of devices on the local network.

@@ -84,7 +84,7 @@
 					</li>
 					<li :class="$style.setting">
 						<div :class="$style.what">
-							<p>{{ t('udpPort') }}</p>
+							<p>{{ t('syncPort') }}</p>
 							<p class="text-body-medium text-medium-emphasis">
 								{{ t('udpPortRow', { port: String(status.udpPort) }) }}
 							</p>
@@ -95,7 +95,7 @@
 					</li>
 					<li :class="$style.setting">
 						<div :class="$style.what">
-							<p>{{ t('httpPort') }}</p>
+							<p>{{ t('pagePort') }}</p>
 							<p class="text-body-medium text-medium-emphasis">{{ status.httpPort }}</p>
 						</div>
 						<VBtn :class="$style.change" :aria-label="t('changeHttpPort')" @click="edit('http')">
