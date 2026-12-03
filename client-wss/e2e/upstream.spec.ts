@@ -147,6 +147,17 @@ test('the linked server pairs a device itself, with a code of its own', async ({
 		permissions: ['clipboard-read', 'clipboard-write'],
 	});
 
+	// The family's servers, its main first, built from the link: shown only.
+	await expect(
+		page.getByRole('heading', { level: 2, name: 'Servers of the family' }),
+	).toBeVisible();
+	const mainCard = page.getByRole('listitem').filter({
+		has: page.getByRole('heading', { level: 3, name: 'Desk' }),
+	});
+	await expect(mainCard).toContainText('Main server · linked');
+	await expect(mainCard).toContainText('Connected now');
+	await expect(mainCard.getByRole('button', { name: 'Delete Desk' })).toHaveCount(0);
+
 	const open = page.getByRole('button', { name: 'Pair a device' });
 	await open.click();
 	const dialog = page.getByRole('dialog', { name: 'Pair a device' });

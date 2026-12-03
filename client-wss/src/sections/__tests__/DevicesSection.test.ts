@@ -602,17 +602,66 @@ describe('DevicesSection on a subordinate', () => {
 		expect(dialog.querySelector('img')?.getAttribute('src')).toBe('data:image/png;base64,2');
 	});
 
-	it("shows the family's devices, and the other servers with no way to change them", async () => {
+	it("shows the family's devices, and its servers, the main first, with no way to change them", async () => {
+		vi.spyOn(serverApi, 'upstream').mockResolvedValue({
+			linked: true,
+			name: 'Desk',
+			serverId: 'MainServer01',
+			hosts: ['main.local', '192.168.1.10'],
+			port: 47801,
+			linkedAt: '2026-11-11T09:00:00Z',
+			connected: true,
+			halted: false,
+			apps: ['todo'],
+			subordinates: 0,
+			term: 0,
+		});
 		vi.spyOn(serverApi, 'devices').mockResolvedValue([laptop, phone]);
 		mountPage(Page);
 		await settle();
-		expect(headings('h3')).toContain("Alex's phone");
-		const card = document.querySelector('h3')?.closest('li') as HTMLElement;
-		expect(card.textContent).toContain('Laptop');
-		expect(labelled('Rename Laptop', card)).toBeNull();
-		expect(labelled('Delete Laptop', card)).toBeNull();
-		expect(button('Make it the main', card)).toBeUndefined();
-		expect(button('Details', card)).toBeDefined();
+		expect(headings('h2')).toContain('Servers of the family');
+		expect(labelled('About the servers of the family')).not.toBeNull();
+		expect(headings('h3')).toEqual(['Desk', 'Laptop', "Alex's phone"]);
+
+		const [main, other] = [...document.querySelectorAll('h3')].map(
+			(heading) => heading.closest('li') as HTMLElement,
+		);
+		expect(main.textContent).toContain('Main server · linked');
+		expect(main.textContent).toContain('Connected now');
+		button('Details', main).click();
+		await settle();
+		expect(main.textContent).toContain('MainServer01');
+		expect(main.textContent).toContain('main.local');
+		expect(main.textContent).toContain('47801');
+
+		for (const [card, name] of [
+			[main, 'Desk'],
+			[other, 'Laptop'],
+		] as const) {
+			expect(labelled(`Rename ${name}`, card)).toBeNull();
+			expect(labelled(`Delete ${name}`, card)).toBeNull();
+			expect(button('Make it the main', card)).toBeUndefined();
+			expect(button('Details', card)).toBeDefined();
+		}
+	});
+
+	it('says the main is not connected while the link is down', async () => {
+		vi.spyOn(serverApi, 'upstream').mockResolvedValue({
+			linked: true,
+			name: 'Desk',
+			serverId: 'MainServer01',
+			connected: false,
+			halted: false,
+			apps: [],
+			subordinates: 0,
+			term: 0,
+		});
+		mountPage(Page);
+		await settle();
+		expect(headings('h3')).toEqual(['Desk']);
+		const main = document.querySelector('h3')?.closest('li') as HTMLElement;
+		expect(main.textContent).toContain('Main server');
+		expect(main.textContent).toContain('Not connected');
 	});
 
 	it("says that the family's servers are changed on the main's page when it refuses", async () => {

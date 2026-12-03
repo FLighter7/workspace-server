@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 1646" width="1000" height="1646" role="img" aria-labelledby="title desc" xml:lang="en">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 1664" width="1000" height="1664" role="img" aria-labelledby="title desc" xml:lang="en">
   <title id="title">The local hub: how servers and devices connect</title>
-  <desc id="desc">Three scenes. At home: the phone and the laptop’s browser sync with the main server on the PC; the subordinate server on the laptop links to the main, pulls and pushes the documents, and keeps the same files (apps/&lt;id&gt;/data.json and apps/&lt;id&gt;/history/) on its own disk; the main’s welcome tells each device its role and the list of subordinates, and the family’s term once it is above 0. Away: the main is out of reach; the phone and the laptop’s browser sync with the laptop’s server without pairing again; back home the link returns and the laptop pushes, and when both sides changed the main’s copy wins on the laptop, whose own copy stays in history/. Switching the main: a planned switch waits until both servers hold the same documents, raises the term from 0 to 1, and the old main steps down and links to the new one; a forced switch leaves two mains, at terms 0 and 1, until they meet, when the higher term wins and a tie goes to the higher serverId. Legend: device sessions, the server link, and pairing, which happens only with the main.</desc>
+  <desc id="desc">Three scenes. At home: the phone and the laptop’s browser sync with the main server on the PC; the phone paired with the main and the browser with the laptop’s server, since a device pairs once, with any server of the family. The subordinate server on the laptop links to the main, pulls and pushes the documents and keeps the same files (apps/&lt;id&gt;/data.json) on its own disk, with the family’s app list and device registry (apps.json, devices.json), which the two tell each other over the link along with who is connected. The main’s welcome tells each device its role, the family’s other servers, and the family’s term once it is above 0; the laptop’s welcome lists the main first. Away: the main is out of reach; the phone and the laptop’s browser sync with the laptop’s server without pairing again, since it admits every device of the family’s registry. Back home the link returns: what only one side changed is copied over in one transaction; when both changed, the copies diverged, and a device chooses which server’s copy to keep, whole; the registry and the app list merge again. Switching the main: a planned switch waits until both servers hold the same documents, raises the term from 0 to 1, and the old main steps down and links to the new one; a forced switch leaves two mains, at terms 0 and 1, until they meet, when the higher term wins and a tie goes to the higher serverId. Legend: device sessions, the server link, and pairing, which happens once, with any server of the family.</desc>
   <style>
     text { font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; font-size: 13px; fill: #1f2328; }
     .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace; font-size: 12.5px; }
@@ -40,9 +40,9 @@
     <marker id="head-session" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto"><path class="head-session" d="M0,0 L10,5 L0,10 z"/></marker>
     <marker id="head-link" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="13" markerHeight="13" orient="auto"><path class="head-link" d="M0,0 L10,5 L0,10 z"/></marker>
   </defs>
-  <rect x="0" y="0" width="1000" height="1646" rx="16" class="bg"/>
+  <rect x="0" y="0" width="1000" height="1664" rx="16" class="bg"/>
   <text x="32" y="46" class="h1">The local hub: servers and devices</text>
-  <text x="32" y="72" class="lead muted">The PC runs the main server, the laptop a subordinate one. Devices pair only with the main.</text>
+  <text x="32" y="72" class="lead muted">The PC runs the main server, the laptop a subordinate one. A device pairs once, with either.</text>
   <!-- Legend -->
   <g>
     <rect x="16" y="88" width="968" height="76" rx="10" class="panel"/>
@@ -51,7 +51,7 @@
     <line x1="356" y1="113.5" x2="400" y2="113.5" class="link" marker-end="url(#head-link)"/>
     <text x="412" y="118">server link: subordinate → main</text>
     <line x1="676" y1="113.5" x2="720" y2="113.5" class="pairing"/>
-    <text x="732" y="118">pairing: only with the main</text>
+    <text x="732" y="118">pairing: once, with any server</text>
     <rect x="36" y="133" width="44" height="18" rx="5" class="main"/>
     <text x="92" y="148">main server</text>
     <rect x="356" y="133" width="44" height="18" rx="5" class="node"/>
@@ -63,7 +63,7 @@
   </g>
   <!-- Scene 1: at home -->
   <g>
-    <rect x="16" y="180" width="968" height="476" rx="12" class="panel"/>
+    <rect x="16" y="180" width="968" height="494" rx="12" class="panel"/>
     <text x="36" y="212" class="h2">1 · At home</text>
     <text x="36" y="236" class="lead muted">Devices sync with the main and prefer it. The laptop’s server keeps its own copy over the link.</text>
     <g>
@@ -78,7 +78,7 @@
       <path d="M50,508 a7,3 0 1,0 14,0 a7,3 0 1,0 -14,0 v10 a7,3 0 0,0 14,0 v-10" class="icon"/>
       <text x="72" y="518" class="strong">PC disk</text>
       <text x="50" y="538" class="mono">apps/&lt;id&gt;/data.json</text>
-      <text x="50" y="554" class="mono">apps/&lt;id&gt;/history/</text>
+      <text x="50" y="554" class="mono">apps.json, devices.json</text>
     </g>
     <g>
       <rect x="408" y="340" width="160" height="56" rx="8" class="node"/>
@@ -95,18 +95,18 @@
     <g>
       <rect x="728" y="412" width="220" height="68" rx="8" class="node"/>
       <text x="744" y="436" class="name">Subordinate server</text>
-      <text x="744" y="456" class="muted">pairs no devices</text>
+      <text x="744" y="456" class="muted">pairs devices too</text>
     </g>
     <g>
       <rect x="728" y="496" width="220" height="66" rx="8" class="disk"/>
       <path d="M742,508 a7,3 0 1,0 14,0 a7,3 0 1,0 -14,0 v10 a7,3 0 0,0 14,0 v-10" class="icon"/>
       <text x="764" y="518" class="strong">Laptop disk</text>
       <text x="742" y="538" class="mono">apps/&lt;id&gt;/data.json</text>
-      <text x="742" y="554" class="mono">apps/&lt;id&gt;/history/</text>
+      <text x="742" y="554" class="mono">apps.json, devices.json</text>
     </g>
-    <!-- devices: a session to the main, and pairing with it -->
+    <!-- devices: a session to the main; the browser paired with the laptop's server, the phone with the main -->
     <line x1="728" y1="296" x2="260" y2="296" class="session" marker-end="url(#head-session)"/>
-    <line x1="728" y1="312" x2="260" y2="312" class="pairing"/>
+    <line x1="900" y1="332" x2="900" y2="412" class="pairing"/>
     <line x1="408" y1="360" x2="260" y2="360" class="session" marker-end="url(#head-session)"/>
     <line x1="408" y1="376" x2="260" y2="376" class="pairing"/>
     <!-- the subordinate's link to the main, and its pairing as a server -->
@@ -115,18 +115,19 @@
     <text x="494" y="424" class="t-link strong" text-anchor="middle">link: pulls and pushes the documents</text>
     <text x="494" y="472" class="t-pairing" text-anchor="middle">paired once, as a server</text>
     <text x="494" y="492" class="muted" text-anchor="middle">to the main: its connection data</text>
-    <text x="494" y="510" class="muted" text-anchor="middle">from the main: app list, device registry</text>
+    <text x="494" y="510" class="muted" text-anchor="middle">both ways: apps, devices, who is connected</text>
     <!-- what the main's welcome carries -->
-    <rect x="300" y="526" width="388" height="112" rx="8" class="callout"/>
+    <rect x="300" y="526" width="388" height="130" rx="8" class="callout"/>
     <text x="316" y="548" class="t-session strong">welcome: the main’s answer to a device</text>
     <text x="316" y="568" class="mono">role: "main"</text>
     <text x="420" y="568" class="muted">term: left out while it is 0</text>
-    <text x="316" y="586" class="mono">subordinates: [the laptop’s server]</text>
+    <text x="316" y="586" class="mono">servers: [the laptop’s server]</text>
     <text x="316" y="606" class="muted">each with id, name, ICE password,</text>
     <text x="316" y="624" class="muted">fingerprint, port and hosts; no secret</text>
+    <text x="316" y="642" class="muted">The laptop’s welcome lists the main first.</text>
   </g>
   <!-- Scene 2: away -->
-  <g>
+  <g transform="translate(0 18)">
     <rect x="16" y="672" width="968" height="476" rx="12" class="panel"/>
     <text x="36" y="704" class="h2">2 · Away</text>
     <text x="36" y="728" class="lead muted">The main is out of reach. Devices sync with the laptop’s server, without pairing again.</text>
@@ -143,11 +144,11 @@
       <path d="M50,1000 a7,3 0 1,0 14,0 a7,3 0 1,0 -14,0 v10 a7,3 0 0,0 14,0 v-10" class="icon"/>
       <text x="72" y="1010" class="strong muted">PC disk</text>
       <text x="50" y="1030" class="mono muted">apps/&lt;id&gt;/data.json</text>
-      <text x="50" y="1046" class="mono muted">apps/&lt;id&gt;/history/</text>
+      <text x="50" y="1046" class="mono muted">apps.json, devices.json</text>
     </g>
     <text x="494" y="772" class="muted" text-anchor="middle">No second pairing: the phone knows the laptop’s</text>
     <text x="494" y="790" class="muted" text-anchor="middle">server from the main’s welcome, and the laptop</text>
-    <text x="494" y="808" class="muted" text-anchor="middle">admits devices from the main’s registry.</text>
+    <text x="494" y="808" class="muted" text-anchor="middle">admits every device of the family’s registry.</text>
     <g>
       <rect x="408" y="832" width="160" height="56" rx="8" class="node"/>
       <text x="424" y="856" class="name">Phone</text>
@@ -163,14 +164,14 @@
     <g>
       <rect x="728" y="904" width="220" height="68" rx="8" class="node"/>
       <text x="744" y="928" class="name">Subordinate server</text>
-      <text x="744" y="948" class="muted">pairs no devices</text>
+      <text x="744" y="948" class="muted">pairs devices too</text>
     </g>
     <g>
       <rect x="728" y="988" width="220" height="66" rx="8" class="disk"/>
       <path d="M742,1000 a7,3 0 1,0 14,0 a7,3 0 1,0 -14,0 v10 a7,3 0 0,0 14,0 v-10" class="icon"/>
       <text x="764" y="1010" class="strong">Laptop disk</text>
       <text x="742" y="1030" class="mono">apps/&lt;id&gt;/data.json</text>
-      <text x="742" y="1046" class="mono">apps/&lt;id&gt;/history/</text>
+      <text x="742" y="1046" class="mono">apps.json, devices.json</text>
     </g>
     <!-- devices: sessions to the laptop's server -->
     <path d="M568,860 H640 V920 H728" class="session" marker-end="url(#head-session)"/>
@@ -181,18 +182,18 @@
     <path d="M596,940 L604,948 M604,940 L596,948" class="cross-mark"/>
     <text x="420" y="936" class="muted" text-anchor="middle">no link while away</text>
     <line x1="728" y1="962" x2="260" y2="962" class="link later" marker-end="url(#head-link)"/>
-    <text x="494" y="982" class="t-link strong" text-anchor="middle">later, back home: push</text>
+    <text x="494" y="982" class="t-link strong" text-anchor="middle">later, back home: sync</text>
     <!-- the sync rule when the link comes back -->
     <rect x="300" y="1000" width="388" height="130" rx="8" class="callout"/>
     <text x="316" y="1022" class="t-link strong">When the link comes back:</text>
-    <text x="316" y="1042">only the laptop moved → it pushes:</text>
-    <text x="332" y="1060" class="mono">put to the main with ifEtag = base</text>
-    <text x="316" y="1078">both moved → the main’s copy wins on the laptop;</text>
-    <text x="332" y="1096">its own goes to history/, devices merge again,</text>
-    <text x="332" y="1114">write back, and the laptop pushes the result</text>
+    <text x="316" y="1042">only one side moved → its changes are copied,</text>
+    <text x="332" y="1060" class="mono">one transaction, each put with ifEtag</text>
+    <text x="316" y="1078">both moved → the copies diverged: a device</text>
+    <text x="332" y="1096">chooses which server’s copy to keep, whole;</text>
+    <text x="332" y="1114">the registry and the app list merge again</text>
   </g>
   <!-- Scene 3: switching the main -->
-  <g>
+  <g transform="translate(0 18)">
     <rect x="16" y="1164" width="968" height="470" rx="12" class="panel"/>
     <text x="36" y="1196" class="h2">3 · Switching the main</text>
     <text x="36" y="1220" class="lead muted">Every change of main raises the term by one. The higher (term, serverId) wins.</text>

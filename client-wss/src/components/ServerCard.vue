@@ -72,12 +72,16 @@
 		:icon="mdiDesktopClassic"
 		:connected="device.connected"
 		:last-seen="device.lastSeen"
-		:away="server ? undefined : t('serverNotAnnounced')"
+		:away="away"
 		heading-tag="h3"
 	>
 		<template #subtitle>
 			<p class="text-body-medium text-medium-emphasis ma-0">
-				{{ t('pairedAt') }} {{ format.time(device.pairedAt) }}
+				<template v-if="main && device.pairedAt">{{
+					t('mainSubtitle', { time: format.time(device.pairedAt) })
+				}}</template>
+				<template v-else-if="main">{{ t('roleMain') }}</template>
+				<template v-else>{{ t('pairedAt') }} {{ format.time(device.pairedAt) }}</template>
 			</p>
 		</template>
 		<template v-if="!readonly" #actions>
@@ -170,7 +174,9 @@ import FactList from './FactList.vue';
  * itself yet has nothing to unfold, and can be neither renamed nor made the
  * main. What to do about any of it is the parent's: the card only asks. On a
  * subordinate the card is readonly: the family's servers are renamed,
- * removed and made the main on the main's page.
+ * removed and made the main on the main's page. There the main is a card too,
+ * the first, built from the link: "Main server", when this server linked to
+ * it, and whether the link is connected now.
  */
 const props = defineProps<{
 	device: DeviceInfo;
@@ -178,6 +184,8 @@ const props = defineProps<{
 	handingOver: boolean;
 	/** Shown only: no Rename, Delete or "Make it the main". */
 	readonly?: boolean;
+	/** The main this server is linked to: device.pairedAt is when it linked. */
+	main?: boolean;
 }>();
 const emit = defineEmits<{ rename: []; delete: []; handOver: [] }>();
 
@@ -187,4 +195,13 @@ const detailsId = useId();
 const open = ref(false);
 
 const server = computed(() => props.device.server);
+/**
+ * Its state while it is not connected, in place of when it was last seen: a
+ * server that has not announced itself was never seen; the main, while the
+ * link is down, is not connected now, which is all this server knows of it.
+ */
+const away = computed(() => {
+	if (!server.value) return t('serverNotAnnounced');
+	return props.main && !props.device.connected ? t('stateConnecting') : undefined;
+});
 </script>

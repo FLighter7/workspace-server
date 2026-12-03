@@ -45,15 +45,15 @@
 
 		<div v-if="servers.length">
 			<div :class="[s.subtitle, $style.title]">
-				<h2 class="text-title-large">{{ t('serversTitle') }}</h2>
+				<h2 class="text-title-large">{{ t(words.title) }}</h2>
 				<VBtn
 					:class="['text-medium-emphasis', $style.info]"
 					icon
 					variant="text"
 					size="small"
 					density="comfortable"
-					:title="t('serversInfo')"
-					:aria-label="t('serversInfo')"
+					:title="t(words.info)"
+					:aria-label="t(words.info)"
 					aria-haspopup="dialog"
 					@click="infoOpen = true"
 				>
@@ -67,6 +67,7 @@
 					:device="device"
 					:handing-over="handingOver === device.id"
 					:readonly="subordinate"
+					:main="device.id === mainCard?.id"
 					@hand-over="handOver(device)"
 					@rename="openRename('server', device.id)"
 					@delete="deleteServer(device)"
@@ -95,7 +96,7 @@
 			</ul>
 		</div>
 
-		<InfoDialog v-model="infoOpen" :title="t('serversTitle')" :text="t('serversIntro')" />
+		<InfoDialog v-model="infoOpen" :title="t(words.title)" :text="t(words.intro)" />
 		<PairDialog v-model="pairOpen" />
 		<MachineAppsDialog
 			v-model="appsOpen"
@@ -135,7 +136,7 @@ import s from '@/styles/section.module.scss';
 import PairDialog from './PairDialog.vue';
 
 /**
- * The servers linked to this one, and under them the user's devices, each a
+ * The other servers of the family, and under them the user's devices, each a
  * card with the apps paired on it. A phone with two apps is one card: the
  * server cannot tell by itself that two pairings come from one phone, so the
  * user says so when the code is issued (Pair a device asks which device it is
@@ -176,9 +177,48 @@ function byPresenceThenName(
 	return byPresence(a, b) || a.name.localeCompare(b.name) || a.id.localeCompare(b.id);
 }
 
-/** The servers linked to this one, its subordinates: the connected first, then the latest seen. */
-const servers = computed(() =>
-	devices.value.filter((device) => device.kind === 'server').sort(byPresenceThenName),
+/**
+ * On a subordinate, its main, as a server card of the family: the registry
+ * this server holds lists the family's other servers, never the main itself,
+ * so the card is built from the link.
+ */
+const mainCard = computed<DeviceInfo | null>(() => {
+	const link = upstream.value;
+	if (!link?.linked || !link.serverId) return null;
+	const name = link.name || link.serverId;
+	return {
+		id: `main:${link.serverId}`,
+		app: '',
+		kind: 'server',
+		name,
+		pairedAt: link.linkedAt ?? '',
+		lastSeen: '',
+		connected: link.connected,
+		server: { serverId: link.serverId, name, port: link.port ?? 0, hosts: link.hosts ?? [] },
+	};
+});
+
+/**
+ * The servers of the family but this one, the connected first, then the
+ * latest seen: on a main its subordinates, on a subordinate its main first,
+ * then the others linked to it.
+ */
+const servers = computed(() => {
+	const others = devices.value
+		.filter((device) => device.kind === 'server')
+		.sort(byPresenceThenName);
+	return mainCard.value ? [mainCard.value, ...others] : others;
+});
+
+/** The heading of the servers, its information button and what that says. */
+const words = computed(() =>
+	subordinate.value
+		? ({
+				title: 'familyServersTitle',
+				info: 'familyServersInfo',
+				intro: 'familyServersIntro',
+			} as const)
+		: ({ title: 'serversTitle', info: 'serversInfo', intro: 'serversIntro' } as const),
 );
 
 /** One of the user's devices, with the pairings of the apps on it. */

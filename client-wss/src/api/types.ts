@@ -163,6 +163,8 @@ export interface UpstreamStatus {
 	serverId?: string;
 	name?: string;
 	hosts?: string[];
+	/** The main's UDP port. */
+	port?: number;
 	linkedAt?: string;
 	connected: boolean;
 	/** The link stopped until the server starts again; reason says why. */

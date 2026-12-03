@@ -195,6 +195,7 @@ type Status struct {
 	ServerID  string     `json:"serverId,omitempty"`
 	Name      string     `json:"name,omitempty"`
 	Hosts     []string   `json:"hosts,omitempty"`
+	Port      int        `json:"port,omitempty"` // the main's UDP port
 	LinkedAt  *time.Time `json:"linkedAt,omitempty"`
 	Connected bool       `json:"connected"`
 	// Halted: the link stopped and does not retry until the server starts
@@ -472,7 +473,7 @@ func (l *Link) status() Status {
 		return st
 	}
 	at := l.st.LinkedAt
-	st.ServerID, st.Name, st.Hosts, st.LinkedAt = l.st.ServerID, l.st.Name, append([]string(nil), l.st.Hosts...), &at
+	st.ServerID, st.Name, st.Hosts, st.Port, st.LinkedAt = l.st.ServerID, l.st.Name, append([]string(nil), l.st.Hosts...), l.st.Port, &at
 	if l.d.Devices != nil {
 		for _, d := range l.d.Devices.List() {
 			if !d.IsServer() {
