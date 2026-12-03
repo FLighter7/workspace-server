@@ -144,7 +144,7 @@
 	"moveToNew": "A device of its own",
 	"moved": "Moved.",
 	"dataDirLabel": "Data folder",
-	"dataDirHint": "The server keeps the apps' data in a WSS-Data folder inside the folder you choose, or in the WSS-Data folder itself if you choose one. A folder that does not exist yet is created.",
+	"dataDirHint": "The folder where the apps' data is kept. If it does not exist yet, it is created.",
 	"moveTitle": "Move the data?",
 	"moveText": "The current data of the apps below will be moved to the new folder, and the server restarts.",
 	"moveOk": "Move",
