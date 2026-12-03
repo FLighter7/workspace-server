@@ -125,31 +125,32 @@ func NewSession(ch Channel, remote string, b Backend, opt Options) *Session {
 // decoded by the frame that reads it; revision is kept raw, so that a list
 // can tell null from absent.
 type textFrame struct {
-	T        string          `json:"t"`
-	Proto    *int            `json:"proto"`
-	App      string          `json:"app"`
-	Device   string          `json:"device"`
-	Token    string          `json:"token"`
-	Secret   string          `json:"secret"`
-	Name     string          `json:"name"`
-	Kind     *string         `json:"kind"`
-	Server   json.RawMessage `json:"server"`
-	Term     *int            `json:"term"`
-	Devices  *[]DeviceEntry  `json:"devices"`
-	Removed  []Tombstone     `json:"removed"`
-	Revision json.RawMessage `json:"revision"`
-	Cursor   *string         `json:"cursor"`
-	Path     string          `json:"path"`
-	ID       string          `json:"id"`
-	Type     string          `json:"type"`
-	Etag     *string         `json:"etag"`
-	IfEtag   *string         `json:"ifEtag"`
-	Bytes    *int64          `json:"bytes"`
-	Offset   *int64          `json:"offset"`
-	Tx       string          `json:"tx"`
-	Keep     string          `json:"keep"`
-	Since    json.RawMessage `json:"since"`
-	Machine  string          `json:"machine"`
+	T        string           `json:"t"`
+	Proto    *int             `json:"proto"`
+	App      string           `json:"app"`
+	Device   string           `json:"device"`
+	Token    string           `json:"token"`
+	Secret   string           `json:"secret"`
+	Name     string           `json:"name"`
+	Kind     *string          `json:"kind"`
+	Server   json.RawMessage  `json:"server"`
+	Term     *int             `json:"term"`
+	Devices  *[]DeviceEntry   `json:"devices"`
+	Removed  []Tombstone      `json:"removed"`
+	Revision json.RawMessage  `json:"revision"`
+	Cursor   *string          `json:"cursor"`
+	Path     string           `json:"path"`
+	ID       string           `json:"id"`
+	Type     string           `json:"type"`
+	Etag     *string          `json:"etag"`
+	IfEtag   *string          `json:"ifEtag"`
+	Bytes    *int64           `json:"bytes"`
+	Offset   *int64           `json:"offset"`
+	Tx       string           `json:"tx"`
+	Keep     string           `json:"keep"`
+	Since    json.RawMessage  `json:"since"`
+	Machine  string           `json:"machine"`
+	Seen     *[]PresenceEntry `json:"seen"`
 }
 
 func (f *textFrame) key() Key { return Key{Path: f.Path, ID: f.ID, Type: f.Type} }
@@ -210,7 +211,7 @@ func (s *Session) HandleText(msg string) {
 		return
 	}
 	switch f.T {
-	case "hello", "pair", "forget", "apps", "announce", "invite", "term", "diverged":
+	case "hello", "pair", "forget", "apps", "announce", "invite", "term", "diverged", "presence":
 	default:
 		if !documentFrames[f.T] {
 			s.fail(CodeProtocol, fmt.Sprintf("unknown frame type %q", f.T))
@@ -368,6 +369,19 @@ func (s *Session) HandleText(msg string) {
 			}
 		}
 		if e := s.b.Diverged(s, f.App, since); e != nil {
+			s.answer(e)
+		}
+	case "presence":
+		// A subordinate tells who is connected to it; nothing answers.
+		switch {
+		case app != "":
+			s.fail(CodeProtocol, "only a link session may tell presence")
+			return
+		case f.Seen == nil:
+			s.fail(CodeProtocol, "presence needs seen")
+			return
+		}
+		if e := s.b.Presence(s, *f.Seen); e != nil {
 			s.answer(e)
 		}
 	}
@@ -826,6 +840,22 @@ func (s *Session) PushDevices(reg Registry) {
 	s.queueLocked(outgoing{text: encode(devicesFrame{"devices", list, reg.Removed})})
 }
 
+// PushPresence tells the client, a subordinate on its link session, which
+// devices of the family are connected to which of its servers now, and when
+// each was last seen. It never blocks. On a session that is closed or not
+// authenticated it does nothing.
+func (s *Session) PushPresence(seen []PresenceEntry) {
+	if seen == nil {
+		seen = []PresenceEntry{}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed || s.closing || !s.authenticated {
+		return
+	}
+	s.queueLocked(outgoing{text: encode(presenceFrame{"presence", seen})})
+}
+
 // PushTakeOver asks the client, a subordinate on its link session, to
 // become the main of the family. It never blocks. On a session that is
 // closed or not authenticated it does nothing.
@@ -1203,6 +1233,10 @@ type (
 	divergedFrame struct {
 		T       string           `json:"t"`
 		Servers []DivergedServer `json:"servers"`
+	}
+	presenceFrame struct {
+		T    string          `json:"t"`
+		Seen []PresenceEntry `json:"seen"`
 	}
 	// resolveFrame is a main's push to a subordinate's link session: a
 	// device's choice for the subordinate's divergence on app since since.

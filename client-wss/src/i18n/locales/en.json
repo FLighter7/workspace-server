@@ -91,6 +91,7 @@
 	"pairedAt": "Paired",
 	"lastSeen": "Last seen",
 	"connectedNow": "Connected now",
+	"connectedVia": "Connected through {server}",
 	"removeText": "The device loses access. To sync again, it must pair again.",
 	"disconnect": "Disconnect",
 	"disconnectLabel": "Disconnect {name}",

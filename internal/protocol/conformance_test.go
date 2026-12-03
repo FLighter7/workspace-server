@@ -120,6 +120,7 @@ type call struct {
 	Cursor   *string         `json:"cursor"`
 	Since    json.RawMessage `json:"since"`
 	Machine  string          `json:"machine"`
+	Seen     []PresenceEntry `json:"seen"`
 }
 
 func (c *call) key() Key { return Key{Path: c.Path, ID: c.ID, Type: c.Type} }
@@ -152,6 +153,7 @@ type exchange struct {
 	PushDevices  []DeviceEntry              `json:"pushDevices"`
 	PushRemoved  []Tombstone                `json:"pushRemoved"`
 	PushTakeOver bool                       `json:"pushTakeOver"`
+	PushPresence []PresenceEntry            `json:"pushPresence"`
 	PushResolve  *struct {
 		App   string `json:"app"`
 		Keep  string `json:"keep"`
@@ -425,6 +427,8 @@ func TestConformanceExchanges(t *testing.T) {
 				s.PushDevices(Registry{Devices: ex.PushDevices, Removed: ex.PushRemoved})
 			case ex.PushTakeOver:
 				s.PushTakeOver()
+			case ex.PushPresence != nil:
+				s.PushPresence(ex.PushPresence)
 			case ex.PushResolve != nil:
 				s.PushResolve(ex.PushResolve.App, ex.PushResolve.Keep, ex.PushResolve.Since)
 			default:
@@ -587,6 +591,16 @@ func checkCall(t *testing.T, b *fakeBackend, ex exchange) {
 		_ = json.Unmarshal(c.Since, &since)
 		if len(b.divergeds) != 1 || b.divergeds[0].app != c.App || !reflect.DeepEqual(b.divergeds[0].since, since) {
 			t.Errorf("backend Diverged got %+v, want %s since %v", b.divergeds, c.App, since)
+		}
+	case "presence":
+		if ex.Error != "" {
+			if len(b.presences) != 0 {
+				t.Errorf("backend Presence got %+v for a refused frame", b.presences)
+			}
+			return
+		}
+		if len(b.presences) != 1 || !reflect.DeepEqual(b.presences[0], c.Seen) {
+			t.Errorf("backend Presence got %+v, want %+v", b.presences, c.Seen)
 		}
 	case "forget":
 		if !slices.Contains(b.forgets, [2]string{"todo", "d1"}) {

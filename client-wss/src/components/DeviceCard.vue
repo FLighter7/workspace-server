@@ -119,7 +119,7 @@
 						<slot name="subtitle" />
 					</div>
 					<span v-if="connected" :class="['text-body-medium', $style.state, $style.on]">{{
-						t('connectedNow')
+						via.length ? t('connectedVia', { server: via.join(', ') }) : t('connectedNow')
 					}}</span>
 					<span v-else-if="away" :class="['text-body-medium', $style.state]">{{ away }}</span>
 					<span
@@ -160,12 +160,14 @@ withDefaults(
 		icon: string;
 		connected: boolean;
 		lastSeen: string;
+		/** The other servers it is connected through, while it is not connected to this one. */
+		via?: string[];
 		/** The state while it is not connected, in place of when it was last seen. */
 		away?: string;
 		/** The name's heading: h3 under a heading of the section's, h2 with none. */
 		headingTag?: 'h2' | 'h3';
 	}>(),
-	{ away: undefined, headingTag: 'h2' },
+	{ via: () => [], away: undefined, headingTag: 'h2' },
 );
 
 const { t } = useI18n();

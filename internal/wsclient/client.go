@@ -199,6 +199,15 @@ type App struct {
 	Quota int64  `json:"quota"`
 }
 
+// Seen is one device in a presence frame: the servers of the family it is
+// connected to now, by server id, and when one of them last saw it (RFC 3339
+// with fractional seconds), "" when none has.
+type Seen struct {
+	ID       string   `json:"id"`
+	Via      []string `json:"via"`
+	LastSeen string   `json:"lastSeen,omitempty"`
+}
+
 // Choice is a main's push to a subordinate's link session: a device chose
 // Keep (KeepMain or KeepSubordinate) for the divergence of the
 // subordinate's copy of App that began at Since (RFC 3339).
@@ -249,6 +258,7 @@ type Client struct {
 	onDevices  func(reg Registry)
 	onTakeOver func()
 	onChoice   func(ch Choice)
+	onPresence func(seen []Seen)
 
 	done chan struct{} // closed when the client ends
 	low  chan struct{} // the channel's buffer drained to BufferLow
@@ -316,6 +326,14 @@ func (c *Client) OnDevices(f func(reg Registry)) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.onDevices = f
+}
+
+// OnPresence sets the listener of the family's presence the main pushes to
+// a subordinate's link session.
+func (c *Client) OnPresence(f func(seen []Seen)) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.onPresence = f
 }
 
 // OnTakeOver sets the listener of takeOver: the main asks this server, over
@@ -479,6 +497,7 @@ func (c *Client) dispatch(in incoming) {
 	c.mu.Lock()
 	onChanged, onDiverged, onResolved := c.onChanged, c.onDiverged, c.onResolved
 	onApps, onDevices, onTakeOver, onChoice, p := c.onApps, c.onDevices, c.onTakeOver, c.onChoice, c.pending
+	onPresence := c.onPresence
 	c.mu.Unlock()
 
 	switch in.t {
@@ -541,6 +560,16 @@ func (c *Client) dispatch(in incoming) {
 	case "takeOver":
 		if onTakeOver != nil {
 			onTakeOver()
+		}
+		return
+	case "presence":
+		var seen []Seen
+		if json.Unmarshal(in.frame["seen"], &seen) != nil || seen == nil {
+			c.fail(protocolError("a malformed presence"))
+			return
+		}
+		if onPresence != nil {
+			onPresence(seen)
 		}
 		return
 	case "resolve":
@@ -835,6 +864,21 @@ func (c *Client) Diverged(ctx context.Context, app string, since *time.Time) err
 		frame["since"] = since.UTC().Format(time.RFC3339Nano)
 	}
 	return c.send(ctx, frame, nil)
+}
+
+// Presence tells the main, over a link session, which devices are connected
+// to this server now (Via this server's id) and when it last saw each.
+// Nothing answers it: it returns once the frame is sent.
+func (c *Client) Presence(ctx context.Context, seen []Seen) error {
+	c.reqMu.Lock()
+	defer c.reqMu.Unlock()
+	if err := c.Err(); err != nil {
+		return err
+	}
+	if seen == nil {
+		seen = []Seen{}
+	}
+	return c.send(ctx, map[string]any{"t": "presence", "seen": seen}, nil)
 }
 
 // Forget asks the server to delete this device. It returns once the server

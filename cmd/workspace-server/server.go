@@ -686,6 +686,8 @@ func newServer(opts serverOptions, logger *log.Logger) (*server, error) {
 		// A change this server makes to the family's registry goes to the
 		// main when this server is a subordinate.
 		RegistryChanged: func() { s.link.RegistryChanged() },
+		// Who is connected here goes to the main the same way.
+		PresenceChanged: func() { s.link.PresenceChanged() },
 	})
 	s.link, err = upstream.Open(upstream.Deps{
 		Path:       filepath.Join(dir, upstreamFile),

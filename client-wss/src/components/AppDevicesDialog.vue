@@ -124,7 +124,9 @@
 							</p>
 						</div>
 						<span v-if="device.connected" :class="['text-body-medium', $style.state, $style.on]">{{
-							t('connectedNow')
+							device.via?.length
+								? t('connectedVia', { server: device.via.join(', ') })
+								: t('connectedNow')
 						}}</span>
 						<span
 							v-else

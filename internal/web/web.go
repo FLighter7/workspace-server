@@ -134,15 +134,18 @@ type Divergence struct {
 // name it announced, or paired with. Machine is the machine a device of an app is
 // paired on.
 type DeviceInfo struct {
-	ID        string        `json:"id"`
-	App       string        `json:"app"`
-	Kind      string        `json:"kind,omitempty"`
-	Name      string        `json:"name"`
-	Machine   string        `json:"machine,omitempty"`
-	PairedAt  time.Time     `json:"pairedAt"`
-	LastSeen  time.Time     `json:"lastSeen"`
-	Connected bool          `json:"connected"` // a session is open now
-	Server    *LinkedServer `json:"server,omitempty"`
+	ID        string    `json:"id"`
+	App       string    `json:"app"`
+	Kind      string    `json:"kind,omitempty"`
+	Name      string    `json:"name"`
+	Machine   string    `json:"machine,omitempty"`
+	PairedAt  time.Time `json:"pairedAt"`
+	LastSeen  time.Time `json:"lastSeen"`  // by any server of the family
+	Connected bool      `json:"connected"` // to any server of the family now
+	// Via names the other servers of the family the device is connected to
+	// now, while it is not connected to this one.
+	Via    []string      `json:"via,omitempty"`
+	Server *LinkedServer `json:"server,omitempty"`
 }
 
 // MachineInfo is a physical device of the user's, a phone or a laptop, which

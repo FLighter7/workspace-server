@@ -56,6 +56,7 @@
 		:name="name"
 		:icon="icon"
 		:connected="online > 0"
+		:via="viaOf(devices)"
 		:last-seen="lastSeen"
 		:heading-tag="headingTag"
 	>
@@ -112,7 +113,7 @@ import { useI18n } from 'vue-i18n';
 import { mdiChevronRight, mdiDeleteOutline, mdiPencilOutline } from '@mdi/js';
 import type { DeviceInfo } from '@/api/types';
 import { deviceKindIcon } from '@/composables/deviceKind';
-import { presenceOf } from '@/composables/presence';
+import { presenceOf, viaOf } from '@/composables/presence';
 import { useFormat } from '@/composables/useFormat';
 import DeviceCard from './DeviceCard.vue';
 

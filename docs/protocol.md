@@ -166,6 +166,7 @@ The first client frame, `hello` or `pair`, carries `proto: 1`. Any other number 
 | `forget` | the device entry is deleted; the server closes every session of the device |
 | `apps` (server-kind devices only) | `apps {apps}` |
 | `diverged {app, since}` (link sessions) | nothing: the main keeps it (see "Divergence between servers") |
+| `presence {seen}` (link sessions) | nothing: the main keeps it (see "Presence") |
 | `announce {server, devices, removed?}` (link sessions) | `devices {devices, removed}` |
 | `invite` (link sessions) | `invited {code, expiresAt}` |
 | `term {term, server, device?, token?}` (link sessions) | `term {term, main}` |
@@ -175,6 +176,7 @@ The first client frame, `hello` or `pair`, carries `proto: 1`. Any other number 
 |  | `apps {apps}`: to every link session after the server's app list changes |
 |  | `devices {devices, removed}`: to every link session that announced, after the device registry changes |
 |  | `takeOver`: to a subordinate's link session, when its main hands it the role of main |
+|  | `presence {seen}`: to every link session that announced, the family's presence, after every change (see "Presence") |
 |  | `resolve {app, keep, since}`: to a subordinate's link session, a choice a device of the main made for its divergence (see "Divergence between servers") |
 |  | `error {code, message}` |
 
@@ -330,6 +332,10 @@ A workspace-server can be a **subordinate** of another, its **main**: it mirrors
   - **The main** lists every subordinate whose copy waits to its own sessions of the app, and keeps it, with a choice its devices make, across a restart, until the subordinate tells `null`. A `since` other than the one it keeps is a new divergence, for which a choice made before does not count. An app the main does not list, and a server that never announced itself, are ignored.
   - Only a link session may send it; on any other session, without `app`, or with a `since` that is neither `null` nor RFC 3339, the answer is `protocol`, and the channel closes. Before authentication it is `notAuthenticated`.
   - **`resolve {app, keep, since}`**, pushed by the main to the subordinate's link session: a device of the main chose `keep` (`"main"` or `"subordinate"`) for the divergence of `app` that began at `since`. The main pushes it once the choice is made, and again whenever the subordinate tells `diverged` with that `since`, which it compares, and sends back, as the string it got. The subordinate takes it when no choice was made for that divergence yet, and ignores it otherwise; either way it then tells `diverged {app, since: null}`.
+- **Presence:** which devices are connected to which server of the family now, and when one of them last saw each. `seen` is `[{id, via, lastSeen?}, …]`, sorted by id: `via` the server ids it is connected to now, `[]` for none; `lastSeen` RFC 3339 UTC with fractional seconds, left out when no server saw it.
+  - **`presence {seen}` from a subordinate** is its own view: a device connected to it has its own server id in `via`; any other id there is ignored. It sends it after its announce and again whenever the sessions on it change. Nothing answers it. Only the link session of a subordinate that announced itself may send it; on any other session, without `seen`, or with a `lastSeen` that does not read, the answer is `protocol`, and the channel closes.
+  - **`presence {seen}` from the main**, pushed to every link session that announced: the family's presence, the main's own sessions and every subordinate's as it last told, after every change and once after each announce. When a subordinate's link session closes, the main counts nothing as connected to it any more. A subordinate takes it for the rest of the family, and its own sessions for itself.
+  - It is kept in memory only, and told again at every link session.
 - **Removals:** removing a server-kind device closes every session of it. A server that becomes a subordinate itself closes the sessions of its own server-kind devices; they reconnect, read the new `role`, and look for the main of their family among its servers (see "Switching the main").
 - **Announcing:** `announce {server: {serverId, name, password, fingerprint, port, hosts}, devices, removed?}` on a link session tells the main how devices reach the subordinate (`server`: one entry of `subordinates`, the same rules) and the family's device registry as the subordinate holds it (`devices` and `removed`, in the form of the `devices` frame below). The main keeps the server with the server-kind device and lists it in every `welcome` from then on, and merges the registry into its own (see "The device registry").
   - The answer is the merged registry, `devices {devices, removed}` (below).

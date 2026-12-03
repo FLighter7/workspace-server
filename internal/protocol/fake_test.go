@@ -351,6 +351,7 @@ type fakeBackend struct {
 
 	divergedErr *Error
 	divergeds   []divergedCall
+	presences   [][]PresenceEntry
 
 	// calls logs every call in order: "hello", "hello returned", "pair",
 	// "pair returned", "head", "list", "get", "begin", "put", "delete",
@@ -599,6 +600,14 @@ func (b *fakeBackend) Diverged(s *Session, app string, since *string) *Error {
 	b.calls = append(b.calls, "diverged")
 	b.divergeds = append(b.divergeds, divergedCall{app, since})
 	return b.divergedErr
+}
+
+func (b *fakeBackend) Presence(s *Session, seen []PresenceEntry) *Error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.calls = append(b.calls, "presence")
+	b.presences = append(b.presences, seen)
+	return nil
 }
 
 func (b *fakeBackend) Closed(s *Session) { b.log("closed") }

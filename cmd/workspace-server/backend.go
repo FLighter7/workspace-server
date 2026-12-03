@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -422,11 +423,16 @@ func (s *server) InviteUpstream(ctx context.Context, machine string) (string, ti
 	return inv.Code, inv.ExpiresAt, err
 }
 
+// Devices lists the family's devices with their presence across the family:
+// connected to any server of it, through which others while not this one,
+// and when any last saw each.
 func (s *server) Devices() []web.DeviceInfo {
 	connected := map[string]bool{}
 	for _, si := range s.hub.Sessions() {
 		connected[si.Device] = true
 	}
+	family := s.hub.FamilyPresence()
+	names := s.familyNames()
 	list := s.devices.List()
 	out := make([]web.DeviceInfo, 0, len(list))
 	for _, d := range list {
@@ -440,6 +446,17 @@ func (s *server) Devices() []web.DeviceInfo {
 			LastSeen:  d.LastSeen,
 			Connected: connected[d.ID],
 		}
+		if p, ok := family[d.ID]; ok {
+			if p.LastSeen.After(info.LastSeen) {
+				info.LastSeen = p.LastSeen
+			}
+			for _, id := range p.Via {
+				if id != s.id.ServerID && !info.Connected {
+					info.Via = append(info.Via, cmp.Or(names[id], id))
+				}
+			}
+			info.Connected = info.Connected || len(info.Via) > 0
+		}
 		if si := d.Server; si != nil {
 			// What the user calls it, or else what it calls itself.
 			info.Name = d.ShownName()
@@ -448,6 +465,22 @@ func (s *server) Devices() []web.DeviceInfo {
 		out = append(out, info)
 	}
 	return out
+}
+
+// familyNames names the servers of the family by server id: this one, its
+// main when it is a subordinate, and every server of the registry, under
+// the name the user gave it or else its own.
+func (s *server) familyNames() map[string]string {
+	names := map[string]string{s.id.ServerID: s.name()}
+	if st := s.link.Status(); st.Linked && st.ServerID != "" {
+		names[st.ServerID] = st.Name
+	}
+	for _, d := range s.devices.List() {
+		if d.IsServer() && d.Server != nil {
+			names[d.Server.ServerID] = d.ShownName()
+		}
+	}
+	return names
 }
 
 // RenameServer names a linked server, and tells the family. A subordinate

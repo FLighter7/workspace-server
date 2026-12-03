@@ -136,6 +136,11 @@ type Writer interface {
 	// MergeFamily merges the main's registry into this one, and reports
 	// whether this one is ahead of it.
 	MergeFamily(list []devices.Entry, removed []devices.Tombstone, self devices.Self, main string) (bool, error)
+	// OwnPresence is who is connected to this server now, and when it saw
+	// each device; SetMainPresence keeps the family's as the main pushed it,
+	// nil while the main is out of reach.
+	OwnPresence() map[string]hub.Seen
+	SetMainPresence(view map[string]hub.Seen)
 	// ClearDevices forgets the family's registry: this server left the
 	// family.
 	ClearDevices() error
@@ -261,6 +266,7 @@ type Link struct {
 	kick      chan struct{} // reconnect now
 	watchKick chan struct{} // the family watcher: try again now
 	announce  chan struct{} // announce again: how devices reach this server changed
+	presence  chan struct{} // tell the main this server's presence again
 	invites   chan inviteReq
 	wg        sync.WaitGroup
 	bg        sync.WaitGroup // a switch the main asked for (takeOver)
@@ -325,7 +331,7 @@ func Open(d Deps) (*Link, error) {
 	}
 	return &Link{
 		d: d, st: st, fam: fam, kick: make(chan struct{}, 1), watchKick: make(chan struct{}, 1),
-		announce: make(chan struct{}, 1), invites: make(chan inviteReq),
+		announce: make(chan struct{}, 1), presence: make(chan struct{}, 1), invites: make(chan inviteReq),
 		pushes: map[string][]time.Time{}, stopped: map[string]bool{}, failing: map[string]string{}, resumes: map[string]chan struct{}{},
 		up: map[string]*string{}, links: map[string]*appLink{}, hidden: map[string][2]*string{}, local: map[string]chan struct{}{},
 		divs: map[string]*divergence{}, divTell: make(chan struct{}, 1),
@@ -970,6 +976,10 @@ func (l *Link) session(ctx context.Context) error {
 	cl.OnDevices(func(reg wsclient.Registry) { latest(registries, reg) })
 	takeOvers := make(chan struct{}, 1)
 	cl.OnTakeOver(func() { poke(takeOvers) })
+	presences := make(chan []wsclient.Seen, 1)
+	cl.OnPresence(func(seen []wsclient.Seen) { latest(presences, seen) })
+	// Who is connected through the main is known only while the link is.
+	defer l.d.Writer.SetMainPresence(nil)
 	var choicesMu sync.Mutex
 	var choiceList []wsclient.Choice
 	choices := make(chan struct{}, 1)
@@ -1010,8 +1020,24 @@ func (l *Link) session(ctx context.Context) error {
 		l.replicate(reg)
 		return nil
 	}
+	// Presence: this server's own view, at once and after every change of
+	// its sessions; the main answers with the family's, pushed again on
+	// every change.
+	tellPresence := func() error {
+		select {
+		case <-l.presence:
+		default:
+		}
+		if err := cl.Presence(ctx, ownSeen(l.d.Writer.OwnPresence())); err != nil {
+			return refused(err)
+		}
+		return nil
+	}
 	if announces {
 		if err := announce(); err != nil {
+			return err
+		}
+		if err := tellPresence(); err != nil {
 			return err
 		}
 	}
@@ -1099,6 +1125,15 @@ func (l *Link) session(ctx context.Context) error {
 			}
 		case reg := <-registries:
 			l.replicate(reg)
+		case seen := <-presences:
+			l.d.Writer.SetMainPresence(seenView(seen))
+		case <-l.presence:
+			if !announces {
+				continue
+			}
+			if err := tellPresence(); err != nil {
+				return err
+			}
 		case <-takeOvers:
 			// The main hands its role to this server: a planned switch,
 			// beside the link, which it stops.
@@ -1184,6 +1219,38 @@ func (l *Link) replicate(reg wsclient.Registry) {
 // RegistryChanged tells the link that this server changed the family's
 // registry itself, so that it announces it to the main. It never blocks.
 func (l *Link) RegistryChanged() { poke(l.announce) }
+
+// PresenceChanged tells the link that the sessions here changed, so that it
+// tells the main this server's presence again. It never blocks.
+func (l *Link) PresenceChanged() { poke(l.presence) }
+
+// ownSeen is this server's presence as it travels.
+func ownSeen(view map[string]hub.Seen) []wsclient.Seen {
+	wire := hub.PresenceToWire(view)
+	out := make([]wsclient.Seen, 0, len(wire))
+	for _, e := range wire {
+		out = append(out, wsclient.Seen{ID: e.ID, Via: e.Via, LastSeen: e.LastSeen})
+	}
+	return out
+}
+
+// seenView reads the family's presence as the main pushed it; a time that
+// does not read is left out.
+func seenView(seen []wsclient.Seen) map[string]hub.Seen {
+	out := make(map[string]hub.Seen, len(seen))
+	for _, e := range seen {
+		var at time.Time
+		if e.LastSeen != "" {
+			if t, err := time.Parse(time.RFC3339Nano, e.LastSeen); err == nil {
+				at = t.UTC()
+			}
+		}
+		via := slices.Clone(e.Via)
+		slices.Sort(via)
+		out[e.ID] = hub.Seen{Via: via, LastSeen: at}
+	}
+	return out
+}
 
 // adopt takes the main's app list: it adds the apps this server does not
 // serve yet to apps.json, gives every app the main's quota, and returns the

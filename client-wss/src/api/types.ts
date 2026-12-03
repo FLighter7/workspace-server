@@ -109,9 +109,12 @@ export interface DeviceInfo {
 	/** The machine a device of an app is paired on (MachineInfo); absent for a server. */
 	machine?: string;
 	pairedAt: string;
+	/** When a server of the family last saw it. */
 	lastSeen: string;
-	/** A session is open now. */
+	/** Connected to a server of the family now. */
 	connected: boolean;
+	/** The other servers it is connected through, while it is not connected to this one. */
+	via?: string[];
 	/** What a server-kind device announced; absent until it has. */
 	server?: LinkedServer;
 }

@@ -326,6 +326,7 @@ type call struct {
 	Keep     string          `json:"keep"`
 	Since    *string         `json:"since"`
 	Machine  string          `json:"machine"`
+	Seen     []Seen          `json:"seen"`
 }
 
 func (c *call) key() Key { return Key{Path: c.Path, ID: c.ID, Type: c.Type} }
@@ -352,6 +353,7 @@ type exchange struct {
 	PushDevices  []Device         `json:"pushDevices"`
 	PushRemoved  []Tombstone      `json:"pushRemoved"`
 	PushTakeOver bool             `json:"pushTakeOver"`
+	PushPresence []Seen           `json:"pushPresence"`
 	PushResolve  *Choice          `json:"pushResolve"`
 	Server       []map[string]any `json:"server"`
 	ServerBody   string           `json:"serverBody"`
@@ -430,6 +432,8 @@ func start(cl *Client, c *call) (any, error) {
 			since = &at
 		}
 		return nil, cl.Diverged(ctx, c.App, since)
+	case "presence":
+		return nil, cl.Presence(ctx, c.Seen)
 	case "invite":
 		inv, err := cl.Invite(ctx, c.Machine)
 		return map[string]any{"code": inv.Code, "expiresAt": inv.ExpiresAt.UTC().Format(time.RFC3339)}, err
@@ -490,7 +494,7 @@ func playExchange(t *testing.T, ex exchange) {
 	}
 	cl := NewClient(fc, app)
 
-	if ex.Push != nil || ex.PushDiverged != nil || ex.PushResolved != nil || ex.PushApps != nil || ex.PushDevices != nil || ex.PushTakeOver || ex.PushResolve != nil {
+	if ex.Push != nil || ex.PushDiverged != nil || ex.PushResolved != nil || ex.PushApps != nil || ex.PushDevices != nil || ex.PushTakeOver || ex.PushResolve != nil || ex.PushPresence != nil {
 		var heard []any
 		cl.OnChanged(func(rev *string) { heard = append(heard, rev) })
 		cl.OnDiverged(func(list []DivergedServer) { heard = append(heard, list) })
@@ -499,6 +503,7 @@ func playExchange(t *testing.T, ex exchange) {
 		cl.OnDevices(func(reg Registry) { heard = append(heard, registryResult(reg)) })
 		cl.OnTakeOver(func() { heard = append(heard, "takeOver") })
 		cl.OnChoice(func(c Choice) { heard = append(heard, map[string]any{"app": c.App, "keep": c.Keep, "since": c.Since}) })
+		cl.OnPresence(func(seen []Seen) { heard = append(heard, seen) })
 		play(cl, ex.Server, "")
 		var want any
 		if err := json.Unmarshal(ex.Result, &want); err != nil {
@@ -513,8 +518,8 @@ func playExchange(t *testing.T, ex exchange) {
 	if ex.Call.Method == "term" && ex.Call.server() == nil {
 		return // a frame this client never sends; only the server's side plays it
 	}
-	if ex.Call.Method == "diverged" && (ex.Error != "" || ex.Session != "link") {
-		return // nothing answers a diverged this client sends; only the server's side plays refusals
+	if (ex.Call.Method == "diverged" || ex.Call.Method == "presence") && (ex.Error != "" || ex.Session != "link") {
+		return // nothing answers what this client tells; only the server's side plays refusals
 	}
 
 	type outcome struct {

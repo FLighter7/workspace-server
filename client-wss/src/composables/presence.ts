@@ -2,6 +2,19 @@
 export interface Presence {
 	connected: boolean;
 	lastSeen: string;
+	/** The other servers it is connected through, while not this one. */
+	via?: string[];
+}
+
+/**
+ * The other servers a device is connected through by its apps' pairings:
+ * none when any of them is connected to this server, else every server any
+ * of them is connected through.
+ */
+export function viaOf(pairings: Presence[]): string[] {
+	const connected = pairings.filter((p) => p.connected);
+	if (connected.some((p) => !p.via?.length)) return [];
+	return [...new Set(connected.flatMap((p) => p.via ?? []))];
 }
 
 /** The connected ones first, then by when they were last seen, the latest first. */

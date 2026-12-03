@@ -91,6 +91,7 @@
 	"pairedAt": "Sparowano",
 	"lastSeen": "Ostatnio widziane",
 	"connectedNow": "Teraz połączone",
+	"connectedVia": "Połączone przez {server}",
 	"removeText": "Urządzenie straci dostęp. Aby znów synchronizować, trzeba będzie sparować je ponownie.",
 	"disconnect": "Odłącz",
 	"disconnectLabel": "Odłącz {name}",

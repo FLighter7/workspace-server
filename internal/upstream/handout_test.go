@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -179,6 +180,42 @@ func TestReplicaWhileTheMainIsAway(t *testing.T) {
 		t.Errorf("hello after the next link: %v, want badToken", err)
 	}
 	sub.connect("todo", kept, keptToken)
+}
+
+// Presence across the family: a device connected to one subordinate is
+// connected through it on the main and on the other subordinate, and goes
+// when the device leaves, or when that subordinate's link goes.
+func TestPresenceAcrossTheFamily(t *testing.T) {
+	main := startNode(t, "Desk")
+	laptop := startNode(t, "Laptop")
+	tablet := startNode(t, "Tablet")
+	laptop.linkTo(main)
+	tablet.linkTo(main)
+	id, token := main.pair("todo")
+	waitFor(t, "the laptop to admit the device", func() bool { _, ok := laptop.devices.Get(id); return ok })
+
+	through := func(n *node, want ...string) func() bool {
+		return func() bool { return slices.Equal(n.hub.FamilyPresence()[id].Via, want) }
+	}
+	phone := laptop.connect("todo", id, token)
+	waitFor(t, "the main to see the phone through the laptop", through(main, laptop.id.ServerID))
+	waitFor(t, "the tablet to see the phone through the laptop", through(tablet, laptop.id.ServerID))
+
+	phone.cl.Close()
+	waitFor(t, "the main to see the phone gone", through(main))
+	waitFor(t, "the tablet to see the phone gone", through(tablet))
+	if main.hub.FamilyPresence()[id].LastSeen.IsZero() {
+		t.Error("the main does not know when the phone was last seen")
+	}
+
+	laptop.connect("todo", id, token)
+	waitFor(t, "the main to see the phone again", through(main, laptop.id.ServerID))
+	laptop.cutOff(main, true)
+	laptop.link.NetworkChanged()
+	waitFor(t, "the main to drop the laptop's devices", through(main))
+	waitFor(t, "the laptop to forget the main's view", func() bool {
+		return slices.Equal(laptop.hub.FamilyPresence()[id].Via, []string{laptop.id.ServerID})
+	})
 }
 
 // A subordinate the main removed is no longer of the family: it forgets the

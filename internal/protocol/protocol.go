@@ -262,6 +262,17 @@ type DeviceEntry struct {
 	ServerNameAt string `json:"serverNameAt,omitempty"`
 }
 
+// PresenceEntry is one device in a presence frame: the servers of the family
+// it is connected to now, by server id, and when one of them last saw it
+// (RFC 3339 UTC with fractional seconds), "" when none has. A subordinate
+// tells its own view (Via its own id or nothing); a main pushes the
+// family's.
+type PresenceEntry struct {
+	ID       string   `json:"id"`
+	Via      []string `json:"via"`
+	LastSeen string   `json:"lastSeen,omitempty"`
+}
+
 // Tombstone is a device removed from the family, by id, and when (RFC 3339
 // UTC).
 type Tombstone struct {
@@ -380,6 +391,11 @@ type Backend interface {
 	// calls it only for a link session, sends no answer, and closes on an
 	// error with CodeProtocol; the backend returns no other error.
 	Diverged(s *Session, app string, since *string) *Error
+	// Presence is told, on a subordinate's link session, which devices are
+	// connected to it now and when it last saw each. The session calls it
+	// only for a link session, sends no answer, and closes on an error with
+	// CodeProtocol; the backend returns no other error.
+	Presence(s *Session, seen []PresenceEntry) *Error
 
 	// Forget deletes the device and closes its sessions. It answers the
 	// client's forget, and it also undoes a pairing the client has not

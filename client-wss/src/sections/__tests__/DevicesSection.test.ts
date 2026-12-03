@@ -218,6 +218,23 @@ describe('DevicesSection on a main', () => {
 		expect(text()).toContain('Connected now');
 	});
 
+	it('says which server a device is connected through when it is not this one', async () => {
+		const away = { ...desk, connected: true, via: ['Laptop'] };
+		vi.spyOn(serverApi, 'devices').mockResolvedValue([laptop, away]);
+		mountPage(Page);
+		await settle();
+		const card = [...document.querySelectorAll('h3')]
+			.find((h) => h.textContent?.includes('Desk'))
+			?.closest('li') as HTMLElement;
+		expect(card.textContent).toContain('Connected through Laptop');
+		expect(labelled('Apps on Desk: 1, connected now: 1')).not.toBeNull();
+		labelled('Apps on Desk: 1, connected now: 1').click();
+		await settle();
+		expect(document.querySelector('[role="dialog"]')?.textContent).toContain(
+			'Connected through Laptop',
+		);
+	});
+
 	it('lists a device with an app connected first, then the latest seen, not by name', async () => {
 		const zeta = { ...desk, id: 'Zeta000000000001', machine: 'Machine000000003' };
 		vi.spyOn(serverApi, 'machines').mockResolvedValue([

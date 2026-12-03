@@ -99,6 +99,11 @@ type Deps struct {
 	// whether it was the first: false when none waits for a choice. It must
 	// not call back into the hub.
 	ChooseOwn func(app, keep string) bool
+	// PresenceChanged, if set, is told, a moment after the sessions here
+	// change (presenceDelay), that this server's presence changed: a
+	// subordinate's link then tells the main its own view. It must not
+	// block.
+	PresenceChanged func()
 	// RegistryChanged, if set, is told after every change this server makes
 	// to the family's registry itself (a pairing, a removal, a rename, a
 	// move), but not after a registry merged in from the main: a
@@ -168,6 +173,8 @@ type Hub struct {
 
 	annMu     sync.Mutex         // guards announced; taken under an app's lock
 	announced map[string]*string // per app, the revision last told its sessions
+
+	pres presenceState // the family's presence; see presence.go
 }
 
 var _ protocol.Backend = (*Hub)(nil)
@@ -487,6 +494,7 @@ func (h *Hub) Announce(s *protocol.Session, server protocol.ServerInfo, reg prot
 		s.PushDevices(h.registry())
 		h.devicesMu.Unlock()
 	}
+	h.presenceChanged() // it hears the family's presence too
 	return nil
 }
 
@@ -831,9 +839,16 @@ func (h *Hub) Closed(s *protocol.Session) {
 	m, ok := h.sessions[s]
 	delete(h.sessions, s)
 	h.mu.Unlock()
-	if ok {
-		h.d.Devices.Touch(m.device)
+	if !ok {
+		return
 	}
+	h.d.Devices.Touch(m.device)
+	// A subordinate whose link session closed tells nothing any more of
+	// who is connected to it, unless it opened another meanwhile.
+	if m.registry && len(h.registered(func(o member) bool { return o.device == m.device && o.registry })) == 0 {
+		h.subordinateLeft(m.device)
+	}
+	h.presenceChanged()
 }
 
 // Sessions lists the authenticated sessions, sorted by app, device and
@@ -963,8 +978,9 @@ func (h *Hub) CloseApp(id string) {
 
 func (h *Hub) register(s *protocol.Session, m member) {
 	h.mu.Lock()
-	defer h.mu.Unlock()
 	h.sessions[s] = m
+	h.mu.Unlock()
+	h.presenceChanged()
 }
 
 // registered returns the registered sessions that match.

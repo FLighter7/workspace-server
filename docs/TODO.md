@@ -4,7 +4,7 @@ Open work, and what is left to check. Remove an item when it is done; add what y
 
 ## The family plan
 
-- **Apps and devices on every server of the family, and "only on this server" or "everywhere" when deleting** (the user's request and decisions, 2026-12-03): [plans/2026-12-03-family.md](plans/2026-12-03-family.md). Stage 1 (the family's registry on every server, L43–L47) is done; stages 2–7 are open: presence across the family, pairing on any server, the family's app list, deleting with a scope, the pages and docs, the release (`1.0.0-rc.3`) and todo.
+- **Apps and devices on every server of the family, and "only on this server" or "everywhere" when deleting** (the user's request and decisions, 2026-12-03): [plans/2026-12-03-family.md](plans/2026-12-03-family.md). Stages 1 and 2 (the family's registry on every server, presence across the family; L43–L48) are done; stages 3–7 are open: pairing on any server, the family's app list, deleting with a scope, the pages and docs, the release (`1.0.0-rc.3`) and todo.
 
 ## The files plan
 

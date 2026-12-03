@@ -189,6 +189,11 @@ func (n *node) open() {
 				l.RegistryChanged()
 			}
 		},
+		PresenceChanged: func() {
+			if l := n.cur.Load(); l != nil {
+				l.PresenceChanged()
+			}
+		},
 	})
 	n.cfg.Backend = n.hub
 	n.linkDeps = Deps{
