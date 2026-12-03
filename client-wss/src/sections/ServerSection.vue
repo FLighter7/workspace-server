@@ -33,6 +33,12 @@
 	min-width: 7.5rem;
 }
 
+// The space free on the data folder's volume: smaller than the path, and bold, so it stands out.
+// Nested to outweigh the typography class's own weight, whatever order the styles load in.
+.what .free {
+	font-weight: 700;
+}
+
 // The servers this one waits for, after it took the role of main over.
 .waiting {
 	display: flex;
@@ -103,7 +109,10 @@
 								<code>{{ status.dataDir }}</code>
 							</p>
 							<!-- Always a line of its own: a long path wraps, and the space would land anywhere. -->
-							<p v-if="status.dataFree !== null" class="text-body-medium text-medium-emphasis">
+							<p
+								v-if="status.dataFree !== null"
+								:class="['text-body-small', 'text-medium-emphasis', $style.free]"
+							>
 								{{ t('dataFreeRow', { size: format.bytes(status.dataFree) }) }}
 							</p>
 						</div>
