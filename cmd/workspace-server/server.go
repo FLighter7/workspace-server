@@ -693,6 +693,8 @@ func newServer(opts serverOptions, logger *log.Logger) (*server, error) {
 		RegistryChanged: func() { s.link.RegistryChanged() },
 		// Who is connected here goes to the main the same way.
 		PresenceChanged: func() { s.link.PresenceChanged() },
+		// So does a change of the family's app list made here.
+		AppListChanged: func() { s.link.AppListChanged() },
 	})
 	s.link, err = upstream.Open(upstream.Deps{
 		Path:       filepath.Join(dir, upstreamFile),

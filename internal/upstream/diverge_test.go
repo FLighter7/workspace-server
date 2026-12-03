@@ -392,8 +392,8 @@ func TestRestartWhileTheChoiceIsCarriedOut(t *testing.T) {
 	}
 }
 
-// The quota is the main's: the subordinate takes it for the apps it adds
-// and for those it has, and follows a change.
+// The quota is the family's: the subordinate takes the main's for the apps
+// it adds and for those it has, and a later change.
 func TestQuotaFromTheMain(t *testing.T) {
 	main := startNode(t, "Desk")
 	sub := startNode(t, "Laptop")
@@ -414,9 +414,6 @@ func TestQuotaFromTheMain(t *testing.T) {
 	}
 	main.hub.AppsChanged()
 	waitFor(t, "the changed quota", func() bool { n, _ := sub.apps.Get("notes"); return n.Quota == 5<<20 })
-	if !sub.logs.has("its quota is the main's now") {
-		t.Error("the quota taken was not logged")
-	}
 }
 
 // A planned switch of the main is refused while an app is diverged; a
@@ -444,12 +441,11 @@ func TestPlannedSwitchRefusedWhileDiverged(t *testing.T) {
 	}
 }
 
-// An app removed on the subordinate's page while the main lists it: its
-// sync stops first, and what the link held of it goes with its folder. A
-// change on the main meanwhile moves nothing (the deletion of everything the
-// main holds was once pushed, from the old base); the app comes back with
-// the main's next list as a first link, the empty set here taking the
-// main's.
+// An app removed on the subordinate's page: its sync stops first, and what
+// the link held of it goes with its folder, so a change on the main
+// meanwhile moves nothing (the deletion of everything the main holds was
+// once pushed, from the old base). Then the family removes it: the main
+// too, once the subordinate tells it its list, and it does not come back.
 func TestRemovedAppOnTheSubordinate(t *testing.T) {
 	main := startNode(t, "Desk")
 	sub := startNode(t, "Laptop")
@@ -468,19 +464,21 @@ func TestRemovedAppOnTheSubordinate(t *testing.T) {
 		t.Fatalf("the main's set %v after the app was removed on the subordinate, want %v", main.set("todo"), want)
 	}
 	if _, ok := sub.apps.Get("todo"); ok {
-		t.Fatal("the removed app is listed again before the main's next list")
+		t.Fatal("the removed app is listed again")
 	}
 
+	sub.hub.AppsChanged()
+	waitFor(t, "the main to remove it too", func() bool { _, ok := main.apps.Get("todo"); return !ok })
 	main.hub.AppsChanged()
-	waitFor(t, "the app back, with the main's set", func() bool { return maps.Equal(sub.set("todo"), want) && sub.agreedOn("todo", want) })
-	if !maps.Equal(main.set("todo"), want) {
-		t.Errorf("the main's set %v, want %v", main.set("todo"), want)
+	time.Sleep(500 * time.Millisecond)
+	if _, ok := sub.apps.Get("todo"); ok {
+		t.Error("the app removed in the family came back on the subordinate")
 	}
 }
 
 // An app removed on the subordinate while it waits for a choice: the
-// divergence goes with it, here and on the main, and when the app comes
-// back nothing is asked; the main's set is taken as at a first link.
+// divergence goes with it, here and on the main, and the family removes the
+// app, the main too.
 func TestRemovedAppWhileDiverged(t *testing.T) {
 	main := startNode(t, "Desk")
 	sub := startNode(t, "Laptop")
@@ -496,15 +494,11 @@ func TestRemovedAppWhileDiverged(t *testing.T) {
 	waitFor(t, "the main to forget it", func() bool { return len(main.hub.Divergences("todo")) == 0 })
 	waitFor(t, "the main's devices to hear it settled", func() bool { return phone.hearsNoDivergence() })
 
-	main.hub.AppsChanged()
-	waitFor(t, "the app back", func() bool { _, ok := sub.apps.Get("todo"); return ok })
-	if w := sub.device("todo").welcome; len(w.Diverged) != 0 {
-		t.Errorf("the subordinate asks %+v after the app came back", w.Diverged)
+	if main.etag("todo") != onMain {
+		t.Errorf("the main's set changed before it heard of the removal: %v", main.etag("todo"))
 	}
-	waitFor(t, "the main's set here", func() bool { return sub.etag("todo") == onMain })
-	if main.etag("todo") != onMain || len(main.set("todo")) != 1 {
-		t.Errorf("the main's set %v changed", main.set("todo"))
-	}
+	sub.hub.AppsChanged()
+	waitFor(t, "the main to remove it too", func() bool { _, ok := main.apps.Get("todo"); return !ok })
 }
 
 // A planned switch waits for the whole family: a subordinate whose own

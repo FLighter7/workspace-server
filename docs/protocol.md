@@ -164,7 +164,7 @@ The first client frame, `hello` or `pair`, carries `proto: 1`. Any other number 
 | `abort {tx}` | `aborted {tx}` |
 | `resolve {server, keep}` | `resolved {server}` |
 | `forget` | the device entry is deleted; the server closes every session of the device |
-| `apps` (server-kind devices only) | `apps {apps}` |
+| `apps {apps, removed?}` (server-kind devices only) | `apps {apps, removed?}` |
 | `diverged {app, since}` (link sessions) | nothing: the main keeps it (see "Divergence between servers") |
 | `presence {seen}` (link sessions) | nothing: the main keeps it (see "Presence") |
 | `announce {server, devices, removed?}` (link sessions) | `devices {devices, removed}` |
@@ -172,7 +172,7 @@ The first client frame, `hello` or `pair`, carries `proto: 1`. Any other number 
 |  | `changed {revision}`: the app's set has a new revision (see "Pushes") |
 |  | `diverged {servers}`: the servers whose copy of the app diverged from their main's (see "Divergence") |
 |  | `resolved {server}`: a divergence was settled (see "Divergence") |
-|  | `apps {apps}`: to every link session after the server's app list changes |
+|  | `apps {apps, removed?}`: to every link session after the family's app list changes |
 |  | `devices {devices, removed}`: to every link session that announced, after the device registry changes |
 |  | `takeOver`: to a subordinate's link session, when its main hands it the role of main |
 |  | `presence {seen}`: to every link session that announced, the family's presence, after every change (see "Presence") |
@@ -323,9 +323,10 @@ A workspace-server can be a **subordinate** of another, its **main**: it mirrors
   - `forget` deletes the server-kind device and closes every session of it.
   - A `hello` without `app` from a device of an app gets `unknownApp`, as it always did; from an unknown device or with a wrong token, `badToken`.
 - **App sessions:** a server-kind device says `hello {proto, app, device, token}` for any app the server lists, and the session works as a device's.
-- **The app list:** `apps` asks for the server's apps; the answer is `apps {apps: [{id, name, quota}, …]}`, sorted by id, `[]` when there is none. `quota` is the app's quota in bytes (see "Limits"): a subordinate takes it as its own, so the two servers refuse the same sets. A client reads a missing `quota` as none given.
-  - Only sessions of a server-kind device may ask. Any other session gets `protocol`, and the channel closes; before authentication the answer is `notAuthenticated`.
-  - Every link session also gets `apps {apps}` unasked whenever the list changes, never before its `welcome`. The answer and the push look alike: each carries the whole current list, so act on the latest.
+- **The app list** is the family's: every server holds it whole. `apps {apps: [{id, name, quota, nameAt?, quotaAt?, addedAt?}, …], removed?: [{id, at, added}, …]}`, sorted by id: `quota` is the app's quota in bytes (see "Limits"), so every server refuses the same sets; `nameAt` and `quotaAt` are when the name and the quota last changed, and `addedAt` when the app was last added (RFC 3339 UTC with fractional seconds); `removed` the apps removed from the family, `[{id, at, added}]`: when, and which addition of the app (its `addedAt`), the newest 1,000. A client reads a missing `quota` as none given.
+  - A subordinate sends its list, `apps {apps, removed?}`, at every link session and whenever it changes the list itself; the main merges it into its own and answers with the result. **Merging:** a name and a quota take the later change, the main's on equal times; removals are the union, and a removal removes only the addition it names, so an app removed on any server goes from all, while one added again later, or another server's own addition of the id made before the two met, lives; an app only one side holds, and living, is added on the other. A server removes an app the family removed with its data, as its page's Delete does.
+  - Only sessions of a server-kind device may send it, and it must carry `apps`. Any other session, or one without `apps`, gets `protocol`, and the channel closes; before authentication the answer is `notAuthenticated`.
+  - Every link session also gets `apps {apps, removed?}` unasked whenever the list changes, never before its `welcome`; the subordinate merges it into its own, and tells its own again while it holds something the main's lacks. The answer and the push look alike: each carries the whole current list, so act on the latest.
 - **Divergence between servers:** a subordinate tells its main the state of its copy of each app over its link session, and the main hands a choice made there back the same way. The devices' side is "Divergence" above.
   - **`diverged {app, since}`** from the subordinate: `since` (RFC 3339 UTC, with fractional seconds to the nanosecond, so that two divergences that begin within one second read apart) is when its copy of `app` diverged from the main's and began to wait for a device's choice; `null` when none waits (it never diverged, the divergence is over, or a device chose, on either server). Nothing answers it. The subordinate sends it for every app the main lists at every link session, and again whenever that changes.
   - **The main** lists every subordinate whose copy waits to its own sessions of the app, and keeps it, with a choice its devices make, across a restart, until the subordinate tells `null`. A `since` other than the one it keeps is a new divergence, for which a choice made before does not count. An app the main does not list, and a server that never announced itself, are ignored.

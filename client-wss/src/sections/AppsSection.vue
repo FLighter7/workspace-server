@@ -43,7 +43,7 @@
 		<AddAppDialog
 			v-model="addOpen"
 			:ids="apps.map((app) => app.id)"
-			:linked="linked"
+			:family="family"
 			@added="onAdded"
 		/>
 		<DeleteAppDialog
@@ -88,9 +88,8 @@ import s from '@/styles/section.module.scss';
  * the cards). One card each (AppCard): its files, the space they take of its
  * quota, its folder, and what needs the user (a divergence to choose on a
  * device, a sync the quota holds). This section does what the
- * cards ask: changing the quota (a card turns Change off for an app a
- * subordinate follows its main for: the main sets that one), opening the
- * folder, listing the app's devices (to remove one), deleting the app, and
+ * cards ask: changing the quota (on any server of a family alike: the quota
+ * is the family's), opening the folder, listing the app's devices (to remove one), deleting the app, and
  * adding one. The list is polled while the section is shown, so the marks
  * come and go by themselves.
  */
@@ -127,10 +126,12 @@ const listingDevices = computed(() =>
 );
 
 /**
- * A subordinate: it takes the quota of each app its main lists from the main
- * (AppInfo.followsMain); an app only it serves is its own.
+ * This server is of a family (a subordinate, or a main with subordinates):
+ * the family shares one app list, so an app and its quota reach every server.
  */
-const linked = computed(() => upstream.value?.linked === true);
+const family = computed(
+	() => upstream.value?.linked === true || (upstream.value?.subordinates ?? 0) > 0,
+);
 
 /**
  * The apps, and the link, for the add form's hint. The link is read on its own:

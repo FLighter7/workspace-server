@@ -215,13 +215,33 @@ type Sink interface {
 	Close() error
 }
 
-// AppInfo is one entry of the app list a server-kind session is told: the
-// app's id, its name and its quota in bytes, which a subordinate takes as
-// its own.
+// AppInfo is one app of the family's list as its servers tell it one
+// another: its id, its name and its quota in bytes, and when each last
+// changed and when the app was last added (RFC 3339 UTC with fractional
+// seconds), of which the later wins.
 type AppInfo struct {
+	ID      string `json:"id"`
+	Name    string `json:"name"`
+	Quota   int64  `json:"quota"`
+	NameAt  string `json:"nameAt,omitempty"`
+	QuotaAt string `json:"quotaAt,omitempty"`
+	AddedAt string `json:"addedAt,omitempty"`
+}
+
+// AppRemoval is an app removed from the family, as it travels: its id,
+// when (RFC 3339 UTC), and which addition of it (the addedAt of the app
+// removed), the only one it removes.
+type AppRemoval struct {
 	ID    string `json:"id"`
-	Name  string `json:"name"`
-	Quota int64  `json:"quota"`
+	At    string `json:"at"`
+	Added string `json:"added"`
+}
+
+// AppList is the family's app list as it travels: the apps, and the
+// additions of apps removed.
+type AppList struct {
+	Apps    []AppInfo
+	Removed []AppRemoval
 }
 
 // ServerInfo is how a device reaches a server: a pairing code without the
@@ -323,10 +343,11 @@ type Backend interface {
 	// is KindDevice or KindServer; a server-kind pair names no app (app is
 	// empty) and opens a link session.
 	Pair(s *Session, kind, app, secret, name string) (device, token string, w Welcome, err *Error)
-	// Apps returns the app list for an authenticated session that asks for
-	// it. Only a server-kind device may ask: any other gets an error with
+	// Apps merges the family's app list a subordinate tells, in, into this
+	// server's and returns the result, which the session answers with. Only
+	// a server-kind device may tell one: any other gets an error with
 	// CodeProtocol, which closes the session.
-	Apps(s *Session) ([]AppInfo, *Error)
+	Apps(s *Session, in AppList) (AppList, *Error)
 	// Announce takes a subordinate's connection data and its registry of the
 	// family from its link session, merges the registry into its own, and
 	// answers with the result, which it sends with s.PushDevices, as it does

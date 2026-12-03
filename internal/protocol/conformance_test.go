@@ -105,7 +105,7 @@ type call struct {
 	Server   json.RawMessage `json:"server"` // connection data, or a server id in resolve
 	Term     *int            `json:"term"`
 	Devices  *[]DeviceEntry  `json:"devices"`
-	Removed  []Tombstone     `json:"removed"`
+	Removed  json.RawMessage `json:"removed"`
 	Path     string          `json:"path"`
 	ID       string          `json:"id"`
 	Type     string          `json:"type"`
@@ -119,6 +119,7 @@ type call struct {
 	Cursor   *string         `json:"cursor"`
 	Since    json.RawMessage `json:"since"`
 	Seen     []PresenceEntry `json:"seen"`
+	Apps     *[]AppInfo      `json:"apps"`
 }
 
 func (c *call) key() Key { return Key{Path: c.Path, ID: c.ID, Type: c.Type} }
@@ -149,7 +150,7 @@ type exchange struct {
 	PushResolved *string                    `json:"pushResolved"`
 	PushApps     []AppInfo                  `json:"pushApps"`
 	PushDevices  []DeviceEntry              `json:"pushDevices"`
-	PushRemoved  []Tombstone                `json:"pushRemoved"`
+	PushRemoved  json.RawMessage            `json:"pushRemoved"`
 	PushTakeOver bool                       `json:"pushTakeOver"`
 	PushPresence []PresenceEntry            `json:"pushPresence"`
 	PushResolve  *struct {
@@ -174,6 +175,20 @@ type frameVectors struct {
 			IfEtag *string `json:"ifEtag"`
 		} `json:"client"`
 	} `json:"tolerated"`
+}
+
+// rawTo decodes raw into v, and leaves v as it is for none.
+func rawTo(raw json.RawMessage, v any) {
+	if len(raw) > 0 {
+		_ = json.Unmarshal(raw, v)
+	}
+}
+
+// tombstonesOf is a removed list of devices, nil for none.
+func tombstonesOf(raw json.RawMessage) []Tombstone {
+	var out []Tombstone
+	rawTo(raw, &out)
+	return out
 }
 
 // configure puts the backend in the state an exchange describes.
@@ -273,6 +288,8 @@ func configure(t *testing.T, b *fakeBackend, state map[string]json.RawMessage) {
 			b.resolveErr = refusal(raw)
 		case "apps":
 			decode(raw, &b.apps)
+		case "appsRemoved":
+			decode(raw, &b.appsRemoved)
 		case "appsError":
 			b.appsErr = refusal(raw)
 		case "devices":
@@ -411,9 +428,13 @@ func TestConformanceExchanges(t *testing.T) {
 			case ex.PushResolved != nil:
 				s.PushResolved(*ex.PushResolved)
 			case ex.PushApps != nil:
-				s.PushApps(ex.PushApps)
+				var removed []AppRemoval
+				rawTo(ex.PushRemoved, &removed)
+				s.PushApps(AppList{Apps: ex.PushApps, Removed: removed})
 			case ex.PushDevices != nil:
-				s.PushDevices(Registry{Devices: ex.PushDevices, Removed: ex.PushRemoved})
+				var removed []Tombstone
+				rawTo(ex.PushRemoved, &removed)
+				s.PushDevices(Registry{Devices: ex.PushDevices, Removed: removed})
 			case ex.PushTakeOver:
 				s.PushTakeOver()
 			case ex.PushPresence != nil:
@@ -495,6 +516,14 @@ func checkCall(t *testing.T, b *fakeBackend, ex exchange) {
 		if n != 1 {
 			t.Errorf("backend %s called %d times, want 1", c.Method, n)
 		}
+		if c.Method == "apps" {
+			var removed []AppRemoval
+			rawTo(c.Removed, &removed)
+			want := AppList{Apps: *c.Apps, Removed: removed}
+			if got := b.appsIn[0]; !reflect.DeepEqual(got, want) {
+				t.Errorf("backend Apps got %+v, want %+v", got, want)
+			}
+		}
 	case "announce":
 		if ex.Error != "" {
 			return
@@ -504,7 +533,7 @@ func checkCall(t *testing.T, b *fakeBackend, ex exchange) {
 			t.Errorf("backend Announce got %+v, want %+v", b.announces, *si)
 		}
 		reg := b.registries[0]
-		if c.Devices == nil || !reflect.DeepEqual(reg.Devices, *c.Devices) || !reflect.DeepEqual(reg.Removed, c.Removed) {
+		if c.Devices == nil || !reflect.DeepEqual(reg.Devices, *c.Devices) || !reflect.DeepEqual(reg.Removed, tombstonesOf(c.Removed)) {
 			t.Errorf("backend Announce got registry %+v, want devices %+v removed %+v", reg, c.Devices, c.Removed)
 		}
 	case "term":

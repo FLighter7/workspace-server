@@ -921,7 +921,7 @@ func TestDeleteAppNeedsConfirm(t *testing.T) {
 }
 
 // PUT /api/apps/{id} changes the quota, and nothing else: the backend's
-// refusals map to their codes, and a subordinate's to 409 followsMain.
+// refusals map to their codes.
 func TestSetAppQuota(t *testing.T) {
 	f := newFake()
 	h := newTestHandler(f)
@@ -947,12 +947,6 @@ func TestSetAppQuota(t *testing.T) {
 		t.Errorf("refused changes reached the backend: %v", f.quotas)
 	}
 
-	f.quotaErr = fmt.Errorf("set the quota: %w", ErrFollowsMain)
-	w := put("/api/apps/todo", `{"quota":2097152}`)
-	wantError(t, w, http.StatusConflict, "followsMain")
-	if !strings.Contains(w.Body.String(), "main") {
-		t.Errorf("the reason is missing: %s", w.Body.String())
-	}
 	f.quotaErr = errors.New("write apps.json: disk full")
 	wantError(t, put("/api/apps/todo", `{"quota":2097152}`), http.StatusInternalServerError, "internal")
 }
@@ -1249,7 +1243,7 @@ func TestJSONShape(t *testing.T) {
 		}
 	}
 	for path, want := range map[string][]string{
-		"/api/apps":             {"devices", "diverged", "files", "folder", "followsMain", "id", "modified", "name", "quota", "size"},
+		"/api/apps":             {"devices", "diverged", "files", "folder", "id", "modified", "name", "quota", "size"},
 		"/api/devices":          {"app", "connected", "id", "lastSeen", "name", "pairedAt"},
 		"/api/pairing/refusals": {"app", "at", "device"},
 	} {

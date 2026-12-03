@@ -19,7 +19,6 @@ const todo: AppInfo = {
 	devices: 2,
 	folder: 'C:\\ws\\WSS-Data\\apps\\todo',
 	diverged: [],
-	followsMain: false,
 };
 
 const notes: AppInfo = {
@@ -32,7 +31,6 @@ const notes: AppInfo = {
 	devices: 0,
 	folder: 'C:\\ws\\WSS-Data\\apps\\notes',
 	diverged: [],
-	followsMain: false,
 };
 
 /** Todo's two devices, one of them connected now, and a linked server, which is no app's. */
@@ -410,9 +408,7 @@ describe('AppsSection on a main', () => {
 	});
 
 	it("keeps the dialog open with the server's refusal", async () => {
-		vi.spyOn(serverApi, 'setQuota').mockRejectedValue(
-			new ApiError('followsMain', 'linked to a main'),
-		);
+		vi.spyOn(serverApi, 'setQuota').mockRejectedValue(new ApiError('invalid', 'under the files'));
 		mountPage(AppsSection);
 		await settle();
 		byLabel('Change the quota of Todo')?.click();
@@ -423,9 +419,7 @@ describe('AppsSection on a main', () => {
 		await settle();
 		dialog().querySelector('form')?.dispatchEvent(new Event('submit'));
 		await settle();
-		expect(dialog().textContent).toContain(
-			'This server is linked to a main server, which sets the quotas.',
-		);
+		expect(dialog().textContent).toContain('The values were not accepted. (under the files)');
 	});
 
 	it('changes nothing when the field is left as it was, so a quota of no whole MB stays', async () => {
@@ -545,6 +539,8 @@ describe('AppsSection on a main', () => {
 	});
 
 	it('names the least alone while the disk says nothing, and refuses less', async () => {
+		// A main with no subordinates: the quota is this server's alone.
+		upstream.mockResolvedValue({ ...asMain, subordinates: 0 });
 		const addApp = vi.spyOn(serverApi, 'addApp').mockResolvedValue(null);
 		mountPage(AppsSection);
 		await settle();
@@ -570,6 +566,8 @@ describe('AppsSection on a main', () => {
 		await settle();
 		await openAddDialog();
 		expect(text()).toContain('From 10 to 120 MB (no more than the disk has free)');
+		// A main with a subordinate: the quota is the family's.
+		expect(text()).toContain('It applies on every server of the family');
 
 		const [id, , quota] = [...document.querySelectorAll('form input')] as HTMLInputElement[];
 		id.value = 'photos';
@@ -607,30 +605,43 @@ describe('AppsSection on a subordinate', () => {
 		upstream.mockResolvedValue(asSubordinate);
 	});
 
-	it('turns Change off for an app the main lists, its tooltip saying where to change it', async () => {
-		const mail = { ...todo, id: 'mail', name: 'Mail', followsMain: true };
-		apps.mockResolvedValue([{ ...todo, followsMain: true }, mail, notes]);
+	it("changes the quota as a main does: the quota is the family's", async () => {
+		const setQuota = vi.spyOn(serverApi, 'setQuota').mockResolvedValue(null);
 		mountPage(AppsSection);
 		await settle();
-		const hint = "The maximum storage size can be changed on the main server's page.";
-		const change = byLabel('Change the quota of Todo');
-		expect(change?.disabled).toBe(true);
-		expect(change?.getAttribute('aria-description')).toBe(hint);
-		expect(change?.parentElement?.getAttribute('title')).toBe(hint);
-		expect(folderButton('Todo')).not.toBeNull();
-		expect(byLabel('Change the quota of Mail')?.disabled).toBe(true);
-		// The tooltip alone says where: no line on the page.
-		expect(text()).not.toContain(hint);
-		// An app only this server serves is its own.
-		const own = byLabel('Change the quota of Notes');
-		expect(own?.disabled).toBe(false);
-		expect(own?.parentElement?.hasAttribute('title')).toBe(false);
-		// A new app takes a quota, which the main's replaces if it serves the app too.
+		for (const name of ['Todo', 'Notes']) {
+			const change = byLabel(`Change the quota of ${name}`);
+			expect(change?.disabled).toBe(false);
+			// No reason it would be off: no description, no tooltip around it.
+			expect(change?.hasAttribute('aria-description')).toBe(false);
+			expect(change?.closest('[title]')).toBeNull();
+		}
+		expect(text()).not.toContain("main server's page");
+
+		byLabel('Change the quota of Todo')?.click();
+		await settle();
+		const field = dialog().querySelector('input') as HTMLInputElement;
+		field.value = '80';
+		field.dispatchEvent(new Event('input'));
+		await settle();
+		dialog().querySelector('form')?.dispatchEvent(new Event('submit'));
+		await settle();
+		expect(setQuota).toHaveBeenCalledWith('todo', 80 * MB);
+		expect(noticeState.current).toEqual({
+			key: 'quotaSaved',
+			values: { app: 'Todo', quota: '80 MB' },
+		});
+	});
+
+	it("says in the add form that a new app's quota is the family's", async () => {
+		mountPage(AppsSection);
+		await settle();
 		await openAddDialog();
 		expect([...document.querySelectorAll('form input')]).toHaveLength(3);
 		expect(text()).toContain(
-			"If the main server serves an app with this ID too, the main's quota replaces it.",
+			'It applies on every server of the family; of two changes, the later one counts.',
 		);
+		expect(text()).not.toContain('You can change it later.');
 	});
 
 	it('names the main it diverged from, and a sync the quota holds', async () => {
@@ -639,7 +650,6 @@ describe('AppsSection on a subordinate', () => {
 				...todo,
 				diverged: [{ serverId: 'MainServer01', name: 'Desk', since: '2026-11-13T09:00:00Z' }],
 				failing: 'quota',
-				followsMain: true,
 			},
 		]);
 		mountPage(AppsSection);
@@ -647,6 +657,6 @@ describe('AppsSection on a subordinate', () => {
 		expect(text()).toContain('Diverged: choose on a device');
 		expect(text()).toContain("The app's files here and on Desk differ.");
 		expect(text()).toContain('Held by the quota');
-		expect(text()).toContain("Raise the quota on the main's page, or remove files in the app");
+		expect(text()).toContain('Raise the quota, or remove files in the app');
 	});
 });

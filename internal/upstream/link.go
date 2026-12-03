@@ -104,9 +104,6 @@ var (
 	ErrBadCode    = errors.New("this is not a pairing code of a workspace-server")
 	ErrOwnCode    = errors.New("the pairing code is this server's own")
 	ErrNotStopped = errors.New("the write guard has not stopped this app")
-	// ErrFollowed: the main sets this app's quota, since this server
-	// follows the main for it.
-	ErrFollowed = errors.New("this server follows its main for this app, and the main sets its quota")
 )
 
 // RefusedError is a pairing the upstream server refused or that could not
@@ -138,6 +135,9 @@ type Writer interface {
 	// each device; SetMainPresence keeps the family's as the main pushed it,
 	// nil while the main is out of reach.
 	OwnPresence() map[string]hub.Seen
+	// MergeApps merges the main's app list into this one, and reports
+	// whether this one is ahead of it.
+	MergeApps(list []apps.App, removed []apps.Removal) (bool, error)
 	SetMainPresence(view map[string]hub.Seen)
 	// ClearDevices forgets the family's registry: this server left the
 	// family.
@@ -265,6 +265,7 @@ type Link struct {
 	watchKick chan struct{} // the family watcher: try again now
 	announce  chan struct{} // announce again: how devices reach this server changed
 	presence  chan struct{} // tell the main this server's presence again
+	appsKick  chan struct{} // tell the main this server's app list again
 	wg        sync.WaitGroup
 	bg        sync.WaitGroup // a switch the main asked for (takeOver)
 
@@ -294,11 +295,6 @@ type Link struct {
 	// another of its subordinates diverged on it and waits for a choice
 	// (welcome and diverged pushes); absent when none does. Under divMu.
 	others map[string]string
-
-	// quotaMu orders the main's quotas, which adopt writes with the list of
-	// apps followed, and a quota changed here (SetLocalQuota), so that a
-	// change here never lands on an app just followed.
-	quotaMu sync.Mutex
 }
 
 // Open loads the link from deps.Path; a missing file is a main's state. It
@@ -328,7 +324,7 @@ func Open(d Deps) (*Link, error) {
 	}
 	return &Link{
 		d: d, st: st, fam: fam, kick: make(chan struct{}, 1), watchKick: make(chan struct{}, 1),
-		announce: make(chan struct{}, 1), presence: make(chan struct{}, 1),
+		announce: make(chan struct{}, 1), presence: make(chan struct{}, 1), appsKick: make(chan struct{}, 1),
 		pushes: map[string][]time.Time{}, stopped: map[string]bool{}, failing: map[string]string{}, resumes: map[string]chan struct{}{},
 		up: map[string]*string{}, links: map[string]*appLink{}, hidden: map[string][2]*string{}, local: map[string]chan struct{}{},
 		divs: map[string]*divergence{}, divTell: make(chan struct{}, 1),
@@ -585,7 +581,7 @@ func (l *Link) pair(ctx context.Context, c wsclient.PairingCode) (*state, error)
 	if err := st.save(l.d.Path); err != nil {
 		return nil, fmt.Errorf("save %s: %w", l.d.Path, err)
 	}
-	if _, err := cl.Apps(ctx); err != nil {
+	if _, err := cl.Apps(ctx, l.ownApps()); err != nil {
 		// The main may not have heard the confirmation, and then it drops
 		// the pairing: so does this server.
 		_ = removeFile(l.d.Path)
@@ -916,8 +912,8 @@ func (l *Link) session(ctx context.Context) error {
 		return refused(err)
 	}
 	defer cl.Close()
-	lists := make(chan []wsclient.App, 1)
-	cl.OnApps(func(list []wsclient.App) { latest(lists, list) })
+	lists := make(chan wsclient.AppList, 1)
+	cl.OnApps(func(list wsclient.AppList) { latest(lists, list) })
 	registries := make(chan wsclient.Registry, 1)
 	cl.OnDevices(func(reg wsclient.Registry) { latest(registries, reg) })
 	takeOvers := make(chan struct{}, 1)
@@ -944,8 +940,20 @@ func (l *Link) session(ctx context.Context) error {
 	}
 	l.keepHosts(w.Hosts)
 	l.keepTerm(w.Term)
-	if _, err := cl.Apps(ctx); err != nil {
-		return refused(err)
+	// The family's app list: this server's, which the main merges and
+	// answers with (the answer reaches lists too).
+	tellApps := func() error {
+		select {
+		case <-l.appsKick:
+		default:
+		}
+		if _, err := cl.Apps(ctx, l.ownApps()); err != nil {
+			return refused(err)
+		}
+		return nil
+	}
+	if err := tellApps(); err != nil {
+		return err
 	}
 	// A main that lists subordinates takes announce; one from before does
 	// not, and this server then stays unknown to its devices. Every announce
@@ -1071,6 +1079,10 @@ func (l *Link) session(ctx context.Context) error {
 			}
 		case reg := <-registries:
 			l.replicate(reg)
+		case <-l.appsKick:
+			if err := tellApps(); err != nil {
+				return err
+			}
 		case seen := <-presences:
 			l.d.Writer.SetMainPresence(seenView(seen))
 		case <-l.presence:
@@ -1194,80 +1206,74 @@ func seenView(seen []wsclient.Seen) map[string]hub.Seen {
 	return out
 }
 
-// adopt takes the main's app list: it adds the apps this server does not
-// serve yet to apps.json, gives every app the main's quota, and returns the
-// ids to sync. A quota out of this server's range is left as it was, and
-// logged.
-func (l *Link) adopt(list []wsclient.App) []string {
-	l.quotaMu.Lock()
-	defer l.quotaMu.Unlock()
-	var want []string
-	changed := false
-	for _, a := range list {
-		if !apps.ValidID(a.ID) {
-			continue
-		}
-		if _, ok := l.d.Apps.Get(a.ID); !ok {
-			err := l.d.Apps.Add(apps.App{ID: a.ID, Name: a.Name, Quota: a.Quota})
-			if errors.Is(err, apps.ErrInvalid) && a.Quota != 0 {
-				l.d.Logf("app %q: the main's quota of %d bytes is out of range here; it gets this server's default", a.ID, a.Quota)
-				err = l.d.Apps.Add(apps.App{ID: a.ID, Name: a.Name})
-			}
-			switch {
-			case err == nil:
-				changed = true
-				l.d.Logf("app %q added: the main serves it", a.ID)
-			case !errors.Is(err, apps.ErrExists):
-				l.d.Logf("app %q: cannot add it, so it does not sync: %v", a.ID, err)
-				continue
-			}
-		}
-		if a.Quota != 0 {
-			switch moved, err := l.d.Apps.SetQuota(a.ID, a.Quota); {
-			case err != nil:
-				l.d.Logf("app %q: cannot take the main's quota of %d bytes: %v", a.ID, a.Quota, err)
-			case moved:
-				changed = true
-				l.d.Logf("app %q: its quota is the main's now, %d bytes", a.ID, a.Quota)
-			}
-		}
-		want = append(want, a.ID)
+// adopt merges the main's app list into this server's (Writer.MergeApps:
+// the later change wins, the main's on a tie, and an app removed anywhere
+// goes) and returns the ids to sync: the apps both serve. When this
+// server's list holds something the main's lacks, it tells the main again.
+func (l *Link) adopt(list wsclient.AppList) []string {
+	entries, removed := appsFromWire(list)
+	ahead, err := l.d.Writer.MergeApps(entries, removed)
+	if err != nil {
+		l.d.Logf("merge the main's app list: %v", err)
 	}
-	if changed {
-		l.d.Writer.AppsChanged()
+	if ahead {
+		poke(l.appsKick)
+	}
+	// An app the main lists lives unless its removal names that addition.
+	gone := map[string]bool{}
+	for _, r := range removed {
+		gone[r.ID+"@"+r.Added.UTC().Format(time.RFC3339Nano)] = true
+	}
+	var want []string
+	for _, a := range entries {
+		if _, listed := l.d.Apps.Get(a.ID); listed && !gone[a.ID+"@"+a.AddedAt.UTC().Format(time.RFC3339Nano)] {
+			want = append(want, a.ID)
+		}
 	}
 	slices.Sort(want)
-	l.mu.Lock()
-	if l.st != nil && !slices.Equal(l.st.Apps, want) {
-		l.st.Apps = slices.Clone(want)
-		l.saveLocked()
-	}
-	l.mu.Unlock()
 	return want
 }
 
-// Follows reports whether this server follows its main for app: it is a
-// subordinate, and the main listed app the last time it sent its apps. The
-// main sets such an app's quota. An app only this server serves (added here,
-// or one the main stopped serving) is its own.
-func (l *Link) Follows(app string) bool {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return l.st != nil && slices.Contains(l.st.Apps, app)
+// AppListChanged tells the link that this server changed the family's app
+// list itself, so that it tells the main. It never blocks.
+func (l *Link) AppListChanged() { poke(l.appsKick) }
+
+// ownApps is this server's app list of the family, as it travels.
+func (l *Link) ownApps() wsclient.AppList {
+	wire := hub.AppsToWire(l.d.Apps.List(), l.d.Apps.Removed())
+	out := wsclient.AppList{Apps: make([]wsclient.App, 0, len(wire.Apps))}
+	for _, a := range wire.Apps {
+		out.Apps = append(out.Apps, wsclient.App{ID: a.ID, Name: a.Name, Quota: a.Quota, NameAt: a.NameAt, QuotaAt: a.QuotaAt, AddedAt: a.AddedAt})
+	}
+	for _, r := range wire.Removed {
+		out.Removed = append(out.Removed, wsclient.AppRemoval{ID: r.ID, At: r.At, Added: r.Added})
+	}
+	return out
 }
 
-// SetLocalQuota runs set, which changes app's quota on this server, unless
-// this server follows its main for app (ErrFollowed). It runs under the
-// lock adopt writes the main's quotas under, so a change here and the main's
-// list are never interleaved: a main that lists app later writes its own
-// quota over this one.
-func (l *Link) SetLocalQuota(app string, set func() error) error {
-	l.quotaMu.Lock()
-	defer l.quotaMu.Unlock()
-	if l.Follows(app) {
-		return ErrFollowed
+// appsFromWire reads an app list as the main sent it; an entry or a time
+// that does not read is left out.
+func appsFromWire(list wsclient.AppList) ([]apps.App, []apps.Removal) {
+	parse := func(s string) time.Time {
+		t, err := time.Parse(time.RFC3339Nano, s)
+		if err != nil {
+			return time.Time{}
+		}
+		return t.UTC()
 	}
-	return set()
+	out := make([]apps.App, 0, len(list.Apps))
+	for _, a := range list.Apps {
+		if apps.ValidID(a.ID) {
+			out = append(out, apps.App{ID: a.ID, Name: a.Name, Quota: a.Quota, NameAt: parse(a.NameAt), QuotaAt: parse(a.QuotaAt), AddedAt: parse(a.AddedAt)})
+		}
+	}
+	removed := make([]apps.Removal, 0, len(list.Removed))
+	for _, r := range list.Removed {
+		if at := parse(r.At); apps.ValidID(r.ID) && !at.IsZero() {
+			removed = append(removed, apps.Removal{ID: r.ID, At: at, Added: parse(r.Added)})
+		}
+	}
+	return out, removed
 }
 
 // forgetDropped forgets the base of the apps listed here that the main no

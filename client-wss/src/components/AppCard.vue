@@ -181,19 +181,14 @@
 						:quota="app.quota"
 						:label="t('quotaUsed', { app: app.name })"
 					/>
-					<!-- A disabled button takes no pointer events, so the reason it is off is the
-						title of the span around it: hovering the button shows it. -->
-					<span :class="$style.change" :title="followsMainHint">
-						<VBtn
-							variant="text"
-							:disabled="app.followsMain"
-							:aria-label="t('changeQuotaLabel', { app: app.name })"
-							:aria-description="followsMainHint"
-							@click="emit('quota')"
-						>
-							{{ t('changeQuota') }}
-						</VBtn>
-					</span>
+					<VBtn
+						:class="$style.change"
+						variant="text"
+						:aria-label="t('changeQuotaLabel', { app: app.name })"
+						@click="emit('quota')"
+					>
+						{{ t('changeQuota') }}
+					</VBtn>
 				</div>
 
 				<dl :class="$style.tiles">
@@ -260,9 +255,8 @@ import UsageBar from './UsageBar.vue';
 /**
  * One app of the list: the name, with Open folder and Delete, two icons, at
  * the right of it, and the ID under it; the space the files take of the quota
- * (the sizes in the unit that fits over a bar, and Change at the right, off
- * for an app whose quota the main sets, its tooltip saying where to change
- * it); the last write and the number of devices, two tiles, the second of which opens
+ * (the sizes in the unit that fits over a bar, and Change at the right); the
+ * last write and the number of devices, two tiles, the second of which opens
  * the app's devices; and what needs the user (a divergence, a sync the quota
  * holds, a full quota). The folder's path is the Open folder button's name and
  * its tooltip; an app with no folder yet has no Open folder, and Delete stands
@@ -290,12 +284,6 @@ const devicesLabel = computed(() => {
 		? t('devicesLabel', values)
 		: t('devicesOnlineLabel', { ...values, online: format.number(props.online) });
 });
-
-/**
- * Why Change is off, for an app whose quota the main sets (on a subordinate):
- * its tooltip, and its description for a screen reader.
- */
-const followsMainHint = computed(() => (props.app.followsMain ? t('quotaFollowsMain') : undefined));
 
 const hasMarks = computed(
 	() =>

@@ -314,7 +314,7 @@ type call struct {
 	Server   json.RawMessage `json:"server"` // a server's data, or a server id in resolve
 	Term     int             `json:"term"`
 	Devices  *[]Device       `json:"devices"`
-	Removed  []Tombstone     `json:"removed"`
+	Removed  json.RawMessage `json:"removed"`
 	Revision json.RawMessage `json:"revision"`
 	Cursor   string          `json:"cursor"`
 	Path     string          `json:"path"`
@@ -326,6 +326,7 @@ type call struct {
 	Keep     string          `json:"keep"`
 	Since    *string         `json:"since"`
 	Seen     []Seen          `json:"seen"`
+	Apps     *[]App          `json:"apps"`
 }
 
 func (c *call) key() Key { return Key{Path: c.Path, ID: c.ID, Type: c.Type} }
@@ -410,11 +411,24 @@ func start(cl *Client, c *call) (any, error) {
 	case "forget":
 		return nil, cl.Forget(ctx)
 	case "apps":
-		return cl.Apps(ctx)
+		var own AppList
+		if c.Apps != nil {
+			var removed []AppRemoval
+			if len(c.Removed) > 0 {
+				_ = json.Unmarshal(c.Removed, &removed)
+			}
+			own = AppList{Apps: *c.Apps, Removed: removed}
+		}
+		list, err := cl.Apps(ctx, own)
+		return appListResult(list), err
 	case "announce":
 		var own Registry
 		if c.Devices != nil {
-			own = Registry{Devices: *c.Devices, Removed: c.Removed}
+			var removed []Tombstone
+			if len(c.Removed) > 0 {
+				_ = json.Unmarshal(c.Removed, &removed)
+			}
+			own = Registry{Devices: *c.Devices, Removed: removed}
 		}
 		reg, err := cl.Announce(ctx, *c.server(), own)
 		return registryResult(reg), err
@@ -435,6 +449,20 @@ func start(cl *Client, c *call) (any, error) {
 		return nil, cl.Presence(ctx, c.Seen)
 	}
 	panic("unknown method " + c.Method)
+}
+
+// appListResult is list as the vectors write one: the removals only when
+// there are any.
+func appListResult(list AppList) map[string]any {
+	apps := list.Apps
+	if apps == nil {
+		apps = []App{}
+	}
+	r := map[string]any{"apps": apps}
+	if len(list.Removed) > 0 {
+		r["removed"] = list.Removed
+	}
+	return r
 }
 
 // welcomeResult is w as the vectors write a welcome: role and servers
@@ -495,7 +523,7 @@ func playExchange(t *testing.T, ex exchange) {
 		cl.OnChanged(func(rev *string) { heard = append(heard, rev) })
 		cl.OnDiverged(func(list []DivergedServer) { heard = append(heard, list) })
 		cl.OnResolved(func(server string) { heard = append(heard, server) })
-		cl.OnApps(func(list []App) { heard = append(heard, list) })
+		cl.OnApps(func(list AppList) { heard = append(heard, appListResult(list)) })
 		cl.OnDevices(func(reg Registry) { heard = append(heard, registryResult(reg)) })
 		cl.OnTakeOver(func() { heard = append(heard, "takeOver") })
 		cl.OnChoice(func(c Choice) { heard = append(heard, map[string]any{"app": c.App, "keep": c.Keep, "since": c.Since}) })

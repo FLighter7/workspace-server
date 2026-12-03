@@ -98,6 +98,11 @@ type Deps struct {
 	// whether it was the first: false when none waits for a choice. It must
 	// not call back into the hub.
 	ChooseOwn func(app, keep string) bool
+	// AppListChanged, if set, is told after every change this server makes
+	// to the family's app list itself (an app added, removed, its quota
+	// changed), but not after a list merged in from the main: a
+	// subordinate's link then tells its main its list. It must not block.
+	AppListChanged func()
 	// PresenceChanged, if set, is told, a moment after the sessions here
 	// change (presenceDelay), that this server's presence changed: a
 	// subordinate's link then tells the main its own view. It must not
@@ -411,21 +416,80 @@ func (h *Hub) familyServers() []protocol.ServerInfo {
 	return out
 }
 
-// Apps returns the app list to a session of a server-kind device. Any other
-// session gets a protocol error, which closes it.
-func (h *Hub) Apps(s *protocol.Session) ([]protocol.AppInfo, *protocol.Error) {
+// Apps merges in, the family's app list a subordinate tells over a session
+// of its server-kind device, into this server's (this server's change wins a
+// tie: it is the main), and answers with the result; it pushes the result to
+// every link session when the list changed. An app the family removed is
+// removed here with its data, beside the call. Any other session gets a
+// protocol error, which closes it.
+func (h *Hub) Apps(s *protocol.Session, in protocol.AppList) (protocol.AppList, *protocol.Error) {
 	h.mu.Lock()
 	m, ok := h.sessions[s]
 	h.mu.Unlock()
 	if !ok || !m.server || m.family {
-		return nil, &protocol.Error{Code: protocol.CodeProtocol, Message: "only a server linked to this one may ask for the app list"}
+		return protocol.AppList{}, &protocol.Error{Code: protocol.CodeProtocol, Message: "only a server linked to this one may tell its app list"}
 	}
+	list, removed, err := AppsFromWire(in)
+	if err != nil {
+		return protocol.AppList{}, &protocol.Error{Code: protocol.CodeProtocol, Message: "apps: " + err.Error()}
+	}
+	res, err := h.d.Apps.Merge(list, removed, false)
+	if err != nil {
+		return protocol.AppList{}, h.errInternal(err)
+	}
+	h.tookApps(res)
 	return h.appList(), nil
 }
 
-// AppsChanged tells every link session the app list as it is now. The
-// server calls it after every change to the list.
+// MergeApps merges the main's app list into this server's, on a
+// subordinate: the main's change wins a tie. An app the family removed is
+// removed here with its data, beside the call. It reports whether this list
+// is ahead of the main's, holding something the main lacks, which the link
+// then tells it.
+func (h *Hub) MergeApps(list []apps.App, removed []apps.Removal) (bool, error) {
+	res, err := h.d.Apps.Merge(list, removed, true)
+	if err != nil {
+		return false, err
+	}
+	h.tookApps(res)
+	return res.Ahead, nil
+}
+
+// tookApps acts on a merge of the family's app list: it removes, beside the
+// caller, the apps the family removed, and tells the link sessions the new
+// list.
+func (h *Hub) tookApps(res apps.MergeResult) {
+	if len(res.Gone) > 0 {
+		go func() {
+			for _, id := range res.Gone {
+				if err := h.RemoveApp(id); err != nil && !errors.Is(err, apps.ErrNotFound) {
+					h.d.Logf("app %q: the family removed it, and removing it here failed: %v", id, err)
+					continue
+				}
+				h.d.Logf("app %q: the family removed it; it is removed here with its data", id)
+			}
+			h.pushApps()
+		}()
+	}
+	if res.Changed {
+		h.pushApps()
+	}
+}
+
+// AppsChanged tells every link session the app list as it is now, and
+// Deps.AppListChanged that this server changed it, so that a subordinate
+// tells its main. The server calls it after every change its page makes to
+// the list.
 func (h *Hub) AppsChanged() {
+	h.pushApps()
+	if h.d.AppListChanged != nil {
+		h.d.AppListChanged()
+	}
+}
+
+// pushApps tells every link session of a subordinate the app list as it is
+// now.
+func (h *Hub) pushApps() {
 	h.appsMu.Lock()
 	defer h.appsMu.Unlock()
 	list := h.appList()
@@ -787,14 +851,60 @@ func (h *Hub) registry() protocol.Registry {
 	return ToWire(h.d.Devices.Entries(), h.d.Devices.Removed())
 }
 
-// appList is the listed apps, sorted by id.
-func (h *Hub) appList() []protocol.AppInfo {
-	list := h.d.Apps.List()
-	out := make([]protocol.AppInfo, 0, len(list))
+// appList is the family's app list as this server holds it, as it travels.
+func (h *Hub) appList() protocol.AppList {
+	return AppsToWire(h.d.Apps.List(), h.d.Apps.Removed())
+}
+
+// AppsToWire is an app list as it travels, the apps sorted by id.
+func AppsToWire(list []apps.App, removed []apps.Removal) protocol.AppList {
+	out := protocol.AppList{Apps: make([]protocol.AppInfo, 0, len(list))}
 	for _, a := range list {
-		out = append(out, protocol.AppInfo{ID: a.ID, Name: a.Name, Quota: a.Quota})
+		out.Apps = append(out.Apps, protocol.AppInfo{
+			ID: a.ID, Name: a.Name, Quota: a.Quota,
+			NameAt: wireTime(a.NameAt), QuotaAt: wireTime(a.QuotaAt), AddedAt: wireTime(a.AddedAt),
+		})
+	}
+	for _, r := range removed {
+		out.Removed = append(out.Removed, protocol.AppRemoval{ID: r.ID, At: wireTime(r.At), Added: wireTime(r.Added)})
 	}
 	return out
+}
+
+// AppsFromWire reads an app list as it travels. A time that does not read
+// is an error.
+func AppsFromWire(in protocol.AppList) ([]apps.App, []apps.Removal, error) {
+	parse := func(s string) (time.Time, error) {
+		if s == "" {
+			return time.Time{}, nil
+		}
+		t, err := time.Parse(time.RFC3339Nano, s)
+		return t.UTC(), err
+	}
+	list := make([]apps.App, 0, len(in.Apps))
+	for _, a := range in.Apps {
+		app := apps.App{ID: a.ID, Name: a.Name, Quota: a.Quota}
+		var err error
+		if app.NameAt, err = parse(a.NameAt); err == nil {
+			if app.QuotaAt, err = parse(a.QuotaAt); err == nil {
+				app.AddedAt, err = parse(a.AddedAt)
+			}
+		}
+		if err != nil {
+			return nil, nil, fmt.Errorf("app %q: %v", a.ID, err)
+		}
+		list = append(list, app)
+	}
+	removed := make([]apps.Removal, 0, len(in.Removed))
+	for _, r := range in.Removed {
+		at, err := parse(r.At)
+		added, err2 := parse(r.Added)
+		if err != nil || err2 != nil {
+			return nil, nil, fmt.Errorf("removed %q: %v", r.ID, errors.Join(err, err2))
+		}
+		removed = append(removed, apps.Removal{ID: r.ID, At: at, Added: added})
+	}
+	return list, removed, nil
 }
 
 // Forget deletes the device, if it belongs to app or is a server-kind device,

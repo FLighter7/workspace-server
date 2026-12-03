@@ -18,7 +18,6 @@ const app: AppInfo = {
 	devices: 0,
 	folder: '/data/WSS-Data/apps/notes',
 	diverged: [],
-	followsMain: false,
 };
 
 afterEach(() => {

@@ -49,7 +49,7 @@ func (e *env) linkSession(t *testing.T, remote, srv, token string) (*protocol.Se
 func settleLink(t *testing.T, s *protocol.Session, fc *fakeChannel) []obj {
 	t.Helper()
 	n := len(framesOf(fc, "apps"))
-	s.HandleText(`{"t":"apps"}`)
+	s.HandleText(`{"t":"apps","apps":[]}`)
 	waitFrames(t, fc, "apps", n+1)
 	return fc.frames()
 }

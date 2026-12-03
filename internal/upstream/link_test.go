@@ -194,6 +194,11 @@ func (n *node) open() {
 				l.RegistryChanged()
 			}
 		},
+		AppListChanged: func() {
+			if l := n.cur.Load(); l != nil {
+				l.AppListChanged()
+			}
+		},
 		PresenceChanged: func() {
 			if l := n.cur.Load(); l != nil {
 				l.PresenceChanged()
@@ -647,10 +652,11 @@ func TestPullWhenOnlyTheMainMoved(t *testing.T) {
 	}
 }
 
-// The main's app list: the subordinate adds the apps it lacks, syncs an app
-// added on the main, and stops syncing one removed there while its data
-// stays.
-func TestAppList(t *testing.T) {
+// The family's app list: an app added on either server reaches the other,
+// with its documents; one removed on either goes from both, with its data,
+// also when removed while the two are apart; and added again later, it
+// comes back.
+func TestFamilyAppList(t *testing.T) {
 	main := startNode(t, "Desk")
 	sub := startNode(t, "Laptop")
 	if err := main.apps.Add(apps.App{ID: "notes", Name: "Notes"}); err != nil {
@@ -660,55 +666,59 @@ func TestAppList(t *testing.T) {
 	if err := sub.apps.Add(apps.App{ID: "photos", Name: "Photos"}); err != nil {
 		t.Fatal(err)
 	}
-	if sub.link.Follows("todo") {
-		t.Error("a main follows todo")
-	}
+	photos := sub.write("photos", `{"p":1}`, nil)
 
 	sub.linkTo(main)
 	waitFor(t, "notes to be added and pulled", func() bool { return sub.etag("notes") == notes })
 	if a, ok := sub.apps.Get("notes"); !ok || a.Name != "Notes" {
 		t.Errorf("the subordinate's notes app: %+v, %v; want it named Notes", a, ok)
 	}
-	// The apps the main lists are followed, their quota the main's; one only
-	// the subordinate serves is its own. upstream.json keeps the list.
-	if !sub.link.Follows("notes") || !sub.link.Follows("todo") || sub.link.Follows("photos") {
-		t.Errorf("follows notes %v, todo %v, photos %v; want true, true, false",
-			sub.link.Follows("notes"), sub.link.Follows("todo"), sub.link.Follows("photos"))
-	}
-	if st, err := load(sub.link.d.Path); err != nil || !slices.Equal(st.Apps, []string{"notes", "todo"}) {
-		t.Errorf("upstream.json apps = %v, %v; want notes and todo", st, err)
-	}
-	ran := 0
-	if err := sub.link.SetLocalQuota("photos", func() error { ran++; return nil }); err != nil || ran != 1 {
-		t.Errorf("SetLocalQuota(photos) = %v, ran %d times; want it run", err, ran)
-	}
-	if err := sub.link.SetLocalQuota("notes", func() error { ran++; return nil }); !errors.Is(err, ErrFollowed) || ran != 1 {
-		t.Errorf("SetLocalQuota(notes) = %v, ran %d times; want ErrFollowed without running", err, ran)
-	}
+	waitFor(t, "photos to be added on the main and pushed", func() bool { return main.etag("photos") == photos })
+	waitFor(t, "every app to sync", func() bool {
+		return slices.Equal(sub.link.Status().Apps, []string{"notes", "photos", "todo"})
+	})
 
+	// Added on the main later: it reaches the subordinate.
 	if err := main.apps.Add(apps.App{ID: "chess", Name: "Chess"}); err != nil {
 		t.Fatal(err)
 	}
 	main.hub.AppsChanged()
 	waitFor(t, "chess to be added", func() bool { _, ok := sub.apps.Get("chess"); return ok })
-	waitFor(t, "chess to sync", func() bool { return slices.Contains(sub.link.Status().Apps, "chess") })
 	chess := main.write("chess", `{"c":1}`, nil)
 	waitFor(t, "chess to be pulled", func() bool { return sub.etag("chess") == chess })
 
+	// Removed on the main: gone from the subordinate, with its data.
 	if err := main.hub.RemoveApp("notes"); err != nil {
 		t.Fatal(err)
 	}
 	main.hub.AppsChanged()
-	waitFor(t, "notes to stop syncing", func() bool { return !slices.Contains(sub.link.Status().Apps, "notes") })
-	if _, ok := sub.apps.Get("notes"); !ok || sub.etag("notes") != notes {
-		t.Errorf("notes on the subordinate after its removal on the main: listed %v, etag %q; want both kept", ok, sub.etag("notes"))
+	waitFor(t, "notes to go from the subordinate", func() bool { _, ok := sub.apps.Get("notes"); return !ok })
+	waitFor(t, "notes' data to go", func() bool { l, err := sub.store.List("notes"); return err != nil || len(setOf(l)) == 0 })
+
+	// Removed on the subordinate while the main is away: gone from the
+	// main once the two meet.
+	if err := main.l.Close(); err != nil {
+		t.Fatal(err)
 	}
-	waitFor(t, "notes' base to go", func() bool { _, ok := sub.link.baseOf("notes"); return !ok })
-	if sub.link.Follows("notes") {
-		t.Error("the subordinate still follows notes, which the main no longer serves")
+	waitFor(t, "the link to notice", func() bool { return !sub.link.Status().Connected })
+	if err := sub.hub.RemoveApp("photos"); err != nil {
+		t.Fatal(err)
 	}
-	if !slices.Equal(sub.link.Status().Apps, []string{"chess", "todo"}) {
-		t.Errorf("synced apps %v, want chess and todo", sub.link.Status().Apps)
+	sub.hub.AppsChanged()
+	main.listen()
+	waitFor(t, "photos to go from the main", func() bool { _, ok := main.apps.Get("photos"); return !ok })
+
+	// Added again on the subordinate, later: it lives again on both.
+	if err := sub.apps.Add(apps.App{ID: "notes", Name: "Notes again"}); err != nil {
+		t.Fatal(err)
+	}
+	sub.hub.AppsChanged()
+	waitFor(t, "notes to come back on the main", func() bool {
+		a, ok := main.apps.Get("notes")
+		return ok && a.Name == "Notes again"
+	})
+	if _, ok := sub.apps.Get("photos"); ok {
+		t.Error("photos came back on the subordinate")
 	}
 }
 

@@ -8,7 +8,7 @@ import { buildServer, onLoopback, SCRATCH, Server } from './servers';
  * The Apps tab on two real servers on this machine, a main ("Desk") and a
  * server linked to it ("Laptop"), whose copies of todo differ before the
  * link: both pages mark the divergence by the other server's name; the
- * quota is changed on the main's page, and the laptop follows it, read-only.
+ * quota is changed on either server's page, and the other follows it.
  * Opening a folder is answered by a stand-in in the browser, so no window
  * opens; the server's side of it is tested in Go.
  */
@@ -116,15 +116,10 @@ test('both pages mark the divergence by the other server, and say to choose on a
 	await desk.context().close();
 });
 
-test("the quota is changed on the main's page, and the laptop follows it, read-only", async ({
+test("the quota is changed on either server's page, and the other follows it", async ({
 	browser,
 }) => {
 	const { main, sub } = servers();
-
-	// The laptop's API refuses: its quotas are the main's.
-	await expect(sub.api('PUT', '/api/apps/todo', { quota: 30 * MB })).rejects.toThrow(
-		/409.*followsMain/,
-	);
 
 	const desk = await openPage(browser, main.base, '#apps');
 	const card = todoCard(desk);
@@ -163,8 +158,8 @@ test("the quota is changed on the main's page, and the laptop follows it, read-o
 	const mainApps = await main.api<App[]>('GET', '/api/apps');
 	expect(mainApps.find((app) => app.id === 'todo')?.quota).toBe(30 * MB);
 	await expectNoCspViolations(desk);
-	await desk.context().close();
 
+	// The laptop follows the main's change.
 	await expect
 		.poll(
 			async () =>
@@ -172,24 +167,40 @@ test("the quota is changed on the main's page, and the laptop follows it, read-o
 			{ timeout: 20_000 },
 		)
 		.toBe(30 * MB);
-	// An app only the laptop serves keeps a quota of its own.
-	await sub.api('POST', '/api/apps', { id: 'photos', name: 'Photos' });
 	const laptop = await openPage(browser, sub.base, '#apps');
 	const subCard = todoCard(laptop);
-	await expect(laptop.getByRole('button', { name: 'Change the quota of Photos' })).toBeVisible();
 	await expect(subCard).toContainText('of 30 MB');
 	await laptop.screenshot({ path: join(SHOTS, 'apps-linked.png') });
-	// Change is there but off, and hovering it says where the quota is changed: no line on the page.
-	const hint = "The maximum storage size can be changed on the main server's page.";
+
+	// Change works on the laptop's page as on the main's, with no hint that it would not.
 	const subChange = subCard.getByRole('button', { name: 'Change the quota of Todo' });
-	await expect(subChange).toBeDisabled();
-	await expect(subChange).toHaveAccessibleDescription(hint);
-	await expect(subCard.locator(`[title="${hint}"]`)).toHaveCount(1);
-	await expect(laptop.locator('main')).not.toContainText(hint);
-	// A new app takes a quota of its own, until the main serves it too.
+	await expect(subChange).toBeEnabled();
+	await expect(subChange).toHaveAccessibleDescription('');
+	await subChange.click();
+	const subDialog = laptop.getByRole('dialog', { name: 'Data of Todo' });
+	const subField = subDialog.getByLabel('Maximum size', { exact: true });
+	await expect(subField).toHaveValue('30');
+	await subField.fill('40');
+	await subDialog.getByRole('button', { name: 'Save' }).click();
+	await expect(subDialog).toBeHidden();
+	await expect(notice(laptop)).toHaveText('The quota of Todo is now 40 MB.');
+	await expect(subCard).toContainText('of 40 MB');
+
+	// The main follows the laptop's change, on its page too.
+	await expect
+		.poll(
+			async () =>
+				(await main.api<App[]>('GET', '/api/apps')).find((app) => app.id === 'todo')?.quota,
+			{ timeout: 20_000 },
+		)
+		.toBe(40 * MB);
+	await expect(card).toContainText('of 40 MB', { timeout: 20_000 });
+	await desk.context().close();
+
+	// A new app's quota is the family's: the add form says so.
 	await laptop.getByRole('button', { name: 'Add an app' }).click();
 	await expect(laptop.getByLabel('Maximum size', { exact: true })).toHaveValue('50');
-	await expect(laptop.getByText("the main's quota replaces it")).toBeVisible();
+	await expect(laptop.getByText('It applies on every server of the family')).toBeVisible();
 	await expectNoCspViolations(laptop);
 	await laptop.context().close();
 });

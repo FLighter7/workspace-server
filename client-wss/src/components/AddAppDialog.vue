@@ -47,7 +47,7 @@
 						autocomplete="off"
 						:label="t('quotaField')"
 						:suffix="t('quotaUnit')"
-						:hint="t(linked ? 'quotaAddLinkedHint' : 'quotaAddHint', { range })"
+						:hint="t(family ? 'quotaAddFamilyHint' : 'quotaAddHint', { range })"
 						persistent-hint
 						:rules="[quotaRule]"
 						@beforeinput="digitsOnly"
@@ -83,11 +83,12 @@ import StatusLine from './StatusLine.vue';
 
 /**
  * The form for a new app: its id, its name, its quota. `ids` are the apps the
- * server serves already, and `linked` says that this server is a subordinate,
- * where the main's quota replaces this one once the main lists the app too.
+ * server serves already, and `family` says that this server is linked to
+ * others (a main with subordinates, or a subordinate), where the app and its
+ * quota reach every server and the later of two changes counts.
  * The server checks everything again; its refusal stays in the dialog.
  */
-const props = defineProps<{ ids: string[]; linked: boolean }>();
+const props = defineProps<{ ids: string[]; family: boolean }>();
 const open = defineModel<boolean>({ required: true });
 const emit = defineEmits<{ added: [] }>();
 

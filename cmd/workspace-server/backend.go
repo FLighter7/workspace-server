@@ -168,9 +168,6 @@ func (s *server) Apps() []web.AppInfo {
 			Devices:  counts[a.ID],
 			Diverged: s.divergences(a.ID, link),
 			Failing:  link.Failing[a.ID],
-			// On a subordinate, an app the main lists: the main sets its
-			// quota.
-			FollowsMain: s.link.Follows(a.ID),
 		}
 		// An app that has no folder yet (nothing ever written) has nothing
 		// to open, so the page offers no Open folder.
@@ -214,26 +211,14 @@ func (s *server) divergences(app string, link upstream.Status) []web.Divergence 
 	return out
 }
 
-// SetQuota sets the app's quota, and tells this server's subordinates,
-// which take it with the app list. A subordinate refuses for an app it
-// follows its main for, whose quota is the main's; an app only it serves
-// is its own. A quota under what the app's files take already is refused
-// as invalid: the app would be full at once. The link orders the write
-// with the main's quotas (Link.SetLocalQuota), so a link made meanwhile
-// never has it land on an app it has just started to follow.
+// SetQuota sets the app's quota, on any server of the family, and tells the
+// family, where the later change wins. A quota under what the app's files
+// take already is refused as invalid: the app would be full at once.
 func (s *server) SetQuota(id string, quota int64) error {
-	var changed bool
-	err := s.link.SetLocalQuota(id, func() error {
-		if err := s.quotaHolds(id, quota); err != nil {
-			return err
-		}
-		var err error
-		changed, err = s.apps.SetQuota(id, quota)
+	if err := s.quotaHolds(id, quota); err != nil {
 		return err
-	})
-	if errors.Is(err, upstream.ErrFollowed) {
-		return fmt.Errorf("%w: %s", web.ErrFollowsMain, err)
 	}
+	changed, err := s.apps.SetQuota(id, quota)
 	if err != nil {
 		return err
 	}

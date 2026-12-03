@@ -191,12 +191,31 @@ type Paired struct {
 	Token  string `json:"token"`
 }
 
-// App is one entry of a server's app list: its id, name and quota in bytes
-// (0 when the server named none).
+// App is one app of the family's list: its id, name and quota in bytes (0
+// when the server named none), and when each last changed and when the app
+// was last added (RFC 3339 with fractional seconds).
 type App struct {
+	ID      string `json:"id"`
+	Name    string `json:"name"`
+	Quota   int64  `json:"quota"`
+	NameAt  string `json:"nameAt,omitempty"`
+	QuotaAt string `json:"quotaAt,omitempty"`
+	AddedAt string `json:"addedAt,omitempty"`
+}
+
+// AppRemoval is an app removed from the family: its id, when, and which
+// addition of it (the addedAt of the app removed), RFC 3339.
+type AppRemoval struct {
 	ID    string `json:"id"`
-	Name  string `json:"name"`
-	Quota int64  `json:"quota"`
+	At    string `json:"at"`
+	Added string `json:"added"`
+}
+
+// AppList is the family's app list as it travels: the apps, and the
+// additions of apps removed.
+type AppList struct {
+	Apps    []App
+	Removed []AppRemoval
 }
 
 // Seen is one device in a presence frame: the servers of the family it is
@@ -254,7 +273,7 @@ type Client struct {
 	onChanged  func(revision *string)
 	onDiverged func(list []DivergedServer)
 	onResolved func(server string)
-	onApps     func(list []App)
+	onApps     func(list AppList)
 	onDevices  func(reg Registry)
 	onTakeOver func()
 	onChoice   func(ch Choice)
@@ -314,7 +333,7 @@ func (c *Client) OnResolved(f func(server string)) {
 
 // OnApps sets the listener of app lists the server pushes, and of the one
 // Apps reads.
-func (c *Client) OnApps(f func(list []App)) {
+func (c *Client) OnApps(f func(list AppList)) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.onApps = f
@@ -759,11 +778,21 @@ func (c *Client) Pair(ctx context.Context, kind, secret, name string) (Paired, W
 	return p, w, err
 }
 
-// Apps asks for the server's app list, which a server tells only a
-// server-kind device. The listener set with OnApps hears it too.
-func (c *Client) Apps(ctx context.Context) ([]App, error) {
-	var list []App
-	err := c.request(ctx, map[string]any{"t": "apps"}, nil, nil, func(in incoming) (bool, error) {
+// Apps tells the main, over a link session, this server's app list of the
+// family, and returns the main's, which has this one merged in and which
+// the main pushes again on every change. The listener set with OnApps hears
+// it too.
+func (c *Client) Apps(ctx context.Context, own AppList) (AppList, error) {
+	apps := own.Apps
+	if apps == nil {
+		apps = []App{}
+	}
+	frame := map[string]any{"t": "apps", "apps": apps}
+	if len(own.Removed) > 0 {
+		frame["removed"] = own.Removed
+	}
+	var list AppList
+	err := c.request(ctx, frame, nil, nil, func(in incoming) (bool, error) {
 		var err error
 		list, err = readApps(in.frame)
 		return true, err
@@ -1044,34 +1073,41 @@ func readRegistry(frame map[string]json.RawMessage) (Registry, error) {
 	return reg, nil
 }
 
-func readApps(frame map[string]json.RawMessage) ([]App, error) {
+func readApps(frame map[string]json.RawMessage) (AppList, error) {
 	var raw []struct {
-		ID    *string         `json:"id"`
-		Name  *string         `json:"name"`
-		Quota json.RawMessage `json:"quota"`
+		ID      *string         `json:"id"`
+		Name    *string         `json:"name"`
+		Quota   json.RawMessage `json:"quota"`
+		NameAt  string          `json:"nameAt"`
+		QuotaAt string          `json:"quotaAt"`
+		AddedAt string          `json:"addedAt"`
 	}
 	if json.Unmarshal(frame["apps"], &raw) != nil || raw == nil {
-		return nil, protocolError("a malformed apps")
+		return AppList{}, protocolError("a malformed apps")
+	}
+	var removed []AppRemoval
+	if r, ok := frame["removed"]; ok && json.Unmarshal(r, &removed) != nil {
+		return AppList{}, protocolError("a malformed apps")
 	}
 	list := make([]App, 0, len(raw))
 	for _, a := range raw {
 		if a.ID == nil || *a.ID == "" {
-			return nil, protocolError("a malformed apps")
+			return AppList{}, protocolError("a malformed apps")
 		}
-		app := App{ID: *a.ID}
+		app := App{ID: *a.ID, NameAt: a.NameAt, QuotaAt: a.QuotaAt, AddedAt: a.AddedAt}
 		if a.Name != nil {
 			app.Name = *a.Name
 		}
 		if a.Quota != nil {
 			q, ok := readCount(a.Quota)
 			if !ok {
-				return nil, protocolError("a malformed apps")
+				return AppList{}, protocolError("a malformed apps")
 			}
 			app.Quota = q
 		}
 		list = append(list, app)
 	}
-	return list, nil
+	return AppList{Apps: list, Removed: removed}, nil
 }
 
 // readError turns an error frame into an *Error; a code this client does not

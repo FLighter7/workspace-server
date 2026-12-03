@@ -438,7 +438,7 @@ describe('The link on a subordinate', () => {
 		expect(text()).toContain('Waiting for a choice');
 		expect(text()).toContain('until you choose on a device which copy to keep');
 		expect(text()).toContain('Held by the quota');
-		expect(text()).toContain("Raise the quota on the main's page");
+		expect(text()).toContain('Raise their quota under Apps');
 		const listed = [...(panel()?.querySelectorAll('dd code') ?? [])].map((c) => c.textContent);
 		// The main's id, then the apps synced, waiting and held.
 		expect(listed).toEqual(['MainServer01', 'notes', 'todo', 'photos']);

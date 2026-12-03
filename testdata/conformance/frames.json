@@ -1,8 +1,8 @@
 {
 	"about": [
-		"Exchanges. A session is new, authenticated as device \"d1\" of app \"todo\", or a link session (authenticated as the server-kind device \"s1\", with no app). With the backend in the state given, a client call sends the client frame (and clientBody, if any); the server answers with the server frames (and serverBody); the call resolves with result or fails with the error code. push is a changed frame the server sends unasked, with that revision; pushDiverged is a diverged frame and pushResolved a resolved frame the server sends unasked; pushApps is an apps frame and pushDevices a devices frame (with pushRemoved as its removed) the server sends unasked; pushTakeOver is a takeOver frame the server sends unasked; pushPresence is a presence frame (its seen) the server sends unasked to a link session; pushResolve is a resolve frame the server sends unasked to a link session.",
+		"Exchanges. A session is new, authenticated as device \"d1\" of app \"todo\", or a link session (authenticated as the server-kind device \"s1\", with no app). With the backend in the state given, a client call sends the client frame (and clientBody, if any); the server answers with the server frames (and serverBody); the call resolves with result or fails with the error code. push is a changed frame the server sends unasked, with that revision; pushDiverged is a diverged frame and pushResolved a resolved frame the server sends unasked; pushApps is an apps frame and pushDevices a devices frame (each with pushRemoved as its removed) the server sends unasked; pushTakeOver is a takeOver frame the server sends unasked; pushPresence is a presence frame (its seen) the server sends unasked to a link session; pushResolve is a resolve frame the server sends unasked to a link session.",
 		"closes: the server closes the channel after its frames. An error frame also carries a message, English text for a developer whose wording is the server's; it is not compared.",
-		"Bodies are UTF-8 text. A body follows the frame that announces it: a put's body is its bytes past its offset, a doc's body the document's bytes past the offset it names. backend keys: welcome, helloError, paired, pairError, head (a revision), list ({revision, docs, removed}: the whole set), listError, doc ({path, id, type, etag, body}: the document the server holds), stale (the revision a stale answer names), getError, began (what a begin returns to), beginError, putError, deleteError, committed ({revision, docs}), conflict ({revision, docs}), commitError, abortError, resolveError, apps, appsError, devices, removed, announceError, term ({term, main}), termError. pageSize, when given, is the most entries the server puts in one list page in that exchange: a server pages by at most 500, and a client counts on no size.",
+		"Bodies are UTF-8 text. A body follows the frame that announces it: a put's body is its bytes past its offset, a doc's body the document's bytes past the offset it names. backend keys: welcome, helloError, paired, pairError, head (a revision), list ({revision, docs, removed}: the whole set), listError, doc ({path, id, type, etag, body}: the document the server holds), stale (the revision a stale answer names), getError, began (what a begin returns to), beginError, putError, deleteError, committed ({revision, docs}), conflict ({revision, docs}), commitError, abortError, resolveError, apps, appsRemoved (the removals the app list answers with, each {id, at, added}), appsError, devices, removed, announceError, term ({term, main}), termError. pageSize, when given, is the most entries the server puts in one list page in that exchange: a server pages by at most 500, and a client counts on no size.",
 		"Results: head and changed resolve with the revision; list with the page ({revision, docs, removed, cursor?}) and get with the document ({path, id, type, etag, bytes, offset, body}), or either with {stale: revision} when the server answers stale; begin with {tx, staged}; put and delete with {path, id, type, received}; commit with {committed: true, revision, docs}, or {committed: false, revision, docs} on a conflict; abort with {tx}; resolve with {server}; diverged with its servers and resolved with its server. A diverged a subordinate sends on its link session is not answered: the call resolves with null once it is sent, and a resolve pushed to a link session is heard as {app, keep, since}. A cursor is opaque: a client sends back the one it got, with the revision of the page that named it. A welcome result holds role, term, servers and diverged when the frame carries them. A registry result is the list of devices, or {devices, removed} when the frame carries removed.",
 		"exchanges are spoken by every client. serverKind holds the exchanges of a server-kind device: a subordinate server linking to its main. The client package does not speak them; the server's Session and its Go client play them.",
 		"tolerated: frames one side accepts although the other side never sends them."
@@ -2289,10 +2289,12 @@
 				]
 			},
 			"call": {
-				"method": "apps"
+				"method": "apps",
+				"apps": []
 			},
 			"client": {
-				"t": "apps"
+				"t": "apps",
+				"apps": []
 			},
 			"server": [
 				{
@@ -2311,18 +2313,20 @@
 					]
 				}
 			],
-			"result": [
-				{
-					"id": "notes",
-					"name": "Notes",
-					"quota": 104857600
-				},
-				{
-					"id": "todo",
-					"name": "Todo",
-					"quota": 52428800
-				}
-			]
+			"result": {
+				"apps": [
+					{
+						"id": "notes",
+						"name": "Notes",
+						"quota": 104857600
+					},
+					{
+						"id": "todo",
+						"name": "Todo",
+						"quota": 52428800
+					}
+				]
+			}
 		},
 		{
 			"name": "apps when the server serves none",
@@ -2331,10 +2335,12 @@
 				"apps": []
 			},
 			"call": {
-				"method": "apps"
+				"method": "apps",
+				"apps": []
 			},
 			"client": {
-				"t": "apps"
+				"t": "apps",
+				"apps": []
 			},
 			"server": [
 				{
@@ -2342,7 +2348,137 @@
 					"apps": []
 				}
 			],
-			"result": []
+			"result": {
+				"apps": []
+			}
+		},
+		{
+			"name": "apps with the subordinate's list, which the main merges and answers with, every label with its time, and the removals",
+			"session": "link",
+			"backend": {
+				"apps": [
+					{
+						"id": "notes",
+						"name": "Notes",
+						"quota": 104857600,
+						"nameAt": "2026-12-03T09:00:00.25Z",
+						"quotaAt": "2026-12-03T09:00:00.25Z",
+						"addedAt": "2026-12-03T09:00:00.25Z"
+					},
+					{
+						"id": "todo",
+						"name": "Todo",
+						"quota": 52428800,
+						"nameAt": "2026-11-01T08:00:00Z",
+						"quotaAt": "2026-12-02T10:30:00.5Z",
+						"addedAt": "2026-11-01T08:00:00Z"
+					}
+				],
+				"appsRemoved": [
+					{
+						"id": "chess",
+						"at": "2026-12-01T12:00:00.125Z",
+						"added": "2026-11-20T08:00:00.5Z"
+					}
+				]
+			},
+			"call": {
+				"method": "apps",
+				"apps": [
+					{
+						"id": "notes",
+						"name": "Notes",
+						"quota": 104857600,
+						"nameAt": "2026-12-03T09:00:00.25Z",
+						"quotaAt": "2026-12-03T09:00:00.25Z",
+						"addedAt": "2026-12-03T09:00:00.25Z"
+					}
+				],
+				"removed": [
+					{
+						"id": "chess",
+						"at": "2026-12-01T12:00:00.125Z",
+						"added": "2026-11-20T08:00:00.5Z"
+					}
+				]
+			},
+			"client": {
+				"t": "apps",
+				"apps": [
+					{
+						"id": "notes",
+						"name": "Notes",
+						"quota": 104857600,
+						"nameAt": "2026-12-03T09:00:00.25Z",
+						"quotaAt": "2026-12-03T09:00:00.25Z",
+						"addedAt": "2026-12-03T09:00:00.25Z"
+					}
+				],
+				"removed": [
+					{
+						"id": "chess",
+						"at": "2026-12-01T12:00:00.125Z",
+						"added": "2026-11-20T08:00:00.5Z"
+					}
+				]
+			},
+			"server": [
+				{
+					"t": "apps",
+					"apps": [
+						{
+							"id": "notes",
+							"name": "Notes",
+							"quota": 104857600,
+							"nameAt": "2026-12-03T09:00:00.25Z",
+							"quotaAt": "2026-12-03T09:00:00.25Z",
+							"addedAt": "2026-12-03T09:00:00.25Z"
+						},
+						{
+							"id": "todo",
+							"name": "Todo",
+							"quota": 52428800,
+							"nameAt": "2026-11-01T08:00:00Z",
+							"quotaAt": "2026-12-02T10:30:00.5Z",
+							"addedAt": "2026-11-01T08:00:00Z"
+						}
+					],
+					"removed": [
+						{
+							"id": "chess",
+							"at": "2026-12-01T12:00:00.125Z",
+							"added": "2026-11-20T08:00:00.5Z"
+						}
+					]
+				}
+			],
+			"result": {
+				"apps": [
+					{
+						"id": "notes",
+						"name": "Notes",
+						"quota": 104857600,
+						"nameAt": "2026-12-03T09:00:00.25Z",
+						"quotaAt": "2026-12-03T09:00:00.25Z",
+						"addedAt": "2026-12-03T09:00:00.25Z"
+					},
+					{
+						"id": "todo",
+						"name": "Todo",
+						"quota": 52428800,
+						"nameAt": "2026-11-01T08:00:00Z",
+						"quotaAt": "2026-12-02T10:30:00.5Z",
+						"addedAt": "2026-11-01T08:00:00Z"
+					}
+				],
+				"removed": [
+					{
+						"id": "chess",
+						"at": "2026-12-01T12:00:00.125Z",
+						"added": "2026-11-20T08:00:00.5Z"
+					}
+				]
+			}
 		},
 		{
 			"name": "apps pushed when the list changes",
@@ -2374,19 +2510,42 @@
 							"name": "Todo",
 							"quota": 52428800
 						}
+					],
+					"removed": [
+						{
+							"id": "chess",
+							"at": "2026-12-01T12:00:00.125Z",
+							"added": "2026-11-20T08:00:00.5Z"
+						}
 					]
 				}
 			],
-			"result": [
+			"result": {
+				"apps": [
+					{
+						"id": "notes",
+						"name": "Notes",
+						"quota": 104857600
+					},
+					{
+						"id": "todo",
+						"name": "Todo",
+						"quota": 52428800
+					}
+				],
+				"removed": [
+					{
+						"id": "chess",
+						"at": "2026-12-01T12:00:00.125Z",
+						"added": "2026-11-20T08:00:00.5Z"
+					}
+				]
+			},
+			"pushRemoved": [
 				{
-					"id": "notes",
-					"name": "Notes",
-					"quota": 104857600
-				},
-				{
-					"id": "todo",
-					"name": "Todo",
-					"quota": 52428800
+					"id": "chess",
+					"at": "2026-12-01T12:00:00.125Z",
+					"added": "2026-11-20T08:00:00.5Z"
 				}
 			]
 		},
@@ -2786,10 +2945,12 @@
 				"appsError": "protocol"
 			},
 			"call": {
-				"method": "apps"
+				"method": "apps",
+				"apps": []
 			},
 			"client": {
-				"t": "apps"
+				"t": "apps",
+				"apps": []
 			},
 			"server": [
 				{
@@ -2824,10 +2985,12 @@
 			"session": "new",
 			"backend": {},
 			"call": {
-				"method": "apps"
+				"method": "apps",
+				"apps": []
 			},
 			"client": {
-				"t": "apps"
+				"t": "apps",
+				"apps": []
 			},
 			"server": [
 				{

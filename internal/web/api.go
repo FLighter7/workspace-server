@@ -53,8 +53,6 @@ const (
 	codeNotConnected = "notConnected"
 	// codeNotStopped: the write guard has not stopped the app to resume.
 	codeNotStopped = "notStopped"
-	// codeFollowsMain: a subordinate takes the apps' quotas from its main.
-	codeFollowsMain = "followsMain"
 )
 
 const (
@@ -400,8 +398,6 @@ func (a *api) setApp(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 	case errors.Is(err, apps.ErrNotFound):
 		notFound(w, "app")
-	case errors.Is(err, ErrFollowsMain):
-		writeError(w, http.StatusConflict, codeFollowsMain, err.Error())
 	case errors.Is(err, apps.ErrInvalid):
 		writeError(w, http.StatusBadRequest, codeInvalid, err.Error())
 	default:

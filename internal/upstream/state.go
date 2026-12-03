@@ -8,7 +8,6 @@ import (
 	"regexp"
 	"time"
 
-	"github.com/FLighter7/workspace-server/internal/apps"
 	"github.com/FLighter7/workspace-server/internal/fsutil"
 	"github.com/FLighter7/workspace-server/internal/wsclient"
 )
@@ -29,10 +28,6 @@ type state struct {
 	LinkedAt    time.Time `json:"linkedAt"`
 	// Term is the family's term, as the main last named it.
 	Term int `json:"term,omitempty"`
-	// Apps lists, sorted, the apps the main last listed, which this server
-	// follows: their quota is the main's (Link.Follows). Kept here, so that
-	// it holds while the main is out of reach and across a restart.
-	Apps []string `json:"apps,omitempty"`
 }
 
 var (
@@ -49,7 +44,6 @@ func (s *state) target() wsclient.Target {
 func (s *state) clone() *state {
 	c := *s
 	c.Hosts = append([]string(nil), s.Hosts...)
-	c.Apps = append([]string(nil), s.Apps...)
 	return &c
 }
 
@@ -92,11 +86,6 @@ func (s *state) validate() error {
 	}
 	if s.Term < 0 {
 		return errors.New("term must be 0 or more")
-	}
-	for i, id := range s.Apps {
-		if !apps.ValidID(id) {
-			return fmt.Errorf("apps[%d]: %q is not an app id", i, id)
-		}
 	}
 	return nil
 }

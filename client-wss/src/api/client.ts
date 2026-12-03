@@ -104,7 +104,7 @@ export const serverApi = {
 	apps: () => request<AppInfo[]>('GET', '/api/apps'),
 	addApp: (newApp: NewApp) => request<null>('POST', '/api/apps', newApp),
 	deleteApp: (id: string, confirm: string) => request<null>('DELETE', app(id), { confirm }),
-	/** Sets the app's quota in bytes; a subordinate refuses with "followsMain". */
+	/** Sets the app's quota in bytes, for every server of the family. */
 	setQuota: (id: string, quota: number) => request<null>('PUT', app(id), { quota }),
 	/** Opens the app's folder in the file manager of the computer the server runs on. */
 	openFolder: (id: string) => request<null>('POST', `${app(id)}/open`),

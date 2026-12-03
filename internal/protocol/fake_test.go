@@ -332,8 +332,10 @@ type fakeBackend struct {
 	abortErr   *Error
 	resolveErr *Error
 
-	apps    []AppInfo
-	appsErr *Error
+	apps        []AppInfo
+	appsIn      []AppList // what each apps call told
+	appsRemoved []AppRemoval
+	appsErr     *Error
 
 	devices     []DeviceEntry
 	removed     []Tombstone
@@ -537,11 +539,12 @@ func (b *fakeBackend) Forget(app, device string) {
 	b.forgets = append(b.forgets, [2]string{app, device})
 }
 
-func (b *fakeBackend) Apps(s *Session) ([]AppInfo, *Error) {
+func (b *fakeBackend) Apps(s *Session, in AppList) (AppList, *Error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.calls = append(b.calls, "apps")
-	return b.apps, b.appsErr
+	b.appsIn = append(b.appsIn, in)
+	return AppList{Apps: b.apps, Removed: b.appsRemoved}, b.appsErr
 }
 
 // Announce records the server and, unless told to refuse, answers with the

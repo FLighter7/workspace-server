@@ -54,7 +54,7 @@ type Session struct {
 	// welcome: held is its revision, which may be nil.
 	holding  bool
 	held     *string
-	heldApps *[]AppInfo // the latest app list pushed before the welcome
+	heldApps *AppList // the latest app list pushed before the welcome
 	// heldDiverged is the latest diverged list pushed before the welcome,
 	// sent after it: the welcome's list may have been read before the push.
 	heldDiverged *[]DivergedServer
@@ -136,7 +136,7 @@ type textFrame struct {
 	Server   json.RawMessage  `json:"server"`
 	Term     *int             `json:"term"`
 	Devices  *[]DeviceEntry   `json:"devices"`
-	Removed  []Tombstone      `json:"removed"`
+	Removed  json.RawMessage  `json:"removed"`
 	Revision json.RawMessage  `json:"revision"`
 	Cursor   *string          `json:"cursor"`
 	Path     string           `json:"path"`
@@ -150,6 +150,7 @@ type textFrame struct {
 	Keep     string           `json:"keep"`
 	Since    json.RawMessage  `json:"since"`
 	Seen     *[]PresenceEntry `json:"seen"`
+	Apps     *[]AppInfo       `json:"apps"`
 }
 
 func (f *textFrame) key() Key { return Key{Path: f.Path, ID: f.ID, Type: f.Type} }
@@ -302,12 +303,21 @@ func (s *Session) HandleText(msg string) {
 		s.b.Forget(app, device)
 		s.closeAfter()
 	case "apps":
-		list, e := s.b.Apps(s)
+		if f.Apps == nil {
+			s.fail(CodeProtocol, "apps needs the server's list")
+			return
+		}
+		var removed []AppRemoval
+		if len(f.Removed) > 0 && json.Unmarshal(f.Removed, &removed) != nil {
+			s.fail(CodeProtocol, "apps: a malformed removed")
+			return
+		}
+		list, e := s.b.Apps(s, AppList{Apps: *f.Apps, Removed: removed})
 		if e != nil {
 			s.answer(e)
 			return
 		}
-		s.queueFrame(appsFrame{"apps", appList(list)})
+		s.queueFrame(appsFrame{"apps", appList(list.Apps), list.Removed})
 	case "announce":
 		si, err := f.serverInfo()
 		switch {
@@ -317,10 +327,16 @@ func (s *Session) HandleText(msg string) {
 			s.fail(CodeProtocol, "announce needs a server")
 		case f.Devices == nil:
 			s.fail(CodeProtocol, "announce needs the server's registry")
+		case len(f.Removed) > 0 && json.Unmarshal(f.Removed, new([]Tombstone)) != nil:
+			s.fail(CodeProtocol, "announce: a malformed removed")
 		default:
+			var removed []Tombstone
+			if len(f.Removed) > 0 {
+				_ = json.Unmarshal(f.Removed, &removed)
+			}
 			// The backend answers with PushDevices itself, so that the answer
 			// and the pushes leave in the order the registry changed.
-			if e := s.b.Announce(s, *si, Registry{Devices: *f.Devices, Removed: f.Removed}); e != nil {
+			if e := s.b.Announce(s, *si, Registry{Devices: *f.Devices, Removed: removed}); e != nil {
 				s.answer(e)
 			}
 		}
@@ -699,7 +715,7 @@ func (s *Session) authenticate(app, device string, w Welcome, paired *pairedFram
 		s.queueLocked(outgoing{text: encode(revisionFrame{"changed", s.held})})
 	}
 	if list := s.heldApps; list != nil {
-		s.queueLocked(outgoing{text: encode(appsFrame{"apps", appList(*list)})})
+		s.queueLocked(outgoing{text: encode(appsFrame{"apps", appList(list.Apps), list.Removed})})
 	}
 	if list := s.heldDiverged; list != nil {
 		s.queueLocked(outgoing{text: encode(divergedFrame{"diverged", *list})})
@@ -795,11 +811,11 @@ func (s *Session) PushResolved(server string) {
 	s.queueLocked(outgoing{text: encode(resolvedFrame{"resolved", server})})
 }
 
-// PushApps tells the client the server's app list. It never blocks. Before
+// PushApps tells the client the family's app list. It never blocks. Before
 // the welcome has been queued the list is held, only the latest kept, and
 // sent right after the welcome. On a closed session it does nothing.
-func (s *Session) PushApps(list []AppInfo) {
-	list = appList(list)
+func (s *Session) PushApps(list AppList) {
+	list.Apps = appList(list.Apps)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	switch {
@@ -807,7 +823,7 @@ func (s *Session) PushApps(list []AppInfo) {
 	case !s.authenticated:
 		s.heldApps = &list
 	default:
-		s.queueLocked(outgoing{text: encode(appsFrame{"apps", list})})
+		s.queueLocked(outgoing{text: encode(appsFrame{"apps", list.Apps, list.Removed})})
 	}
 }
 
@@ -1257,8 +1273,9 @@ type (
 		Message string `json:"message"`
 	}
 	appsFrame struct {
-		T    string    `json:"t"`
-		Apps []AppInfo `json:"apps"`
+		T       string       `json:"t"`
+		Apps    []AppInfo    `json:"apps"`
+		Removed []AppRemoval `json:"removed,omitempty"`
 	}
 	devicesFrame struct {
 		T       string        `json:"t"`

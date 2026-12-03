@@ -28,7 +28,6 @@ const ERROR_KEYS: Record<string, MessageKey> = {
 	busy: 'errBusy',
 	pickerOpen: 'errPickerOpen',
 	notMain: 'errNotMain',
-	followsMain: 'errFollowsMain',
 };
 
 /** The page's text for an error: by its code, or the generic one. */

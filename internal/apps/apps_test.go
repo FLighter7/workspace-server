@@ -26,10 +26,12 @@ func openFresh(t *testing.T) (*Registry, string) {
 	return r, path
 }
 
+// The default app is an addition of this server's own, stamped when it was
+// made, which a removal made elsewhere does not reach.
 func TestOpenWritesDefault(t *testing.T) {
 	r, path := openFresh(t)
 	want := []App{{ID: "todo", Name: "Todo", Quota: 52428800}}
-	if got := r.List(); !reflect.DeepEqual(got, want) {
+	if got := r.List(); len(got) != 1 || got[0].AddedAt.IsZero() || !reflect.DeepEqual([]App{plain(got[0])}, want) {
 		t.Errorf("List() = %+v, want %+v", got, want)
 	}
 	if _, err := os.Stat(path); err != nil {
@@ -39,7 +41,7 @@ func TestOpenWritesDefault(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := again.List(); !reflect.DeepEqual(got, want) {
+	if got := again.List(); len(got) != 1 || !reflect.DeepEqual([]App{plain(got[0])}, want) || !got[0].AddedAt.Equal(r.List()[0].AddedAt) {
 		t.Errorf("reopened List() = %+v, want %+v", got, want)
 	}
 }
@@ -104,7 +106,7 @@ func TestAddValidates(t *testing.T) {
 	}
 	got, ok := reopened.Get("notes")
 	want := App{ID: "notes", Name: "Notes", Quota: 2 << 20}
-	if !ok || got != want {
+	if !ok || plain(got) != want {
 		t.Errorf("Get(notes) after reopen = %+v, %v; want %+v", got, ok, want)
 	}
 }
@@ -129,7 +131,7 @@ func TestAddAppliesDefaults(t *testing.T) {
 		{ID: "blank", Name: "blank", Quota: 52428800},
 		{ID: "padded", Name: "Padded", Quota: 52428800},
 	} {
-		if got, ok := reopened.Get(want.ID); !ok || got != want {
+		if got, ok := reopened.Get(want.ID); !ok || plain(got) != want {
 			t.Errorf("Get(%s) = %+v, %v; want %+v", want.ID, got, ok, want)
 		}
 	}

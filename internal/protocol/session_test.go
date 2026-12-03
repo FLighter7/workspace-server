@@ -1031,7 +1031,7 @@ func TestServerKindPairOpensALinkSession(t *testing.T) {
 			if !s.Authenticated() || s.App() != "" || s.Device() != "d1" {
 				t.Fatalf("Authenticated %v, App %q, Device %q; want a link session of d1", s.Authenticated(), s.App(), s.Device())
 			}
-			s.HandleText(`{"t":"apps"}`)
+			s.HandleText(`{"t":"apps","apps":[]}`)
 			expectMessages(t, barrier(t, s, fc),
 				obj{"t": "paired", "device": "d1", "token": "tok"},
 				obj{
@@ -1074,8 +1074,8 @@ func TestAppsPushedDuringHelloFollowWelcome(t *testing.T) {
 	b := newFakeBackend()
 	s, fc := newSession(t, b, Options{})
 	b.onHello = func(s *Session) {
-		s.PushApps([]AppInfo{{ID: "old", Name: "Old"}})
-		s.PushApps(nil)
+		s.PushApps(AppList{Apps: []AppInfo{{ID: "old", Name: "Old"}}})
+		s.PushApps(AppList{})
 	}
 	s.HandleText(linkHello)
 	expectMessages(t, barrier(t, s, fc),
@@ -1085,12 +1085,12 @@ func TestAppsPushedDuringHelloFollowWelcome(t *testing.T) {
 		},
 		obj{"t": "apps", "apps": []any{}},
 	)
-	s.PushApps([]AppInfo{{ID: "todo", Name: "Todo", Quota: 1 << 20}})
+	s.PushApps(AppList{Apps: []AppInfo{{ID: "todo", Name: "Todo", Quota: 1 << 20}}})
 	expectMessages(t, barrier(t, s, fc)[2:], obj{"t": "apps", "apps": []any{obj{"id": "todo", "name": "Todo", "quota": float64(1 << 20)}}})
 
 	s.Close()
 	before := len(fc.messages())
-	s.PushApps([]AppInfo{{ID: "todo", Name: "Todo", Quota: 1 << 20}})
+	s.PushApps(AppList{Apps: []AppInfo{{ID: "todo", Name: "Todo", Quota: 1 << 20}}})
 	if n := len(fc.messages()) + len(fc.lateSends()); n != before {
 		t.Errorf("a push after Close sent %d messages", n-before)
 	}
@@ -1103,13 +1103,13 @@ func TestAppsRefusals(t *testing.T) {
 	b.appsErr = &Error{CodeInternal, "disk"}
 	s, fc := newSession(t, b, Options{})
 	authenticate(t, s, fc)
-	s.HandleText(`{"t":"apps"}`)
+	s.HandleText(`{"t":"apps","apps":[]}`)
 	got := barrier(t, s, fc)
 	if last := got[len(got)-1].text; last["t"] != "error" || last["code"] != CodeInternal || fc.isClosed() {
 		t.Fatalf("sent %s, want an internal error with the channel open", describe(got))
 	}
 
 	b.appsErr = &Error{CodeProtocol, "not a server"}
-	s.HandleText(`{"t":"apps"}`)
+	s.HandleText(`{"t":"apps","apps":[]}`)
 	waitFor(t, "the channel to close", fc.isClosed)
 }

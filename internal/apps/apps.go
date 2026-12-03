@@ -1,5 +1,7 @@
 // Package apps keeps the list of apps this server serves, stored in
-// apps.json. The list decides which apps may pair and where their data lives.
+// apps.json: the family's list, which every server of a family holds whole
+// (merge.go). The list decides which apps may pair and where their data
+// lives.
 package apps
 
 import (
@@ -42,14 +44,39 @@ var (
 
 // App is one served app. A zero Quota reads as the default and a blank Name
 // as the id. Quota is the most bytes the app's files may take together.
+// NameAt and QuotaAt are when the name and the quota last changed, and
+// AddedAt when the app was last added: the family's servers compare them
+// (Merge), and the later wins.
 type App struct {
-	ID    string `json:"id"`
-	Name  string `json:"name"`
-	Quota int64  `json:"quota"`
+	ID      string    `json:"id"`
+	Name    string    `json:"name"`
+	Quota   int64     `json:"quota"`
+	NameAt  time.Time `json:"nameAt,omitzero"`
+	QuotaAt time.Time `json:"quotaAt,omitzero"`
+	AddedAt time.Time `json:"addedAt,omitzero"`
 }
 
+// Removal is an app removed from the family: its id, when, and which
+// addition of it (the AddedAt of the app removed). A removal removes that
+// addition only: an app added again, or one another server added on its
+// own before the two met, is another addition, and lives. So a removal
+// never reaches past what the removing server held, and needs no clock.
+type Removal struct {
+	ID    string    `json:"id"`
+	At    time.Time `json:"at"`
+	Added time.Time `json:"added"`
+}
+
+// removalKey names the addition of app id made at added.
+func removalKey(id string, added time.Time) string {
+	return id + "@" + added.UTC().Format(time.RFC3339Nano)
+}
+
+func (rm Removal) key() string { return removalKey(rm.ID, rm.Added) }
+
 type file struct {
-	Apps []App `json:"apps"`
+	Apps    []App     `json:"apps"`
+	Removed []Removal `json:"removed,omitempty"`
 }
 
 // ValidID reports whether id matches ^[a-z0-9-]{1,64}$ and is not one of
@@ -100,21 +127,26 @@ func (s stamp) equal(o stamp) bool { return s.size == o.size && s.modTime.Equal(
 // concurrent use.
 type Registry struct {
 	path string
+	now  func() time.Time
 
-	mu     sync.Mutex
-	apps   map[string]App
-	seen   stamp // the file as last read or written by this registry
-	merged bool  // Add or Remove took in a hand edit; ReloadIfChanged reports it
+	mu      sync.Mutex
+	apps    map[string]App
+	removed map[string]Removal // the family's removals, by removalKey
+	seen    stamp              // the file as last read or written by this registry
+	merged  bool               // Add or Remove took in a hand edit; ReloadIfChanged reports it
 }
 
 // Open loads the registry from path. When the file does not exist it is
 // created with the default "todo" app. An invalid file is left untouched and
 // reported with its path.
 func Open(path string) (*Registry, error) {
-	r := &Registry{path: path}
-	list, st, err := r.read()
+	r := &Registry{path: path, now: time.Now, removed: map[string]Removal{}}
+	list, removed, st, err := r.read()
 	if errors.Is(err, os.ErrNotExist) {
-		def := []App{{ID: "todo", Name: "Todo", Quota: DefaultQuota}}
+		// The addition is stamped now: this server's todo is an addition of
+		// its own, which a removal made elsewhere does not reach. Its name and
+		// quota are no one's change, so any the family set win over them.
+		def := []App{{ID: "todo", Name: "Todo", Quota: DefaultQuota, AddedAt: time.Now().UTC()}}
 		r.apps = index(def)
 		if err := r.write(); err != nil {
 			return nil, err
@@ -124,9 +156,17 @@ func Open(path string) (*Registry, error) {
 	if err != nil {
 		return nil, err
 	}
-	r.apps = index(list)
+	r.apps, r.removed = index(list), removed
 	r.seen = st
 	return r, nil
+}
+
+// SetClock sets the clock the registry stamps its changes with; tests use
+// it.
+func (r *Registry) SetClock(now func() time.Time) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.now = now
 }
 
 func index(list []App) map[string]App {
@@ -141,23 +181,23 @@ func index(list []App) map[string]App {
 // file as the bytes, so an edit made after the read is never mistaken for
 // the content that was read. A missing file yields an error satisfying
 // errors.Is(err, os.ErrNotExist).
-func (r *Registry) read() ([]App, stamp, error) {
+func (r *Registry) read() ([]App, map[string]Removal, stamp, error) {
 	f, err := os.Open(r.path)
 	if err != nil {
-		return nil, stamp{}, fmt.Errorf("read %s: %w", r.path, err)
+		return nil, nil, stamp{}, fmt.Errorf("read %s: %w", r.path, err)
 	}
 	defer f.Close()
 	fi, err := f.Stat()
 	if err != nil {
-		return nil, stamp{}, fmt.Errorf("read %s: %w", r.path, err)
+		return nil, nil, stamp{}, fmt.Errorf("read %s: %w", r.path, err)
 	}
 	data, err := io.ReadAll(f)
 	if err != nil {
-		return nil, stamp{}, fmt.Errorf("read %s: %w", r.path, err)
+		return nil, nil, stamp{}, fmt.Errorf("read %s: %w", r.path, err)
 	}
 	var doc file
 	if err := json.Unmarshal(data, &doc); err != nil {
-		return nil, stamp{}, fmt.Errorf("parse %s: %w", r.path, err)
+		return nil, nil, stamp{}, fmt.Errorf("parse %s: %w", r.path, err)
 	}
 	r.logUnknownKeys(data)
 	seen := make(map[string]bool, len(doc.Apps))
@@ -165,22 +205,31 @@ func (r *Registry) read() ([]App, stamp, error) {
 	for i, a := range doc.Apps {
 		n, err := normalize(a)
 		if err != nil {
-			return nil, stamp{}, fmt.Errorf("%s: apps[%d]: %w", r.path, i, err)
+			return nil, nil, stamp{}, fmt.Errorf("%s: apps[%d]: %w", r.path, i, err)
 		}
 		if seen[n.ID] {
-			return nil, stamp{}, fmt.Errorf("%s: apps[%d]: %w: duplicate id %q", r.path, i, ErrInvalid, n.ID)
+			return nil, nil, stamp{}, fmt.Errorf("%s: apps[%d]: %w: duplicate id %q", r.path, i, ErrInvalid, n.ID)
 		}
 		seen[n.ID] = true
+		n.NameAt, n.QuotaAt, n.AddedAt = n.NameAt.UTC(), n.QuotaAt.UTC(), n.AddedAt.UTC()
 		list = append(list, n)
 	}
-	return list, stampOf(fi), nil
+	removed := make(map[string]Removal, len(doc.Removed))
+	for i, rm := range doc.Removed {
+		if !ValidID(rm.ID) {
+			return nil, nil, stamp{}, fmt.Errorf("%s: removed[%d]: %w: id %q", r.path, i, ErrInvalid, rm.ID)
+		}
+		rm.At, rm.Added = rm.At.UTC(), rm.Added.UTC()
+		removed[rm.key()] = rm
+	}
+	return list, removed, stampOf(fi), nil
 }
 
 // knownKeys are the fields of the file and of an app. Unknown keys are
 // logged, not refused: a file written by a later version must still load.
 var knownKeys = map[string][]string{
-	"":    {"apps"},
-	"app": {"id", "name", "quota"},
+	"":    {"apps", "removed"},
+	"app": {"id", "name", "quota", "nameAt", "quotaAt", "addedAt"},
 }
 
 // logUnknownKeys logs every key of data that the registry does not read,
@@ -238,11 +287,11 @@ func (r *Registry) catchUp() error {
 	if err != nil || stampOf(fi).equal(r.seen) {
 		return nil
 	}
-	list, st, err := r.read()
+	list, removed, st, err := r.read()
 	if err != nil {
 		return err
 	}
-	r.apps, r.seen, r.merged = index(list), st, true
+	r.apps, r.removed, r.seen, r.merged = index(list), removed, st, true
 	return nil
 }
 
@@ -255,12 +304,42 @@ func (r *Registry) sorted() []App {
 	return list
 }
 
+// removals is the family's removals, the newest MaxRemovals, sorted by time
+// and id. The caller holds r.mu.
+func (r *Registry) removals() []Removal {
+	list := make([]Removal, 0, len(r.removed))
+	for _, rm := range r.removed {
+		list = append(list, rm)
+	}
+	sort.Slice(list, func(i, j int) bool {
+		if !list[i].At.Equal(list[j].At) {
+			return list[i].At.Before(list[j].At)
+		}
+		return list[i].key() < list[j].key()
+	})
+	if len(list) > MaxRemovals {
+		list = list[len(list)-MaxRemovals:]
+	}
+	return list
+}
+
+// MaxRemovals bounds the removals the list keeps: the newest ones.
+const MaxRemovals = 1000
+
 // write saves the current list atomically and remembers the file's new
 // stamp, so the registry's own writes do not later count as changes. The
 // stamp is the new file's own, taken before the rename: an edit right after
 // the write is still seen. The caller holds r.mu or has not yet shared r.
 func (r *Registry) write() error {
-	data, err := json.MarshalIndent(file{Apps: r.sorted()}, "", "  ")
+	removed := r.removals()
+	if len(removed) < len(r.removed) {
+		kept := make(map[string]Removal, len(removed))
+		for _, rm := range removed {
+			kept[rm.key()] = rm
+		}
+		r.removed = kept
+	}
+	data, err := json.MarshalIndent(file{Apps: r.sorted(), Removed: removed}, "", "  ")
 	if err != nil {
 		return err
 	}
@@ -279,6 +358,13 @@ func (r *Registry) List() []App {
 	return r.sorted()
 }
 
+// Removed returns the family's removals, oldest first.
+func (r *Registry) Removed() []Removal {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.removals()
+}
+
 // Get returns the app with the given id.
 func (r *Registry) Get(id string) (App, bool) {
 	r.mu.Lock()
@@ -289,8 +375,9 @@ func (r *Registry) Get(id string) (App, bool) {
 
 // Add applies the defaults to a (zero Quota, blank Name),
 // validates it and stores it, in the file as it is now: a hand edit not yet
-// read is kept. It returns ErrInvalid (an invalid hand edit included) or
-// ErrExists.
+// read is kept. Its name, quota and addition are stamped now: a new
+// addition, which no removal known reaches. It returns
+// ErrInvalid (an invalid hand edit included) or ErrExists.
 func (r *Registry) Add(a App) error {
 	n, err := normalize(a)
 	if err != nil {
@@ -304,6 +391,14 @@ func (r *Registry) Add(a App) error {
 	if _, ok := r.apps[n.ID]; ok {
 		return fmt.Errorf("%w: %q", ErrExists, n.ID)
 	}
+	at := r.now().UTC()
+	for {
+		if _, removed := r.removed[removalKey(n.ID, at)]; !removed {
+			break
+		}
+		at = at.Add(time.Nanosecond) // another addition than any removed one
+	}
+	n.NameAt, n.QuotaAt, n.AddedAt = at, at, at
 	r.apps[n.ID] = n
 	if err := r.write(); err != nil {
 		delete(r.apps, n.ID)
@@ -336,7 +431,7 @@ func (r *Registry) SetQuota(id string, quota int64) (bool, error) {
 		return false, nil
 	}
 	a := old
-	a.Quota = quota
+	a.Quota, a.QuotaAt = quota, r.now().UTC()
 	r.apps[id] = a
 	if err := r.write(); err != nil {
 		r.apps[id] = old
@@ -348,8 +443,9 @@ func (r *Registry) SetQuota(id string, quota int64) (bool, error) {
 // Remove deletes the app with the given id, from the file as it is now: a
 // hand edit not yet read is kept, and one that already removed the app
 // leaves nothing to do. An invalid hand edit is replaced by the list known
-// before, since the app's data may already be gone. It returns ErrNotFound
-// when the registry knows no such app. The app's documents are not touched.
+// before, since the app's data may already be gone. The removal of this
+// addition of the app is kept (Removed), so that it reaches the family. It returns ErrNotFound when the registry knows
+// no such app. The app's documents are not touched.
 func (r *Registry) Remove(id string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -363,9 +459,17 @@ func (r *Registry) Remove(id string) error {
 	if !ok {
 		return nil // the hand edit removed it already
 	}
+	key := removalKey(id, old.AddedAt)
+	_, had := r.removed[key]
 	delete(r.apps, id)
+	if !had {
+		r.removed[key] = Removal{ID: id, At: r.now().UTC(), Added: old.AddedAt}
+	}
 	if err := r.write(); err != nil {
 		r.apps[id] = old
+		if !had {
+			delete(r.removed, key)
+		}
 		return err
 	}
 	return nil
@@ -389,11 +493,11 @@ func (r *Registry) ReloadIfChanged() (changed bool, err error) {
 	if stampOf(fi).equal(r.seen) {
 		return merged, nil
 	}
-	list, st, err := r.read()
+	list, removed, st, err := r.read()
 	if err != nil {
 		return merged, err
 	}
-	r.apps = index(list)
+	r.apps, r.removed = index(list), removed
 	r.seen = st
 	return true, nil
 }

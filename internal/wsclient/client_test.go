@@ -89,7 +89,7 @@ func TestPushesDuringARequest(t *testing.T) {
 		}
 		heard = append(heard, *rev)
 	})
-	cl.OnApps(func(list []App) { heard = append(heard, "apps:"+list[0].ID) })
+	cl.OnApps(func(list AppList) { heard = append(heard, "apps:"+list.Apps[0].ID) })
 	cl.OnDiverged(func(list []DivergedServer) { heard = append(heard, "diverged:"+list[0].ServerID) })
 	cl.OnResolved(func(server string) { heard = append(heard, "resolved:"+server) })
 	done := make(chan error, 1)

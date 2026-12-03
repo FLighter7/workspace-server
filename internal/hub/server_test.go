@@ -44,7 +44,7 @@ func TestPairAsAServer(t *testing.T) {
 	s, fc := e.connect(t, "192.168.1.9:5000")
 	s.HandleText(serverPairFrame(secret, "Laptop"))
 	waitFrames(t, fc, "welcome", 1)
-	s.HandleText(`{"t":"apps"}`)
+	s.HandleText(`{"t":"apps","apps":[]}`)
 	frames := waitFrames(t, fc, "apps", 3, "paired", "welcome")
 
 	list := e.devices.List()
@@ -57,7 +57,7 @@ func TestPairAsAServer(t *testing.T) {
 	if w := frames[1]; w["t"] != "welcome" || w["revision"] != nil || w["role"] != "main" {
 		t.Errorf("welcome %v, want revision null and role main", w)
 	}
-	if got := frames[2]; !reflect.DeepEqual(got, obj{"t": "apps", "apps": todoAndNotes}) {
+	if got := frames[2]; got["t"] != "apps" || !reflect.DeepEqual(plainApps(got["apps"]), todoAndNotes) {
 		t.Errorf("apps %v, want notes and todo", got)
 	}
 	expectSessions(t, e.hub, SessionInfo{App: "", Device: list[0].ID, Remote: "192.168.1.9:5000"})
@@ -123,21 +123,21 @@ func TestAppListAndItsChanges(t *testing.T) {
 	link.HandleText(linkHelloFrame(srv, srvToken))
 	waitFrames(t, linkFc, "welcome", 1)
 	appSession, appFc := e.login(t, "192.168.1.9:5001", "todo", srv, srvToken)
-	appSession.HandleText(`{"t":"apps"}`)
-	if f := waitFrames(t, appFc, "apps", 1)[0]; !reflect.DeepEqual(f["apps"], []any{obj{"id": "todo", "name": "Todo", "quota": float64(50 << 20)}}) {
+	appSession.HandleText(`{"t":"apps","apps":[]}`)
+	if f := waitFrames(t, appFc, "apps", 1)[0]; !reflect.DeepEqual(plainApps(f["apps"]), []any{obj{"id": "todo", "name": "Todo", "quota": float64(50 << 20)}}) {
 		t.Errorf("apps on an app session %v, want todo", f)
 	}
 
 	e.addApp(t, apps.App{ID: "notes", Name: "Notes"})
 	e.hub.AppsChanged()
-	if f := waitFrames(t, linkFc, "apps", 1)[0]; !reflect.DeepEqual(f["apps"], todoAndNotes) {
+	if f := waitFrames(t, linkFc, "apps", 1)[0]; !reflect.DeepEqual(plainApps(f["apps"]), todoAndNotes) {
 		t.Errorf("pushed apps %v, want notes and todo", f)
 	}
 	if err := e.hub.RemoveApp("notes"); err != nil {
 		t.Fatal(err)
 	}
 	e.hub.AppsChanged()
-	if f := waitFrames(t, linkFc, "apps", 2)[1]; !reflect.DeepEqual(f["apps"], []any{obj{"id": "todo", "name": "Todo", "quota": float64(50 << 20)}}) {
+	if f := waitFrames(t, linkFc, "apps", 2)[1]; !reflect.DeepEqual(plainApps(f["apps"]), []any{obj{"id": "todo", "name": "Todo", "quota": float64(50 << 20)}}) {
 		t.Errorf("pushed apps %v, want todo", f)
 	}
 	settle(t, appSession, appFc)
@@ -149,7 +149,7 @@ func TestAppListAndItsChanges(t *testing.T) {
 	}
 
 	s, fc := e.login(t, "192.168.1.10:5000", "todo", phone, phoneToken)
-	s.HandleText(`{"t":"apps"}`)
+	s.HandleText(`{"t":"apps","apps":[]}`)
 	waitFor(t, "the device's session to close", fc.isClosed)
 	if f := framesOf(fc, "error"); len(f) != 1 || f[0]["code"] != protocol.CodeProtocol {
 		t.Errorf("frames %v, want one protocol error", fc.frames())
@@ -328,4 +328,19 @@ func TestServerKindWritesAndLinkTx(t *testing.T) {
 	if _, err := tx.Commit(); !errors.Is(err, apps.ErrNotFound) {
 		t.Errorf("Commit for an app no longer listed = %v, want apps.ErrNotFound", err)
 	}
+}
+
+// plainApps is an apps frame's list without when each label changed.
+func plainApps(v any) []any {
+	out := []any{}
+	for _, a := range v.([]any) {
+		m := obj{}
+		for k, x := range a.(obj) {
+			if k != "nameAt" && k != "quotaAt" && k != "addedAt" {
+				m[k] = x
+			}
+		}
+		out = append(out, m)
+	}
+	return out
 }
