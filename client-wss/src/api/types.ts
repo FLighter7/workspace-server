@@ -30,6 +30,12 @@ export interface Status {
 
 export type Role = 'main' | 'subordinate';
 
+/**
+ * Where a deletion of an app or a device reaches: every server of the family
+ * ("family"), or only this one ("here"), which a subordinate alone offers.
+ */
+export type Scope = 'family' | 'here';
+
 /** PUT /api/config: the fields to change. */
 export interface ConfigChange {
 	name?: string;

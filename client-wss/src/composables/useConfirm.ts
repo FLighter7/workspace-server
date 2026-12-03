@@ -7,7 +7,15 @@ export interface Question {
 	name?: string;
 	text: MessageKey;
 	ok: MessageKey;
+	/**
+	 * A second action, milder than ok, shown between Cancel and it; choose
+	 * resolves to "other" when it is taken.
+	 */
+	other?: MessageKey;
 }
+
+/** The button a question was answered with; null: none, the question was cancelled. */
+export type Answer = 'ok' | 'other' | null;
 
 /** The one confirmation dialog's state; ConfirmDialog renders it. */
 export const confirmState = reactive<{ open: boolean; question: Question | null }>({
@@ -15,11 +23,14 @@ export const confirmState = reactive<{ open: boolean; question: Question | null 
 	question: null,
 });
 
-let answer: ((confirmed: boolean) => void) | null = null;
+let answer: ((choice: Answer) => void) | null = null;
 
-/** Shows a modal question and resolves to true when the user confirms. */
-export function ask(question: Question): Promise<boolean> {
-	answer?.(false);
+/**
+ * Shows a modal question and resolves to the button it was answered with. A
+ * question asked meanwhile cancels this one.
+ */
+export function choose(question: Question): Promise<Answer> {
+	answer?.(null);
 	confirmState.question = question;
 	confirmState.open = true;
 
@@ -28,9 +39,14 @@ export function ask(question: Question): Promise<boolean> {
 	});
 }
 
-/** Closes the question with the user's answer; closing it any other way is a no. */
-export function settle(confirmed: boolean): void {
+/** Shows a modal question and resolves to true when the user confirms with ok. */
+export async function ask(question: Question): Promise<boolean> {
+	return (await choose(question)) === 'ok';
+}
+
+/** Closes the question with the user's answer; closing it any other way is null. */
+export function settle(choice: Answer): void {
 	confirmState.open = false;
-	answer?.(confirmed);
+	answer?.(choice);
 	answer = null;
 }

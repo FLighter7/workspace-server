@@ -51,6 +51,7 @@
 			:app="deleting"
 			:devices="deletingDevices"
 			:machines="machines"
+			:standing="standing"
 			@deleted="onDeleted"
 		/>
 		<QuotaDialog v-model="quotaOpen" :app="editing" @saved="onQuotaSaved" />
@@ -59,6 +60,7 @@
 			:app="listing"
 			:devices="listingDevices"
 			:machines="machines"
+			:standing="standing"
 			@removed="onDeviceRemoved"
 		/>
 	</section>
@@ -76,11 +78,13 @@ import AppDevicesDialog from '@/components/AppDevicesDialog.vue';
 import DeleteAppDialog from '@/components/DeleteAppDialog.vue';
 import QuotaDialog from '@/components/QuotaDialog.vue';
 import StatusLine from '@/components/StatusLine.vue';
+import { standingOf } from '@/composables/family';
 import { errorMessage, info, type Message } from '@/composables/messages';
 import { useFormat } from '@/composables/useFormat';
 import { notify } from '@/composables/useNotify';
 import { usePolling } from '@/composables/usePolling';
 import { rescueFocus } from '@/composables/useReturnFocus';
+import type { MessageKey } from '@/i18n';
 import s from '@/styles/section.module.scss';
 
 /**
@@ -125,28 +129,34 @@ const listingDevices = computed(() =>
 	devices.value === null ? null : devices.value.filter((d) => d.app === listingId.value),
 );
 
+/** Where an app or a device can be deleted: everywhere, or on a subordinate only here too. */
+const standing = computed(() => standingOf(upstream.value));
+
 /**
  * This server is of a family (a subordinate, or a main with subordinates):
  * the family shares one app list, so an app and its quota reach every server.
  */
-const family = computed(
-	() => upstream.value?.linked === true || (upstream.value?.subordinates ?? 0) > 0,
-);
+const family = computed(() => standing.value !== 'alone');
 
 /**
- * The apps, and the link, for the add form's hint. The link is read on its own:
- * a failure there leaves the list as it comes. An error shown by an earlier
- * poll goes once the server answers again.
+ * The apps, and the link, for the add form's hint and for where an app or a
+ * device can be deleted. The link is read on its own: a failure there leaves
+ * the list as it comes. The first list waits for it, so that a card's
+ * questions know where this server stands. An error shown by an earlier poll
+ * goes once the server answers again.
  */
 async function loadApps(): Promise<void> {
-	void loadUpstream();
+	const link = loadUpstream();
 	void loadDevices();
+	let list: AppInfo[];
 	try {
-		apps.value = await serverApi.apps();
+		list = await serverApi.apps();
 	} catch (error) {
 		appsMessage.value = errorMessage(error);
 		return;
 	}
+	if (upstream.value === null) await link;
+	apps.value = list;
 	loaded.value = true;
 	if (appsMessage.value?.error) appsMessage.value = null;
 }
@@ -260,8 +270,8 @@ async function openDelete(app: AppInfo): Promise<void> {
 	deleteOpen.value = true;
 }
 
-async function onDeleted(): Promise<void> {
-	notify(info('deleted'));
+async function onDeleted(done: MessageKey): Promise<void> {
+	notify(info(done));
 	await loadApps();
 	await rescueFocus();
 }

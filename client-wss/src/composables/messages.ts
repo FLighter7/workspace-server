@@ -28,6 +28,8 @@ const ERROR_KEYS: Record<string, MessageKey> = {
 	busy: 'errBusy',
 	pickerOpen: 'errPickerOpen',
 	notMain: 'errNotMain',
+	// Only on this server, asked of a server that became the main meanwhile.
+	onMain: 'errOnMain',
 };
 
 /** The page's text for an error: by its code, or the generic one. */

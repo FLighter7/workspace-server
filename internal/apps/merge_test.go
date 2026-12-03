@@ -211,3 +211,69 @@ func TestDefaultAppTakesTheFamilysQuota(t *testing.T) {
 		}
 	}
 }
+
+// An app removed only here: not served (List, Get), kept in the family's
+// list (Entries) and in its merges, never removed by a merge of a list
+// that still has it; added again, it is served again with the family's
+// labels and the typed ones; IncludeAll serves every one again.
+func TestExclude(t *testing.T) {
+	desk, _ := server(t)
+	lap, lapClock := server(t)
+	if err := lap.Add(App{ID: "notes", Name: "Notes"}); err != nil {
+		t.Fatal(err)
+	}
+	tell(t, desk, lap, false)
+	if err := lap.Exclude("notes"); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := lap.Get("notes"); ok || len(lap.List()) != 1 || len(lap.Entries()) != 2 {
+		t.Errorf("after the exclusion: Get %v, List %v, Entries %v", ok, lap.List(), lap.Entries())
+	}
+	if err := lap.Exclude("notes"); err == nil {
+		t.Error("an app excluded twice")
+	}
+	if res := tell(t, lap, desk, true); res.Changed || res.Ahead || len(res.Gone) != 0 {
+		t.Errorf("the laptop hearing the desk's list with notes = %+v, want nothing to do", res)
+	}
+	if _, ok := lap.Get("notes"); ok {
+		t.Error("a merge served the excluded app again")
+	}
+	if res := tell(t, desk, lap, false); len(res.Gone) != 0 {
+		t.Errorf("the desk hearing the laptop = %+v, want notes kept", res)
+	}
+
+	lapClock.advance(time.Minute)
+	if err := lap.Add(App{ID: "notes", Name: "Notes", Quota: 20 << 20}); err != nil {
+		t.Fatal(err)
+	}
+	if a, ok := lap.Get("notes"); !ok || a.Quota != 20<<20 {
+		t.Errorf("added again: %+v, %v; want it served with the quota typed", a, ok)
+	}
+
+	if err := lap.Exclude("todo"); err != nil {
+		t.Fatal(err)
+	}
+	if back, err := lap.IncludeAll(); err != nil || !back {
+		t.Fatalf("IncludeAll = %v, %v", back, err)
+	}
+	if _, ok := lap.Get("todo"); !ok {
+		t.Error("IncludeAll did not serve todo again")
+	}
+
+	// Removed in the family while excluded here: nothing of it here to
+	// remove, and it goes from the list.
+	if err := lap.Exclude("todo"); err != nil {
+		t.Fatal(err)
+	}
+	if err := desk.Remove("todo"); err != nil {
+		t.Fatal(err)
+	}
+	if res := tell(t, lap, desk, true); len(res.Gone) != 0 {
+		t.Errorf("a family removal of an excluded app = %+v, want nothing gone here", res)
+	}
+	for _, a := range lap.Entries() {
+		if a.ID == "todo" {
+			t.Error("the excluded app the family removed is still in the list")
+		}
+	}
+}

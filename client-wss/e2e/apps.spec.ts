@@ -290,9 +290,10 @@ test("the Devices tile lists the app's devices in a dialog, where one is removed
 	const removed: string[] = [];
 	await page.route('**/api/devices', (route) => route.fulfill({ json: devices }));
 	await page.route('**/api/devices/*', async (route) => {
-		const id = new URL(route.request().url()).pathname.split('/').pop() ?? '';
+		const url = new URL(route.request().url());
+		const id = url.pathname.split('/').pop() ?? '';
 		expect(route.request().method()).toBe('DELETE');
-		removed.push(id);
+		removed.push(`${id}${url.search}`);
 		devices = devices.filter((d) => d.id !== id);
 		await route.fulfill({ status: 204 });
 	});
@@ -312,13 +313,16 @@ test("the Devices tile lists the app's devices in a dialog, where one is removed
 	await expect(dialog).toBeHidden();
 	await expect(tile).toBeFocused();
 
-	// Remove asks first, then says so in the snackbar; the row goes.
+	// Remove asks first, then says so in the snackbar; the row goes. A main
+	// with a subordinate disconnects everywhere only: no "Only on this server".
 	await tile.click();
 	await dialog.getByRole('button', { name: 'Disconnect Laptop' }).click();
 	const question = page.getByRole('dialog', { name: 'Disconnect Laptop?' });
-	await question.getByRole('button', { name: 'Disconnect' }).click();
-	await expect(notice(page)).toHaveText('Disconnected.');
-	expect(removed).toEqual(['LaptopDevice001']);
+	await expect(question).toContainText('The device loses access on every server of the family.');
+	await expect(question.getByRole('button', { name: 'Only on this server' })).toHaveCount(0);
+	await question.getByRole('button', { name: 'Disconnect everywhere' }).click();
+	await expect(notice(page)).toHaveText('Disconnected everywhere.');
+	expect(removed).toEqual(['LaptopDevice001?scope=family']);
 	await expect(dialog.getByRole('listitem')).toHaveCount(1);
 	await expect(dialog.getByRole('heading', { name: 'Devices of Todo' })).toBeFocused();
 	await dialog.getByRole('button', { name: 'Close' }).click();
@@ -341,10 +345,10 @@ test("the Devices tile lists the app's devices in a dialog, where one is removed
 	await dialog.getByRole('button', { name: 'Disconnect Pixel 8' }).click();
 	await page
 		.getByRole('dialog', { name: 'Disconnect Pixel 8?' })
-		.getByRole('button', { name: 'Disconnect' })
+		.getByRole('button', { name: 'Disconnect everywhere' })
 		.click();
 	await expect(dialog).toBeHidden();
-	expect(removed).toEqual(['LaptopDevice001', 'PhoneDevice0001']);
+	expect(removed).toEqual(['LaptopDevice001?scope=family', 'PhoneDevice0001?scope=family']);
 	await expect(card.getByRole('button', { name: /^Devices of Todo/ })).toHaveCount(0);
 	await expect(page.getByRole('heading', { name: 'Apps', level: 1 })).toBeFocused();
 

@@ -1,8 +1,10 @@
 // @vitest-environment happy-dom
-import { nextTick } from 'vue';
+import { defineComponent, h, nextTick } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError, serverApi } from '@/api/client';
 import type { AppInfo, DeviceInfo, UpstreamStatus } from '@/api/types';
+import ConfirmDialog from '@/components/ConfirmDialog.vue';
+import NotificationCenter from '@/components/NotificationCenter.vue';
 import { noticeState, resetNotices } from '@/composables/useNotify';
 import { mountPage, settle } from '@/testing/mountPage';
 import AppsSection from '../AppsSection.vue';
@@ -280,18 +282,23 @@ describe('AppsSection on a main', () => {
 	it('removes a device from the dialog, after a question, and says so in the snackbar', async () => {
 		const removeDevice = serverRemoves();
 		const confirm = await import('@/composables/useConfirm');
-		vi.spyOn(confirm, 'ask').mockResolvedValue(true);
+		vi.spyOn(confirm, 'choose').mockResolvedValue('ok');
 		mountPage(AppsSection);
 		await settle();
 		byLabel('Devices of Todo: 2, connected now: 1')?.click();
 		await settle();
 		byLabel('Disconnect Laptop')?.click();
 		await settle();
-		expect(confirm.ask).toHaveBeenCalledWith(
-			expect.objectContaining({ title: 'disconnectTitle', name: 'Laptop', ok: 'disconnect' }),
-		);
-		expect(removeDevice).toHaveBeenCalledWith('LaptopDevice001');
-		expect(noticeState.current).toEqual({ key: 'disconnected' });
+		// A main with a subordinate: everywhere only, which the family's text says.
+		expect(confirm.choose).toHaveBeenCalledWith({
+			title: 'disconnectTitle',
+			name: 'Laptop',
+			text: 'removeFamilyText',
+			ok: 'disconnectEverywhere',
+			other: undefined,
+		});
+		expect(removeDevice).toHaveBeenCalledWith('LaptopDevice001', 'family');
+		expect(noticeState.current).toEqual({ key: 'disconnectedEverywhere' });
 		// Gone at once, before the next poll.
 		expect(byLabel('Disconnect Laptop')).toBeNull();
 		expect(byLabel('Disconnect Pixel 8')).not.toBeNull();
@@ -301,7 +308,7 @@ describe('AppsSection on a main', () => {
 	it('does not bring a removed device back while the dialog fades out on Close', async () => {
 		serverRemoves();
 		const confirm = await import('@/composables/useConfirm');
-		vi.spyOn(confirm, 'ask').mockResolvedValue(true);
+		vi.spyOn(confirm, 'choose').mockResolvedValue('ok');
 		mountPage(AppsSection);
 		await settle();
 		byLabel('Devices of Todo: 2, connected now: 1')?.click();
@@ -319,7 +326,7 @@ describe('AppsSection on a main', () => {
 	it('closes the dialog once its last device is removed, and the tile turns plain', async () => {
 		serverRemoves();
 		const confirm = await import('@/composables/useConfirm');
-		vi.spyOn(confirm, 'ask').mockResolvedValue(true);
+		vi.spyOn(confirm, 'choose').mockResolvedValue('ok');
 		mountPage(AppsSection);
 		await settle();
 		byLabel('Devices of Todo: 2, connected now: 1')?.click();
@@ -338,13 +345,14 @@ describe('AppsSection on a main', () => {
 	it('keeps a device the user did not confirm removing', async () => {
 		const removeDevice = vi.spyOn(serverApi, 'removeDevice').mockResolvedValue(null);
 		const confirm = await import('@/composables/useConfirm');
-		vi.spyOn(confirm, 'ask').mockResolvedValue(false);
+		vi.spyOn(confirm, 'choose').mockResolvedValue(null);
 		mountPage(AppsSection);
 		await settle();
 		byLabel('Devices of Todo: 2, connected now: 1')?.click();
 		await settle();
 		byLabel('Disconnect Laptop')?.click();
 		await settle();
+		expect(confirm.choose).toHaveBeenCalled();
 		expect(removeDevice).not.toHaveBeenCalled();
 		expect(byLabel('Disconnect Laptop')).not.toBeNull();
 	});
@@ -658,5 +666,165 @@ describe('AppsSection on a subordinate', () => {
 		expect(text()).toContain("The app's files here and on Desk differ.");
 		expect(text()).toContain('Held by the quota');
 		expect(text()).toContain('Raise the quota, or remove files in the app');
+	});
+});
+
+describe('Deleting an app or disconnecting a device, by where the server stands', () => {
+	/** The section with the page's confirmation dialog and notification centre, as App.vue holds them. */
+	const Page = defineComponent({
+		render: () => h('div', [h(AppsSection), h(ConfirmDialog), h(NotificationCenter)]),
+	});
+
+	/** The open dialog whose title reads title. */
+	const titled = (title: string): HTMLElement =>
+		[...document.querySelectorAll<HTMLElement>('[role="dialog"]')].find(
+			(d) => d.querySelector('h2')?.textContent?.trim() === title,
+		) as HTMLElement;
+
+	/** The words of a dialog's buttons at the bottom, in order. */
+	const actions = (within: HTMLElement): string[] =>
+		[...within.querySelectorAll('.v-card-actions button')].map((b) => b.textContent?.trim() ?? '');
+
+	const button = (within: HTMLElement, label: string): HTMLButtonElement =>
+		[...within.querySelectorAll('button')].find(
+			(b) => b.textContent?.trim() === label,
+		) as HTMLButtonElement;
+
+	/** Opens Delete Todo and types its id. */
+	async function openDelete(): Promise<HTMLElement> {
+		mountPage(Page);
+		await settle();
+		byLabel('Delete Todo')?.click();
+		await settle();
+		const deleting = titled('Delete Todo?');
+		const input = deleting.querySelector('input') as HTMLInputElement;
+		input.value = 'todo';
+		input.dispatchEvent(new Event('input'));
+		await settle();
+		return deleting;
+	}
+
+	/** Opens the Devices of Todo and asks to disconnect the laptop. */
+	async function askDisconnect(): Promise<HTMLElement> {
+		mountPage(Page);
+		await settle();
+		byLabel('Devices of Todo: 2, connected now: 1')?.click();
+		await settle();
+		byLabel('Disconnect Laptop')?.click();
+		await settle();
+		return titled('Disconnect Laptop?');
+	}
+
+	it('on a main alone, deletes and disconnects as ever', async () => {
+		upstream.mockResolvedValue({ ...asMain, subordinates: 0 });
+		const deleteApp = vi.spyOn(serverApi, 'deleteApp').mockResolvedValue(null);
+		const deleting = await openDelete();
+		expect(deleting.textContent).toContain(
+			'The app and all its data will be deleted, and its devices disconnected.',
+		);
+		expect(actions(deleting)).toEqual(['Cancel', 'Delete']);
+		button(deleting, 'Delete').click();
+		await settle();
+		expect(deleteApp).toHaveBeenCalledWith('todo', 'todo', 'family');
+		expect(noticeState.current).toEqual({ key: 'deleted' });
+	});
+
+	it('on a main alone, disconnects a device with the plain question', async () => {
+		upstream.mockResolvedValue({ ...asMain, subordinates: 0 });
+		const removeDevice = vi.spyOn(serverApi, 'removeDevice').mockResolvedValue(null);
+		const question = await askDisconnect();
+		expect(question.textContent).toContain(
+			'The device loses access. To sync again, it must pair again.',
+		);
+		expect(actions(question)).toEqual(['Cancel', 'Disconnect']);
+		button(question, 'Disconnect').click();
+		await settle();
+		expect(removeDevice).toHaveBeenCalledWith('LaptopDevice001', 'family');
+		expect(noticeState.current).toEqual({ key: 'disconnected' });
+	});
+
+	it('on a main with subordinates, deletes everywhere only, and says so', async () => {
+		const deleteApp = vi.spyOn(serverApi, 'deleteApp').mockResolvedValue(null);
+		const deleting = await openDelete();
+		expect(actions(deleting)).toEqual(['Cancel', 'Delete everywhere']);
+		button(deleting, 'Delete everywhere').click();
+		await settle();
+		expect(deleteApp).toHaveBeenCalledWith('todo', 'todo', 'family');
+		expect(noticeState.current).toEqual({ key: 'deletedEverywhere' });
+		expect(text()).toContain('Deleted everywhere');
+	});
+
+	it('on a main with subordinates, disconnects a device everywhere only', async () => {
+		const removeDevice = vi.spyOn(serverApi, 'removeDevice').mockResolvedValue(null);
+		const question = await askDisconnect();
+		expect(question.textContent).toContain(
+			'The device loses access on every server of the family.',
+		);
+		expect(actions(question)).toEqual(['Cancel', 'Disconnect everywhere']);
+		button(question, 'Disconnect everywhere').click();
+		await settle();
+		expect(removeDevice).toHaveBeenCalledWith('LaptopDevice001', 'family');
+		expect(noticeState.current).toEqual({ key: 'disconnectedEverywhere' });
+	});
+
+	it('on a subordinate, deletes an app only on this server', async () => {
+		upstream.mockResolvedValue(asSubordinate);
+		const deleteApp = vi.spyOn(serverApi, 'deleteApp').mockResolvedValue(null);
+		const deleting = await openDelete();
+		expect(actions(deleting)).toEqual(['Cancel', 'Only on this server', 'Delete everywhere']);
+		button(deleting, 'Only on this server').click();
+		await settle();
+		expect(deleteApp).toHaveBeenCalledWith('todo', 'todo', 'here');
+		expect(noticeState.current).toEqual({ key: 'deletedHere' });
+		expect(text()).toContain('Deleted on this server');
+	});
+
+	it('on a subordinate, deletes an app everywhere', async () => {
+		upstream.mockResolvedValue(asSubordinate);
+		const deleteApp = vi.spyOn(serverApi, 'deleteApp').mockResolvedValue(null);
+		const deleting = await openDelete();
+		button(deleting, 'Delete everywhere').click();
+		await settle();
+		expect(deleteApp).toHaveBeenCalledWith('todo', 'todo', 'family');
+		expect(noticeState.current).toEqual({ key: 'deletedEverywhere' });
+	});
+
+	it('on a subordinate, disconnects a device only on this server, or everywhere', async () => {
+		upstream.mockResolvedValue(asSubordinate);
+		const removeDevice = vi.spyOn(serverApi, 'removeDevice').mockResolvedValue(null);
+		const question = await askDisconnect();
+		expect(question.textContent).toContain(
+			'Only on this server: this server stops admitting the device, and the other servers of the family keep it.',
+		);
+		expect(question.textContent).toContain(
+			'Disconnect everywhere: the device loses access on every server of the family',
+		);
+		// The safe answer first: Cancel, then the milder of the two.
+		expect(actions(question)).toEqual(['Cancel', 'Only on this server', 'Disconnect everywhere']);
+		button(question, 'Only on this server').click();
+		await settle();
+		expect(removeDevice).toHaveBeenCalledWith('LaptopDevice001', 'here');
+		expect(noticeState.current).toEqual({ key: 'disconnectedHere' });
+		resetNotices();
+
+		byLabel('Disconnect Pixel 8')?.click();
+		await settle();
+		button(titled('Disconnect Pixel 8?'), 'Disconnect everywhere').click();
+		await settle();
+		expect(removeDevice).toHaveBeenLastCalledWith('PhoneDevice0001', 'family');
+		expect(noticeState.current).toEqual({ key: 'disconnectedEverywhere' });
+	});
+
+	it('says why a server that became the main meanwhile refuses only on this server', async () => {
+		upstream.mockResolvedValue(asSubordinate);
+		vi.spyOn(serverApi, 'deleteApp').mockRejectedValue(
+			new ApiError('onMain', 'a main server deletes everywhere only'),
+		);
+		const deleting = await openDelete();
+		button(deleting, 'Only on this server').click();
+		await settle();
+		expect(deleting.textContent).toContain(
+			'This server is the main now, and deletes only everywhere',
+		);
 	});
 });

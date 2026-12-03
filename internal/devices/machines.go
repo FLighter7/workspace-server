@@ -118,7 +118,13 @@ func (r *Registry) tidyMachinesLocked() bool {
 // case, then id.
 func (r *Registry) Machines() []Machine {
 	r.mu.Lock()
-	out := slices.Clone(r.machines)
+	shown := map[string]bool{}
+	for _, d := range r.devices {
+		if !r.blocked[d.ID] {
+			shown[d.Machine] = true
+		}
+	}
+	out := slices.DeleteFunc(slices.Clone(r.machines), func(m Machine) bool { return !shown[m.ID] })
 	r.mu.Unlock()
 	sortMachines(out)
 	return out

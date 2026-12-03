@@ -165,9 +165,9 @@ import { mdiCellphone, mdiLinkVariantOff, mdiMonitor, mdiTablet } from '@mdi/js'
 import { serverApi } from '@/api/client';
 import type { AppInfo, DeviceInfo, MachineInfo } from '@/api/types';
 import { deviceLabel } from '@/composables/deviceKind';
+import { askScope, doneKey, type Standing } from '@/composables/family';
 import { errorMessage, info } from '@/composables/messages';
 import { byPresence } from '@/composables/presence';
-import { ask } from '@/composables/useConfirm';
 import { useFormat } from '@/composables/useFormat';
 import { notify } from '@/composables/useNotify';
 import { useReturnFocus } from '@/composables/useReturnFocus';
@@ -187,6 +187,8 @@ const props = defineProps<{
 	devices: DeviceInfo[] | null;
 	/** The names the user gave the devices, each before its pairing's own. */
 	machines: readonly MachineInfo[];
+	/** Where this server stands in its family: where a device can be disconnected. */
+	standing: Standing;
 }>();
 const open = defineModel<boolean>({ required: true });
 const emit = defineEmits<{ removed: [id: string] }>();
@@ -231,23 +233,24 @@ function focusTitle(): void {
 }
 
 async function remove(device: DeviceInfo): Promise<void> {
-	const question = {
+	const standing = props.standing;
+	const scope = await askScope(standing, {
 		title: 'disconnectTitle',
 		name: deviceLabel(device, props.machines),
-		text: 'removeText',
-		ok: 'disconnect',
-	} as const;
-	if (!(await ask(question))) return;
+		verb: 'disconnect',
+		text: { alone: 'removeText', main: 'removeFamilyText', subordinate: 'removeChoiceText' },
+	});
+	if (!scope) return;
 	removing.value = device.id;
 	try {
-		await serverApi.removeDevice(device.id);
+		await serverApi.removeDevice(device.id, scope);
 	} catch (error) {
 		notify(errorMessage(error));
 		return;
 	} finally {
 		removing.value = null;
 	}
-	notify(info('disconnected'));
+	notify(info(doneKey('disconnect', standing, scope)));
 	if (sorted.value.every((d) => d.id === device.id)) {
 		// Nothing left to list; the tile it opened from is plain now, so the
 		// focus goes to the section's heading. Closed before the section drops

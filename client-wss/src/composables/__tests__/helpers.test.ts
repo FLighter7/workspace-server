@@ -47,6 +47,7 @@ describe('errorMessage', () => {
 		expect(errorKey(new ApiError('changed', ''))).toBe('errDataChanged');
 		expect(errorKey(new ApiError('network', ''))).toBe('errNetwork');
 		expect(errorKey(new ApiError('notMain', ''))).toBe('errNotMain');
+		expect(errorKey(new ApiError('onMain', ''))).toBe('errOnMain');
 	});
 
 	it('reads an unknown code, or no ApiError at all, as internal', () => {

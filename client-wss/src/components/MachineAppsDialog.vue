@@ -180,9 +180,9 @@ import { mdiLinkVariantOff, mdiSwapHorizontal } from '@mdi/js';
 import { serverApi } from '@/api/client';
 import type { AppInfo, DeviceInfo, MachineInfo } from '@/api/types';
 import { browserName } from '@/composables/deviceKind';
+import { askScope, doneKey, type Standing } from '@/composables/family';
 import { errorMessage, info } from '@/composables/messages';
 import { byPresence } from '@/composables/presence';
-import { ask } from '@/composables/useConfirm';
 import { useFormat } from '@/composables/useFormat';
 import { notify } from '@/composables/useNotify';
 import { useReturnFocus } from '@/composables/useReturnFocus';
@@ -206,6 +206,8 @@ const props = defineProps<{
 	machines: MachineInfo[];
 	/** The apps, for their names. */
 	apps: AppInfo[];
+	/** Where this server stands in its family: where a pairing can be disconnected. */
+	standing: Standing;
 }>();
 const open = defineModel<boolean>({ required: true });
 const emit = defineEmits<{ changed: [] }>();
@@ -275,24 +277,28 @@ async function move(device: DeviceInfo, machine: string): Promise<void> {
 }
 
 async function remove(device: DeviceInfo): Promise<void> {
-	const name = appName(device.app);
-	const question = {
+	const standing = props.standing;
+	const scope = await askScope(standing, {
 		title: 'disconnectTitle',
-		name,
-		text: 'disconnectAppText',
-		ok: 'disconnect',
-	} as const;
-	if (!(await ask(question))) return;
+		name: appName(device.app),
+		verb: 'disconnect',
+		text: {
+			alone: 'disconnectAppText',
+			main: 'disconnectAppFamilyText',
+			subordinate: 'disconnectAppChoiceText',
+		},
+	});
+	if (!scope) return;
 	busy.value = device.id;
 	try {
-		await serverApi.removeDevice(device.id);
+		await serverApi.removeDevice(device.id, scope);
 	} catch (error) {
 		notify(errorMessage(error));
 		return;
 	} finally {
 		busy.value = null;
 	}
-	notify(info('disconnected'));
+	notify(info(doneKey('disconnect', standing, scope)));
 	left(device);
 }
 </script>

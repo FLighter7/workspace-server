@@ -10,6 +10,7 @@ import type {
 	Pairing,
 	Promoted,
 	Refusal,
+	Scope,
 	Status,
 	Unlinked,
 	UpstreamStatus,
@@ -82,6 +83,9 @@ export async function request<T>(
 
 const app = (id: string): string => `/api/apps/${encodeURIComponent(id)}`;
 
+/** path with the scope of a deletion; none is the server's default, the whole family. */
+const scoped = (path: string, scope?: Scope): string => (scope ? `${path}?scope=${scope}` : path);
+
 export const serverApi = {
 	status: () => request<Status>('GET', '/api/status'),
 	setConfig: (change: ConfigChange) => request<null>('PUT', '/api/config', change),
@@ -103,7 +107,9 @@ export const serverApi = {
 
 	apps: () => request<AppInfo[]>('GET', '/api/apps'),
 	addApp: (newApp: NewApp) => request<null>('POST', '/api/apps', newApp),
-	deleteApp: (id: string, confirm: string) => request<null>('DELETE', app(id), { confirm }),
+	/** Deletes the app from every server of the family, or, on a subordinate, only from this one. */
+	deleteApp: (id: string, confirm: string, scope?: Scope) =>
+		request<null>('DELETE', scoped(app(id), scope), { confirm }),
 	/** Sets the app's quota in bytes, for every server of the family. */
 	setQuota: (id: string, quota: number) => request<null>('PUT', app(id), { quota }),
 	/** Opens the app's folder in the file manager of the computer the server runs on. */
@@ -113,7 +119,9 @@ export const serverApi = {
 	/** Gives a linked server a name of the user's; the server keeps its own. */
 	renameServer: (id: string, name: string) =>
 		request<null>('PUT', `/api/devices/${encodeURIComponent(id)}`, { name }),
-	removeDevice: (id: string) => request<null>('DELETE', `/api/devices/${encodeURIComponent(id)}`),
+	/** Removes the device from every server of the family, or, on a subordinate, only from this one. */
+	removeDevice: (id: string, scope?: Scope) =>
+		request<null>('DELETE', scoped(`/api/devices/${encodeURIComponent(id)}`, scope)),
 	/** Puts a device of an app on machine, or on a new machine for ""; answers with where it is now. */
 	moveDevice: (id: string, machine: string) =>
 		request<{ machine: string }>('POST', `/api/devices/${encodeURIComponent(id)}/move`, {
@@ -123,8 +131,9 @@ export const serverApi = {
 	machines: () => request<MachineInfo[]>('GET', '/api/machines'),
 	renameMachine: (id: string, name: string) =>
 		request<null>('PUT', `/api/machines/${encodeURIComponent(id)}`, { name }),
-	/** Removes every device paired on the machine, which goes with them. */
-	removeMachine: (id: string) => request<null>('DELETE', `/api/machines/${encodeURIComponent(id)}`),
+	/** Removes every device paired on the machine, which goes with them; scope as for removeDevice. */
+	removeMachine: (id: string, scope?: Scope) =>
+		request<null>('DELETE', scoped(`/api/machines/${encodeURIComponent(id)}`, scope)),
 
 	/** A code whose device joins machine, or a new machine for "". */
 	issuePairing: (machine = '') => request<Pairing>('POST', '/api/pairing', { machine }),

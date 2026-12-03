@@ -667,3 +667,49 @@ func (r *Registry) Subordinates() []Server {
 	})
 	return out
 }
+
+// Block stops admitting the devices of apps ids here, and keeps them in the
+// family's registry: the page's "only on this server". It returns
+// ErrNoDevice when one of them is not a device of an app this registry
+// holds; nothing is blocked then.
+func (r *Registry) Block(ids ...string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, id := range ids {
+		if i := r.indexOf(id); i < 0 || r.devices[i].IsServer() {
+			return ErrNoDevice
+		}
+	}
+	prev := r.blocked
+	blocked := maps.Clone(r.blocked)
+	if blocked == nil {
+		blocked = map[string]bool{}
+	}
+	for _, id := range ids {
+		blocked[id] = true
+	}
+	r.blocked = blocked
+	if err := r.write(); err != nil {
+		r.blocked = prev
+		return fmt.Errorf("write %s: %w", r.path, err)
+	}
+	return nil
+}
+
+// UnblockAll admits again every device removed only here, and reports
+// whether there was any: a server that becomes the main serves the whole
+// family.
+func (r *Registry) UnblockAll() (bool, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if len(r.blocked) == 0 {
+		return false, nil
+	}
+	prev := r.blocked
+	r.blocked = nil
+	if err := r.write(); err != nil {
+		r.blocked = prev
+		return false, fmt.Errorf("write %s: %w", r.path, err)
+	}
+	return true, nil
+}

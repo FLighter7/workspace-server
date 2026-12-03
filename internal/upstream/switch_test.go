@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/FLighter7/workspace-server/internal/protocol"
 )
@@ -363,4 +364,51 @@ func TestOpenRefusesADamagedFamilyFile(t *testing.T) {
 			t.Errorf("family.json was changed to %s", got)
 		}
 	}
+}
+
+// Removed only on the subordinate: an app it no longer serves stays on the
+// main with its documents, and a device it no longer admits stays admitted
+// on the main. The subordinate made the main serves both again.
+func TestRemovedOnlyOnTheSubordinate(t *testing.T) {
+	desk := startNode(t, "Desk")
+	laptop := startNode(t, "Laptop")
+	v1 := desk.write("todo", `{"v":1}`, nil)
+	phone, phoneToken := desk.pair("todo")
+	makeFamily(t, desk, laptop)
+	waitFor(t, "the laptop to hold the desk's document", func() bool { return laptop.agreed("todo", v1) })
+	waitFor(t, "the laptop to admit the phone", func() bool { return laptop.admitted("todo", phone, phoneToken) })
+
+	if err := laptop.hub.ExcludeApp("todo"); err != nil {
+		t.Fatal(err)
+	}
+	if err := laptop.hub.BlockDevices(phone); err != nil {
+		t.Fatal(err)
+	}
+	laptop.hub.AppsChanged()
+	laptop.hub.DevicesChanged()
+	if _, ok := laptop.apps.Get("todo"); ok {
+		t.Error("the laptop still serves todo")
+	}
+	if laptop.admitted("todo", phone, phoneToken) {
+		t.Error("the laptop still admits the phone")
+	}
+	time.Sleep(time.Second)
+	if _, ok := desk.apps.Get("todo"); !ok || desk.etag("todo") != v1 {
+		t.Error("the desk lost todo, or its document, which was removed only on the laptop")
+	}
+	if !desk.admitted("todo", phone, phoneToken) {
+		t.Error("the desk no longer admits the phone removed only on the laptop")
+	}
+
+	if _, err := laptop.link.Promote(ctx(t), false); err != nil {
+		t.Fatalf("Promote: %v", err)
+	}
+	if _, ok := laptop.apps.Get("todo"); !ok {
+		t.Error("the laptop made the main does not serve todo again")
+	}
+	if !laptop.admitted("todo", phone, phoneToken) {
+		t.Error("the laptop made the main does not admit the phone again")
+	}
+	followsMain(t, desk, laptop, 1)
+	waitFor(t, "the laptop to hold the desk's document again", func() bool { return laptop.etag("todo") == v1 })
 }

@@ -853,7 +853,7 @@ func (h *Hub) registry() protocol.Registry {
 
 // appList is the family's app list as this server holds it, as it travels.
 func (h *Hub) appList() protocol.AppList {
-	return AppsToWire(h.d.Apps.List(), h.d.Apps.Removed())
+	return AppsToWire(h.d.Apps.Entries(), h.d.Apps.Removed())
 }
 
 // AppsToWire is an app list as it travels, the apps sorted by id.
@@ -1050,6 +1050,87 @@ func (h *Hub) RemoveApp(id string) error {
 		h.DevicesChanged()
 	}
 	return err
+}
+
+// ExcludeApp removes a listed app only here: this server stops serving it
+// and deletes its documents, and the family keeps it (apps.Registry.Exclude):
+// its devices stay in the family's registry, and are not admitted here while
+// the app is not served. It stops at the first step that fails, leaving the
+// app served. An app that is not listed is an error wrapping
+// apps.ErrNotFound.
+func (h *Hub) ExcludeApp(id string) error {
+	if _, ok := h.d.Apps.Get(id); !ok {
+		return fmt.Errorf("%w: %q", apps.ErrNotFound, id)
+	}
+	if h.d.RemovingApp != nil {
+		done := h.d.RemovingApp(id)
+		defer done() // after the app's lock is released
+	}
+	_, unlock, ok := h.lockListed(id)
+	if !ok {
+		return fmt.Errorf("%w: %q", apps.ErrNotFound, id)
+	}
+	err := h.d.Store.DeleteApp(id)
+	if err == nil {
+		err = h.d.Apps.Exclude(id)
+	}
+	if err == nil {
+		h.annMu.Lock()
+		delete(h.announced, id)
+		h.annMu.Unlock()
+	}
+	targets := h.registered(func(m member) bool { return m.app == id })
+	unlock()
+	closeAll(targets)
+	return err
+}
+
+// BlockDevices removes devices of apps only here (devices.Registry.Block):
+// this server admits them no more and closes their sessions, and the family
+// keeps them. Their open transactions here go with them.
+func (h *Hub) BlockDevices(ids ...string) error {
+	h.servers.Lock()
+	before := map[string]devices.Device{}
+	for _, id := range ids {
+		if d, ok := h.d.Devices.Get(id); ok {
+			before[id] = d
+		}
+	}
+	err := h.d.Devices.Block(ids...)
+	var targets []*protocol.Session
+	var aborts []droppedDevice
+	if err == nil {
+		targets = h.registered(func(m member) bool { _, ok := before[m.device]; return ok })
+		for id, d := range before {
+			aborts = append(aborts, droppedDevice{id, d.App, false})
+		}
+	}
+	h.servers.Unlock()
+	closeAll(targets)
+	h.abortDropped(aborts)
+	return err
+}
+
+// ServeWholeFamily serves again every app excluded here and admits again
+// every device blocked here, and reports whether there was any: a server
+// that becomes the main serves the whole family, which its subordinates
+// sync through it.
+func (h *Hub) ServeWholeFamily() (bool, error) {
+	appsBack, err := h.d.Apps.IncludeAll()
+	if err != nil {
+		return false, err
+	}
+	devicesBack, err := h.d.Devices.UnblockAll()
+	if err != nil {
+		return appsBack, err
+	}
+	if appsBack {
+		h.pushApps()
+	}
+	if devicesBack {
+		h.pushDevices()
+	}
+	return appsBack || devicesBack, nil
 }
 
 // CloseApp closes the sessions of an app, for an app removed from apps.json

@@ -138,6 +138,9 @@ type Writer interface {
 	// MergeApps merges the main's app list into this one, and reports
 	// whether this one is ahead of it.
 	MergeApps(list []apps.App, removed []apps.Removal) (bool, error)
+	// ServeWholeFamily serves again what this server removed only here:
+	// a main serves the whole family.
+	ServeWholeFamily() (bool, error)
 	SetMainPresence(view map[string]hub.Seen)
 	// ClearDevices forgets the family's registry: this server left the
 	// family.
@@ -1240,7 +1243,7 @@ func (l *Link) AppListChanged() { poke(l.appsKick) }
 
 // ownApps is this server's app list of the family, as it travels.
 func (l *Link) ownApps() wsclient.AppList {
-	wire := hub.AppsToWire(l.d.Apps.List(), l.d.Apps.Removed())
+	wire := hub.AppsToWire(l.d.Apps.Entries(), l.d.Apps.Removed())
 	out := wsclient.AppList{Apps: make([]wsclient.App, 0, len(wire.Apps))}
 	for _, a := range wire.Apps {
 		out.Apps = append(out.Apps, wsclient.App{ID: a.ID, Name: a.Name, Quota: a.Quota, NameAt: a.NameAt, QuotaAt: a.QuotaAt, AddedAt: a.AddedAt})

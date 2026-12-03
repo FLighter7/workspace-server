@@ -103,6 +103,7 @@
 			:devices="listing?.devices ?? []"
 			:machines="cards.map((card) => card.machine)"
 			:apps="apps"
+			:standing="standing"
 			@changed="onChanged"
 		/>
 		<RenameDialog v-model="renameOpen" :target="renaming" @saved="onRenamed" />
@@ -114,7 +115,7 @@ import { computed, onMounted, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { mdiInformationOutline, mdiPlus } from '@mdi/js';
 import { serverApi } from '@/api/client';
-import type { AppInfo, DeviceInfo, MachineInfo } from '@/api/types';
+import type { AppInfo, DeviceInfo, MachineInfo, UpstreamStatus } from '@/api/types';
 import InfoDialog from '@/components/InfoDialog.vue';
 import MachineAppsDialog from '@/components/MachineAppsDialog.vue';
 import MachineCard from '@/components/MachineCard.vue';
@@ -122,12 +123,14 @@ import RenameDialog from '@/components/RenameDialog.vue';
 import type { RenameTarget } from '@/components/renameTarget';
 import ServerCard from '@/components/ServerCard.vue';
 import StatusLine from '@/components/StatusLine.vue';
+import { askScope, doneKey, standingOf } from '@/composables/family';
 import { errorMessage, info, type Message } from '@/composables/messages';
 import { byPresence, type Presence, presenceOf } from '@/composables/presence';
 import { upstreamError } from '@/composables/upstream';
 import { ask } from '@/composables/useConfirm';
 import { usePolling } from '@/composables/usePolling';
 import { rescueFocus } from '@/composables/useReturnFocus';
+import type { MessageKey } from '@/i18n';
 import s from '@/styles/section.module.scss';
 import PairDialog from './PairDialog.vue';
 
@@ -147,11 +150,15 @@ const loaded = ref(false);
 const message = ref<Message | null>(null);
 const infoOpen = ref(false);
 const pairOpen = ref(false);
+/** The link to a main, or the servers linked to this one; null until it is read. */
+const upstream = ref<UpstreamStatus | null>(null);
 /**
  * This server is linked to a main: the family's servers are shown only, since
  * they are renamed, deleted and made the main on the main's page.
  */
-const subordinate = ref(false);
+const subordinate = computed(() => upstream.value?.linked === true);
+/** Where a device can be deleted: everywhere, or on a subordinate only here too. */
+const standing = computed(() => standingOf(upstream.value));
 /** The server-kind device the role is being handed to. */
 const handingOver = ref<string | null>(null);
 const appsOpen = ref(false);
@@ -226,24 +233,27 @@ onMounted(async () => {
 
 async function loadUpstream(): Promise<void> {
 	try {
-		const upstream = await serverApi.upstream();
-		subordinate.value = upstream.linked;
+		upstream.value = await serverApi.upstream();
 	} catch {
-		// Shown as a main: a subordinate refuses a change to a server of the
-		// family with its own message.
+		// Shown as a main until it is read: a subordinate refuses a change to a
+		// server of the family with its own message. A failure keeps the last.
 	}
 }
 
-onMounted(loadUpstream);
-
 async function loadDevices(): Promise<void> {
+	const link = loadUpstream();
 	void loadMachines();
+	let list: DeviceInfo[];
 	try {
-		devices.value = await serverApi.devices();
+		list = await serverApi.devices();
 	} catch (error) {
 		message.value = errorMessage(error);
 		return;
 	}
+	// The first list waits for the link, so that the cards' buttons and
+	// questions are those of where this server stands in its family.
+	if (upstream.value === null) await link;
+	devices.value = list;
 	loaded.value = true;
 	if (message.value?.error) message.value = null;
 }
@@ -278,27 +288,41 @@ async function onRenamed(): Promise<void> {
 	await loadDevices();
 }
 
-/** A device is deleted with every app on it, after a question. */
+/**
+ * A device is deleted with every app on it, after a question: everywhere, or
+ * on a subordinate only on this server, which stops admitting it.
+ */
 async function deleteMachine(card: Card): Promise<void> {
-	const question = {
+	const at = standing.value;
+	const scope = await askScope(at, {
 		title: 'deleteMachineTitle',
 		name: card.name,
-		text: 'disconnectMachineText',
-		ok: 'delete',
-	} as const;
-	if (!(await ask(question))) return;
-	await deleting(() => serverApi.removeMachine(card.machine.id));
+		verb: 'delete',
+		text: {
+			alone: 'disconnectMachineText',
+			main: 'disconnectMachineFamilyText',
+			subordinate: 'disconnectMachineChoiceText',
+		},
+	});
+	if (!scope) return;
+	await deleting(
+		() => serverApi.removeMachine(card.machine.id, scope),
+		doneKey('delete', at, scope),
+	);
 }
 
-/** Deletes a device or a server, says so, and lists what is left. */
-async function deleting(request: () => Promise<unknown>): Promise<void> {
+/** Deletes a device or a server, says so (done), and lists what is left. */
+async function deleting(
+	request: () => Promise<unknown>,
+	done: MessageKey = 'deleted',
+): Promise<void> {
 	try {
 		await request();
 	} catch (error) {
 		message.value = errorMessage(error);
 		return;
 	}
-	message.value = info('deleted');
+	message.value = info(done);
 	await loadDevices();
 	await rescueFocus();
 }

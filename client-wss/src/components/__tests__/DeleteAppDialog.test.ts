@@ -2,6 +2,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { serverApi } from '@/api/client';
 import type { AppInfo } from '@/api/types';
+import type { Standing } from '@/composables/family';
 import { mountPage, settle } from '@/testing/mountPage';
 import DeleteAppDialog from '../DeleteAppDialog.vue';
 
@@ -22,10 +23,11 @@ afterEach(() => {
 	document.body.innerHTML = '';
 });
 
-function open() {
+function open(standing: Standing = 'alone') {
 	return mountPage(DeleteAppDialog, {
 		modelValue: true,
 		app,
+		standing,
 		machines: [],
 		devices: [
 			{
@@ -48,12 +50,25 @@ function open() {
 	});
 }
 
-const confirmButton = (): HTMLButtonElement =>
-	[...document.querySelectorAll('button[type="submit"]')].find(
-		(b) => b.textContent?.trim() === 'Delete',
+/** The dialog's button that reads label. */
+const button = (label: string): HTMLButtonElement =>
+	[...document.querySelectorAll('button')].find(
+		(b) => b.textContent?.trim() === label,
 	) as HTMLButtonElement;
 
+const confirmButton = (): HTMLButtonElement => button('Delete');
+
+/** The words of the buttons at the bottom, in order. */
+const actions = (): string[] =>
+	[...document.querySelectorAll('.v-card-actions button')].map((b) => b.textContent?.trim() ?? '');
+
 const input = (): HTMLInputElement => document.querySelector('input') as HTMLInputElement;
+
+async function type(id: string): Promise<void> {
+	input().value = id;
+	input().dispatchEvent(new Event('input'));
+	await settle();
+}
 
 describe('DeleteAppDialog', () => {
 	it('shows what goes, offers to open the folder first, and asks for the id', async () => {
@@ -95,10 +110,11 @@ describe('DeleteAppDialog', () => {
 		await settle();
 		expect(confirmButton().disabled).toBe(false);
 
+		expect(confirmButton().type).toBe('submit');
 		confirmButton().click();
 		await settle();
-		expect(deleteApp).toHaveBeenCalledWith('notes', 'notes');
-		expect(wrapper.emitted('deleted')).toHaveLength(1);
+		expect(deleteApp).toHaveBeenCalledWith('notes', 'notes', 'family');
+		expect(wrapper.emitted('deleted')).toEqual([['deleted']]);
 		expect(wrapper.emitted('update:modelValue')).toEqual([[false]]);
 	});
 
@@ -118,5 +134,77 @@ describe('DeleteAppDialog', () => {
 		);
 		expect(wrapper.emitted('deleted')).toBeUndefined();
 		expect(confirmButton().disabled).toBe(false);
+	});
+
+	it('on a main with subordinates, deletes everywhere only, and says so', async () => {
+		const deleteApp = vi.spyOn(serverApi, 'deleteApp').mockResolvedValue(null);
+		const wrapper = open('main');
+		await settle();
+		expect(document.body.textContent).toContain(
+			'The app and all its data will be deleted on every server of the family, and its devices disconnected.',
+		);
+		expect(actions()).toEqual(['Cancel', 'Delete everywhere']);
+		expect(button('Delete everywhere').disabled).toBe(true);
+
+		await type('notes');
+		button('Delete everywhere').click();
+		await settle();
+		expect(deleteApp).toHaveBeenCalledWith('notes', 'notes', 'family');
+		expect(wrapper.emitted('deleted')).toEqual([['deletedEverywhere']]);
+	});
+
+	it('on a subordinate, deletes only on this server or everywhere, as chosen', async () => {
+		const deleteApp = vi.spyOn(serverApi, 'deleteApp').mockResolvedValue(null);
+		const wrapper = open('subordinate');
+		await settle();
+		const text = document.body.textContent ?? '';
+		expect(text).toContain(
+			"Only on this server: this server deletes its copy of the app's data and stops serving the app; the other servers of the family keep it",
+		);
+		expect(text).toContain(
+			'Delete everywhere: the app and all its data are deleted on every server of the family',
+		);
+		// The milder first, after Cancel; neither before the id is typed.
+		expect(actions()).toEqual(['Cancel', 'Only on this server', 'Delete everywhere']);
+		expect(button('Only on this server').disabled).toBe(true);
+		expect(button('Delete everywhere').disabled).toBe(true);
+
+		await type('notes');
+		button('Only on this server').click();
+		await settle();
+		expect(deleteApp).toHaveBeenCalledWith('notes', 'notes', 'here');
+		expect(wrapper.emitted('deleted')).toEqual([['deletedHere']]);
+		wrapper.unmount();
+		document.body.innerHTML = '';
+
+		const again = open('subordinate');
+		await settle();
+		await type('notes');
+		button('Delete everywhere').click();
+		await settle();
+		expect(deleteApp).toHaveBeenLastCalledWith('notes', 'notes', 'family');
+		expect(again.emitted('deleted')).toEqual([['deletedEverywhere']]);
+	});
+
+	it('on a subordinate, takes the milder action for Enter in the field', async () => {
+		const deleteApp = vi.spyOn(serverApi, 'deleteApp').mockResolvedValue(null);
+		open('subordinate');
+		await settle();
+		// The form's one submit button is Only on this server: Enter submits through it.
+		const submits = [...document.querySelectorAll('button[type="submit"]')];
+		expect(submits.map((b) => b.textContent?.trim())).toEqual(['Only on this server']);
+		await type('notes');
+		document.querySelector('form')?.dispatchEvent(new Event('submit'));
+		await settle();
+		expect(deleteApp).toHaveBeenCalledWith('notes', 'notes', 'here');
+	});
+
+	it('keeps the buttons it opened with while a poll changes where the server stands', async () => {
+		vi.spyOn(serverApi, 'deleteApp').mockResolvedValue(null);
+		const wrapper = open('subordinate');
+		await settle();
+		await wrapper.setProps({ standing: 'main' });
+		await settle();
+		expect(actions()).toEqual(['Cancel', 'Only on this server', 'Delete everywhere']);
 	});
 });

@@ -363,6 +363,12 @@ func (l *Link) Promote(ctx context.Context, force bool) (followed bool, err erro
 	l.forgetLinks()
 	l.clearDivergences()
 	l.d.Writer.DivergencesChanged()
+	// A main serves the whole family: what was removed only here comes back.
+	if back, err := l.d.Writer.ServeWholeFamily(); err != nil {
+		l.d.Logf("serve again what was removed only here: %v", err)
+	} else if back {
+		l.d.Logf("the apps and devices removed only on this server are served here again: a main serves the whole family")
+	}
 	how := "a planned switch"
 	if force {
 		how = "a forced switch: the former main, if it still runs, steps down when the two meet"

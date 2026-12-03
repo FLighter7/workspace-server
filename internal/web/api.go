@@ -36,9 +36,11 @@ const (
 	// codeUpstream: the upstream server refused the link or could not be
 	// reached; the answer's reason says why.
 	codeUpstream = "upstream"
-	// codeNotMain: a subordinate issues no pairing codes, and leaves the
-	// family's servers to the main's page.
+	// codeNotMain: a subordinate leaves the family's servers to the main's
+	// page.
 	codeNotMain = "notMain"
+	// codeOnMain: a main deletes everywhere only.
+	codeOnMain = "onMain"
 	// codeNotLinked: there is no link to undo or to ask through.
 	codeNotLinked = "notLinked"
 	// codeHasSubordinates: a main with subordinates does not link.
@@ -361,11 +363,17 @@ func (a *api) deleteApp(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, codeConfirmMismatch, "confirm must equal the app id")
 		return
 	}
-	switch err := a.b.DeleteApp(id); {
+	here, ok := scopeHere(w, r)
+	if !ok {
+		return
+	}
+	switch err := a.b.DeleteApp(id, here); {
 	case err == nil:
 		w.WriteHeader(http.StatusNoContent)
 	case errors.Is(err, apps.ErrNotFound):
 		notFound(w, "app")
+	case errors.Is(err, ErrOnMain):
+		writeError(w, http.StatusConflict, codeOnMain, err.Error())
 	default:
 		writeError(w, http.StatusInternalServerError, codeInternal, err.Error())
 	}
@@ -431,14 +439,35 @@ func (a *api) listDevices(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, list)
 }
 
+// scopeHere reads the scope of a deletion: "family" (or none) for every
+// server of the family, "here" for this server only. Another scope is 400
+// invalid, and false.
+func scopeHere(w http.ResponseWriter, r *http.Request) (here, ok bool) {
+	switch scope := r.URL.Query().Get("scope"); scope {
+	case "", "family":
+		return false, true
+	case "here":
+		return true, true
+	default:
+		writeError(w, http.StatusBadRequest, codeInvalid, fmt.Sprintf("scope %q is neither family nor here", scope))
+		return false, false
+	}
+}
+
 func (a *api) removeDevice(w http.ResponseWriter, r *http.Request) {
-	switch err := a.b.RemoveDevice(r.PathValue("id")); {
+	here, ok := scopeHere(w, r)
+	if !ok {
+		return
+	}
+	switch err := a.b.RemoveDevice(r.PathValue("id"), here); {
 	case err == nil:
 		w.WriteHeader(http.StatusNoContent)
 	case errors.Is(err, devices.ErrNoDevice):
 		notFound(w, "device")
 	case errors.Is(err, ErrFamilyServer):
 		writeError(w, http.StatusConflict, codeNotMain, err.Error())
+	case errors.Is(err, ErrOnMain):
+		writeError(w, http.StatusConflict, codeOnMain, err.Error())
 	default:
 		writeError(w, http.StatusInternalServerError, codeInternal, err.Error())
 	}
@@ -531,11 +560,20 @@ func rename(w http.ResponseWriter, r *http.Request, set func(id, name string) er
 }
 
 func (a *api) removeMachine(w http.ResponseWriter, r *http.Request) {
-	if !a.b.RemoveMachine(r.PathValue("id")) {
-		notFound(w, "machine")
+	here, ok := scopeHere(w, r)
+	if !ok {
 		return
 	}
-	w.WriteHeader(http.StatusNoContent)
+	switch err := a.b.RemoveMachine(r.PathValue("id"), here); {
+	case err == nil:
+		w.WriteHeader(http.StatusNoContent)
+	case errors.Is(err, devices.ErrNoMachine):
+		notFound(w, "machine")
+	case errors.Is(err, ErrOnMain):
+		writeError(w, http.StatusConflict, codeOnMain, err.Error())
+	default:
+		writeError(w, http.StatusInternalServerError, codeInternal, err.Error())
+	}
 }
 
 // pairingRequest is the optional body of POST /api/pairing: the machine the

@@ -235,12 +235,18 @@ func (f *fakeBackend) AddApp(a apps.App) error {
 	return nil
 }
 
-func (f *fakeBackend) DeleteApp(id string) error {
+func (f *fakeBackend) DeleteApp(id string, here bool) error {
 	if f.deleteErr != nil {
 		return f.deleteErr
 	}
+	if here && !f.subordinate {
+		return ErrOnMain
+	}
+	if here {
+		id += " here"
+	}
 	for i, x := range f.apps {
-		if x.ID == id {
+		if x.ID == strings.TrimSuffix(id, " here") {
 			f.apps = slices.Delete(f.apps, i, i+1)
 			f.deleted = append(f.deleted, id)
 			return nil
@@ -339,31 +345,73 @@ func (f *fakeBackend) MoveDevice(id, machine string) (string, error) {
 	return machine, nil
 }
 
-func (f *fakeBackend) RemoveMachine(id string) bool {
+func (f *fakeBackend) RemoveMachine(id string, here bool) error {
+	if here && !f.subordinate {
+		return ErrOnMain
+	}
 	found := false
 	f.devices = slices.DeleteFunc(f.devices, func(d DeviceInfo) bool {
 		if d.Machine == id {
 			found = true
-			f.removed = append(f.removed, d.ID)
+			f.removed = append(f.removed, d.ID+map[bool]string{true: " here"}[here])
 			return true
 		}
 		return false
 	})
-	return found
+	if !found {
+		return devices.ErrNoMachine
+	}
+	return nil
 }
 
-func (f *fakeBackend) RemoveDevice(id string) error {
+func (f *fakeBackend) RemoveDevice(id string, here bool) error {
 	for i, d := range f.devices {
 		if d.ID == id {
 			if f.subordinate && d.Kind == devices.KindServer {
 				return ErrFamilyServer
 			}
+			if here && !f.subordinate {
+				return ErrOnMain
+			}
 			f.devices = slices.Delete(f.devices, i, i+1)
-			f.removed = append(f.removed, id)
+			f.removed = append(f.removed, id+map[bool]string{true: " here"}[here])
 			return nil
 		}
 	}
 	return devices.ErrNoDevice
+}
+
+// A deletion's scope: everywhere by default or by name, only here on a
+// subordinate; only here on a main is 409 onMain, another scope 400.
+func TestDeletionScope(t *testing.T) {
+	f := newFake()
+	f.devices = []DeviceInfo{
+		{ID: "D1", App: "todo", Name: "iPhone Safari", Machine: "M1"},
+		{ID: "D2", App: "todo", Name: "Windows Edge", Machine: "M2"},
+		{ID: "D3", App: "notes", Name: "Windows Edge", Machine: "M2"},
+	}
+	h := newTestHandler(f)
+	wantError(t, serve(h, request(http.MethodDelete, "/api/devices/D1?scope=here", "")), http.StatusConflict, "onMain")
+	wantError(t, serve(h, request(http.MethodDelete, "/api/machines/M2?scope=here", "")), http.StatusConflict, "onMain")
+	wantError(t, serve(h, request(http.MethodDelete, "/api/devices/D1?scope=nowhere", "")), http.StatusBadRequest, "invalid")
+	if len(f.removed) != 0 {
+		t.Fatalf("refused deletions reached the backend: %v", f.removed)
+	}
+	f.subordinate = true
+	wantStatus(t, serve(h, request(http.MethodDelete, "/api/devices/D1?scope=here", "")), http.StatusNoContent)
+	wantStatus(t, serve(h, request(http.MethodDelete, "/api/machines/M2?scope=here", "")), http.StatusNoContent)
+	if want := []string{"D1 here", "D2 here", "D3 here"}; !reflect.DeepEqual(f.removed, want) {
+		t.Errorf("removed %v, want %v", f.removed, want)
+	}
+	wantError(t, serve(h, request(http.MethodDelete, "/api/machines/M9?scope=family", "")), http.StatusNotFound, "notFound")
+
+	f.subordinate = false
+	wantError(t, serve(h, request(http.MethodDelete, "/api/apps/todo?scope=here", `{"confirm":"todo"}`)), http.StatusConflict, "onMain")
+	f.subordinate = true
+	wantStatus(t, serve(h, request(http.MethodDelete, "/api/apps/todo?scope=here", `{"confirm":"todo"}`)), http.StatusNoContent)
+	if !reflect.DeepEqual(f.deleted, []string{"todo here"}) {
+		t.Errorf("deleted %v, want todo only here", f.deleted)
+	}
 }
 
 func (f *fakeBackend) IssuePairing(machine string) (string, time.Time, error) {

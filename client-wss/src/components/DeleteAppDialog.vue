@@ -17,6 +17,13 @@
 		margin: 0;
 	}
 }
+
+// Three buttons may not fit on one line on a phone: the last goes under the
+// others, at the right.
+.actions {
+	flex-wrap: wrap;
+	justify-content: flex-end;
+}
 </style>
 
 <template>
@@ -30,9 +37,9 @@
 				</I18nT>
 			</VCardTitle>
 
-			<VForm @submit.prevent="remove">
+			<VForm @submit.prevent="remove(shown === 'subordinate' ? 'here' : 'family')">
 				<VCardText class="pt-0">
-					<p class="mb-4">{{ t('deleteText') }}</p>
+					<p class="mb-4">{{ t(TEXT[shown]) }}</p>
 
 					<FactList>
 						<FactItem :label="t('deleteSize')">{{ format.bytes(app.size) }}</FactItem>
@@ -84,11 +91,20 @@
 					<StatusLine :message="message" />
 				</VCardText>
 
-				<VCardActions>
-					<VSpacer />
+				<!-- On a subordinate, Only on this server is the form's one submit button, so
+				     Enter in the field takes the milder of the two. -->
+				<VCardActions :class="$style.actions">
 					<VBtn variant="text" @click="open = false">{{ t('cancel') }}</VBtn>
-					<VBtn type="submit" color="error" variant="flat" :disabled="typed !== app.id || busy">
-						{{ t('delete') }}
+					<template v-if="shown === 'subordinate'">
+						<VBtn type="submit" color="error" variant="tonal" :disabled="!ready">
+							{{ t('onlyHere') }}
+						</VBtn>
+						<VBtn color="error" variant="flat" :disabled="!ready" @click="remove('family')">
+							{{ t('deleteEverywhere') }}
+						</VBtn>
+					</template>
+					<VBtn v-else type="submit" color="error" variant="flat" :disabled="!ready">
+						{{ t(everywhereKey('delete', shown)) }}
 					</VBtn>
 				</VCardActions>
 			</VForm>
@@ -97,16 +113,18 @@
 </template>
 
 <script setup lang="ts">
-import { ref, useId, useTemplateRef, watch } from 'vue';
+import { computed, ref, useId, useTemplateRef, watch } from 'vue';
 import { I18nT, useI18n } from 'vue-i18n';
 import { mdiFolderOpenOutline } from '@mdi/js';
 import { serverApi } from '@/api/client';
-import type { AppInfo, DeviceInfo, MachineInfo } from '@/api/types';
+import type { AppInfo, DeviceInfo, MachineInfo, Scope } from '@/api/types';
 import { deviceLabel } from '@/composables/deviceKind';
+import { doneKey, everywhereKey, type Standing } from '@/composables/family';
 import { errorMessage, type Message } from '@/composables/messages';
 import { useFormat } from '@/composables/useFormat';
 import { notify } from '@/composables/useNotify';
 import { useReturnFocus } from '@/composables/useReturnFocus';
+import type { MessageKey } from '@/i18n';
 import FactItem from './FactItem.vue';
 import FactList from './FactList.vue';
 import StatusLine from './StatusLine.vue';
@@ -117,9 +135,19 @@ const props = defineProps<{
 	devices: readonly DeviceInfo[];
 	/** The names the user gave the devices, each before its pairing's own. */
 	machines: readonly MachineInfo[];
+	/** Where this server stands in its family: where the app can be deleted. */
+	standing: Standing;
 }>();
 const open = defineModel<boolean>({ required: true });
-const emit = defineEmits<{ deleted: [] }>();
+/** done: what to say of it, "Deleted everywhere" or the like. */
+const emit = defineEmits<{ deleted: [done: MessageKey] }>();
+
+/** What deleting does, by where this server stands. */
+const TEXT: Record<Standing, MessageKey> = {
+	alone: 'deleteText',
+	main: 'deleteFamilyText',
+	subordinate: 'deleteChoiceText',
+};
 
 const { t } = useI18n();
 const format = useFormat();
@@ -130,6 +158,12 @@ const typed = ref('');
 const busy = ref(false);
 const opening = ref(false);
 const message = ref<Message | null>(null);
+/**
+ * The standing the dialog opened with: a poll that changes it meanwhile
+ * changes no button under the pointer.
+ */
+const shown = ref<Standing>(props.standing);
+const ready = computed(() => typed.value === props.app?.id && !busy.value);
 
 useReturnFocus(open);
 
@@ -138,6 +172,7 @@ watch(open, (isOpen) => {
 		typed.value = '';
 		busy.value = false;
 		message.value = null;
+		shown.value = props.standing;
 	}
 });
 
@@ -161,18 +196,19 @@ async function openFolder(): Promise<void> {
 	}
 }
 
-async function remove(): Promise<void> {
+/** Deletes the app everywhere ("family") or, on a subordinate, only on this server ("here"). */
+async function remove(scope: Scope): Promise<void> {
 	const app = props.app;
-	if (!app || typed.value !== app.id) return;
+	if (!app || !ready.value) return;
 	busy.value = true;
 	try {
-		await serverApi.deleteApp(app.id, typed.value);
+		await serverApi.deleteApp(app.id, typed.value, scope);
 	} catch (error) {
 		message.value = errorMessage(error);
 		busy.value = false;
 		return;
 	}
 	open.value = false;
-	emit('deleted');
+	emit('deleted', doneKey('delete', shown.value, scope));
 }
 </script>

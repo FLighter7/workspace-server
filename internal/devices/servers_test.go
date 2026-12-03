@@ -333,3 +333,39 @@ func TestAMergedDeviceIsAdmitted(t *testing.T) {
 		t.Error("a device merged in cannot be removed")
 	}
 }
+
+// A device removed only here is not admitted nor listed here, stays in the
+// family's registry, and comes back with UnblockAll; a server-kind device
+// is not blocked.
+func TestBlock(t *testing.T) {
+	r, path, _ := openFresh(t)
+	phone, token := mustPair(t, r, "todo", "Phone")
+	srv, _, _ := r.PairServer("Laptop")
+	if err := r.Block(srv.ID); !errors.Is(err, ErrNoDevice) {
+		t.Errorf("blocking a server: %v, want ErrNoDevice", err)
+	}
+	if err := r.Block(phone.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := r.Authenticate("todo", phone.ID, token); ok {
+		t.Error("a blocked device is admitted")
+	}
+	again, err := Open(path, newClock().now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, reg := range []*Registry{r, again} {
+		if len(reg.List()) != 1 || len(reg.Machines()) != 0 {
+			t.Errorf("listed %v and machines %v, want the blocked device hidden", reg.List(), reg.Machines())
+		}
+		if len(reg.Entries()) != 2 {
+			t.Errorf("the family's registry %v, want the blocked device kept", reg.Entries())
+		}
+	}
+	if back, err := r.UnblockAll(); err != nil || !back {
+		t.Fatalf("UnblockAll = %v, %v", back, err)
+	}
+	if _, ok := r.Authenticate("todo", phone.ID, token); !ok {
+		t.Error("the device is not admitted after UnblockAll")
+	}
+}

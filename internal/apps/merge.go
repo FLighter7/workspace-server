@@ -127,6 +127,9 @@ func (r *Registry) Merge(list []App, removed []Removal, theirsWinTies bool) (Mer
 	}
 	for id, a := range apps {
 		switch {
+		case dead(a) && a.Excluded:
+			delete(apps, id) // nothing of it here to remove
+			res.Changed = true
 		case dead(a):
 			res.Gone = append(res.Gone, id)
 		case !theirs[id]:

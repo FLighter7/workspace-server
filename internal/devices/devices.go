@@ -89,6 +89,10 @@ type file struct {
 	Removed  []Tombstone `json:"removed,omitempty"`
 	// ServerNames are the names the user gave servers, by server id.
 	ServerNames map[string]ServerName `json:"serverNames,omitempty"`
+	// Blocked are the devices this server removed only here: the family
+	// keeps them, and this server admits and shows them no more. It is this
+	// server's alone and never travels.
+	Blocked []string `json:"blocked,omitempty"`
 }
 
 // ServerName is the name the user gave a server of the family, and when: ""
@@ -112,6 +116,8 @@ type Registry struct {
 	// serverNames are the names the user gave the servers of the family, by
 	// server id; see RenameServer.
 	serverNames map[string]ServerName
+	// blocked are the devices removed only here; see Block.
+	blocked map[string]bool
 	// touched records when Touch last wrote the file for a device. Writes made
 	// by other operations are not recorded here.
 	touched map[string]time.Time
@@ -200,6 +206,12 @@ func Open(path string, now func() time.Time) (*Registry, error) {
 		f.ServerNames[id] = n
 	}
 	r.devices, r.machines, r.removed, r.serverNames = f.Devices, f.Machines, f.Removed, f.ServerNames
+	for _, id := range f.Blocked {
+		if r.blocked == nil {
+			r.blocked = map[string]bool{}
+		}
+		r.blocked[id] = true
+	}
 	if r.tidyMachinesLocked() {
 		if err := r.write(); err != nil {
 			log.Printf("devices: write %s after giving its devices machines: %v", path, err)
@@ -278,7 +290,7 @@ func (r *Registry) Authenticate(app, id, token string) (Device, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	d, ok := r.getLocked(id)
-	if !ok || (d.App != app && !d.IsServer()) {
+	if !ok || (d.App != app && !d.IsServer()) || r.blocked[id] {
 		return Device{}, false
 	}
 	if subtle.ConstantTimeCompare([]byte(d.TokenHash), []byte(got)) != 1 {
@@ -375,13 +387,16 @@ func (r *Registry) getLocked(id string) (Device, bool) {
 	return Device{}, false
 }
 
-// List returns a copy of the family's devices, sorted by app, then name,
-// then id. Server-kind devices, which have no app, come first.
+// List returns a copy of the family's devices this server admits (not
+// those removed only here), sorted by app, then name, then id. Server-kind
+// devices, which have no app, come first.
 func (r *Registry) List() []Device {
 	r.mu.Lock()
-	out := append([]Device(nil), r.devices...)
-	for i := range out {
-		out[i] = r.namedLocked(out[i])
+	out := make([]Device, 0, len(r.devices))
+	for _, d := range r.devices {
+		if !r.blocked[d.ID] {
+			out = append(out, r.namedLocked(d))
+		}
 	}
 	r.mu.Unlock()
 	sort.Slice(out, func(i, j int) bool {
@@ -425,7 +440,14 @@ func (r *Registry) write() error {
 	if list == nil {
 		list = []Device{}
 	}
-	data, err := json.MarshalIndent(file{Devices: list, Machines: r.machines, Removed: r.removed, ServerNames: r.serverNames}, "", "  ")
+	var blocked []string
+	for _, d := range r.devices {
+		if r.blocked[d.ID] {
+			blocked = append(blocked, d.ID)
+		}
+	}
+	sort.Strings(blocked)
+	data, err := json.MarshalIndent(file{Devices: list, Machines: r.machines, Removed: r.removed, ServerNames: r.serverNames, Blocked: blocked}, "", "  ")
 	if err != nil {
 		return err
 	}

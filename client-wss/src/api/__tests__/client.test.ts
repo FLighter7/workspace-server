@@ -45,6 +45,30 @@ describe('request', () => {
 		expect(vi.mocked(fetch).mock.calls[0][0]).toBe('/api/devices/a%2Fb');
 	});
 
+	it('names the scope of a deletion, everywhere or only here, when one is given', async () => {
+		respond(204);
+		await serverApi.deleteApp('notes', 'notes', 'here');
+		const [path, init] = vi.mocked(fetch).mock.calls[0];
+		expect([path, init?.method, init?.body]).toEqual([
+			'/api/apps/notes?scope=here',
+			'DELETE',
+			'{"confirm":"notes"}',
+		]);
+
+		respond(204);
+		await serverApi.removeDevice('Phone00000000001', 'family');
+		expect(vi.mocked(fetch).mock.calls[0][0]).toBe('/api/devices/Phone00000000001?scope=family');
+
+		respond(204);
+		await serverApi.removeMachine('m/1', 'here');
+		expect(vi.mocked(fetch).mock.calls[0][0]).toBe('/api/machines/m%2F1?scope=here');
+
+		// None: the server's default, the whole family (a linked server's Delete on a main).
+		respond(204);
+		await serverApi.removeDevice('Server0000000001');
+		expect(vi.mocked(fetch).mock.calls[0][0]).toBe('/api/devices/Server0000000001');
+	});
+
 	it('resolves 201 and 204 to null, anything else to its JSON', async () => {
 		respond(201);
 		expect(await request('POST', '/api/apps', {})).toBeNull();

@@ -243,6 +243,10 @@ describe('Making this server the main', () => {
 		await settle();
 		expect(dialog().textContent).toContain('Make this server the main?');
 		expect(dialog().textContent).toContain('Devices follow by themselves, without pairing again.');
+		// A main serves the whole family: what was deleted only here comes back.
+		expect(dialog().textContent).toContain(
+			'what was deleted only on this server comes back, since a main serves the whole family.',
+		);
 		button('Cancel', dialog()).click();
 		await settle();
 		expect(promote).not.toHaveBeenCalled();
@@ -280,6 +284,9 @@ describe('Making this server the main', () => {
 		expect(dialog().textContent).toContain('a device chooses which copy to keep');
 		expect(dialog().textContent).not.toContain('nothing is lost');
 		expect(dialog().textContent).toContain('the old main steps down by itself');
+		expect(dialog().textContent).toContain(
+			'What was deleted only on this server comes back, since a main serves the whole family.',
+		);
 		button('Make it the main anyway', dialog()).click();
 		await settle();
 		expect(promote.mock.calls).toEqual([[false], [true]]);

@@ -54,6 +54,10 @@ type App struct {
 	NameAt  time.Time `json:"nameAt,omitzero"`
 	QuotaAt time.Time `json:"quotaAt,omitzero"`
 	AddedAt time.Time `json:"addedAt,omitzero"`
+	// Excluded: this server removed the app only here, and serves it no
+	// more; the family keeps it. It is this server's alone and never
+	// travels: List and Get leave the app out, Entries keeps it.
+	Excluded bool `json:"excluded,omitempty"`
 }
 
 // Removal is an app removed from the family: its id, when, and which
@@ -295,6 +299,8 @@ func (r *Registry) catchUp() error {
 	return nil
 }
 
+// sorted is every app of the family's list, the ones excluded here too,
+// sorted by id. The caller holds r.mu.
 func (r *Registry) sorted() []App {
 	list := make([]App, 0, len(r.apps))
 	for _, a := range r.apps {
@@ -351,8 +357,23 @@ func (r *Registry) write() error {
 	return nil
 }
 
-// List returns the apps sorted by id.
+// List returns the apps this server serves, sorted by id: the family's,
+// less the ones excluded here.
 func (r *Registry) List() []App {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var out []App
+	for _, a := range r.sorted() {
+		if !a.Excluded {
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
+// Entries returns the family's app list as this server holds it, sorted by
+// id: the apps excluded here too, which the family keeps.
+func (r *Registry) Entries() []App {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.sorted()
@@ -365,12 +386,64 @@ func (r *Registry) Removed() []Removal {
 	return r.removals()
 }
 
-// Get returns the app with the given id.
+// Get returns the app with the given id, which this server serves: not one
+// excluded here.
 func (r *Registry) Get(id string) (App, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	a, ok := r.apps[id]
+	if a.Excluded {
+		return App{}, false
+	}
 	return a, ok
+}
+
+// Exclude stops serving the app id here and keeps it in the family's list:
+// the page's "only on this server". It returns ErrNotFound for an app this
+// server does not serve. The app's documents are not touched.
+func (r *Registry) Exclude(id string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if err := r.catchUp(); err != nil {
+		return fmt.Errorf("%w: fix %s first: %v", ErrInvalid, filepath.Base(r.path), err)
+	}
+	old, ok := r.apps[id]
+	if !ok || old.Excluded {
+		return fmt.Errorf("%w: %q", ErrNotFound, id)
+	}
+	a := old
+	a.Excluded = true
+	r.apps[id] = a
+	if err := r.write(); err != nil {
+		r.apps[id] = old
+		return err
+	}
+	return nil
+}
+
+// IncludeAll serves again every app excluded here, and reports whether
+// there was any: a server that becomes the main serves the whole family.
+func (r *Registry) IncludeAll() (bool, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	prev := r.apps
+	apps := make(map[string]App, len(r.apps))
+	changed := false
+	for id, a := range r.apps {
+		if a.Excluded {
+			a.Excluded, changed = false, true
+		}
+		apps[id] = a
+	}
+	if !changed {
+		return false, nil
+	}
+	r.apps = apps
+	if err := r.write(); err != nil {
+		r.apps = prev
+		return false, err
+	}
+	return true, nil
 }
 
 // Add applies the defaults to a (zero Quota, blank Name),
@@ -388,8 +461,25 @@ func (r *Registry) Add(a App) error {
 	if err := r.catchUp(); err != nil {
 		return fmt.Errorf("%w: fix %s first: %v", ErrInvalid, filepath.Base(r.path), err)
 	}
-	if _, ok := r.apps[n.ID]; ok {
+	if old, ok := r.apps[n.ID]; ok && !old.Excluded {
 		return fmt.Errorf("%w: %q", ErrExists, n.ID)
+	} else if ok {
+		// Excluded here: served again, as the family has it, with the name
+		// and quota typed as changes of now.
+		a, at := old, r.now().UTC()
+		a.Excluded = false
+		if a.Name != n.Name {
+			a.Name, a.NameAt = n.Name, at
+		}
+		if a.Quota != n.Quota {
+			a.Quota, a.QuotaAt = n.Quota, at
+		}
+		r.apps[n.ID] = a
+		if err := r.write(); err != nil {
+			r.apps[n.ID] = old
+			return err
+		}
+		return nil
 	}
 	at := r.now().UTC()
 	for {

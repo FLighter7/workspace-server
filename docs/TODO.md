@@ -4,7 +4,7 @@ Open work, and what is left to check. Remove an item when it is done; add what y
 
 ## The family plan
 
-- **Apps and devices on every server of the family, and "only on this server" or "everywhere" when deleting** (the user's request and decisions, 2026-12-03): [plans/2026-12-03-family.md](plans/2026-12-03-family.md). Stages 1–4 (the family's registry on every server, presence across the family, pairing on any server, the family's app list; L43–L50) are done; stages 5–7 are open: deleting with a scope, the pages and docs, the release (`1.0.0-rc.3`) and todo.
+- **Apps and devices on every server of the family, and "only on this server" or "everywhere" when deleting** (the user's request and decisions, 2026-12-03): [plans/2026-12-03-family.md](plans/2026-12-03-family.md). Stages 1–5 (the family's registry on every server, presence across the family, pairing on any server, the family's app list, deleting only here or everywhere; L43–L51) are done; stages 6–7 are open: the pages and docs, the release (`1.0.0-rc.3`) and todo.
 
 ## The files plan
 
@@ -42,14 +42,12 @@ Everything about the local hub (a subordinate, handing it out, switching the mai
 
 ## Known gaps
 
-- **`forget` through a subordinate does not reach the main** (L20): the main keeps the device until it is removed on the main's page. Relaying it needs a new frame.
 - **The device registry travels in one frame** of at most 256 KiB: about 700 devices with a full list of 1,000 removals. A family near that size needs the registry split over several frames.
 - **A server removed on one side during a split** cannot be told by the other (L29); two mains then stay mains until the user unlinks or links one by hand.
 - **A promoted main dials the servers it waits for** up to every 5 minutes until each has followed it once (L30), a laptop asleep included.
 - **An `apps` answer can arrive after a newer `apps` push** on a link session, so a subordinate may sync an older app list until the next change or reconnect. Rare; answering under the same lock as the pushes, as the registry does, would close it.
-- **The main's page keeps showing a code an `invite` revoked** until it expires (L21); pairing with it then gets `badSecret`.
 - **The Upstream server row on a promoted main is wordy** (Server → Settings): tighten its text.
-- **Older servers** (moot until releases differ, since none of these versions was released): a main from before `invite` answers it with `protocol`, which closes the link session, and the subordinate opens it again (untested); a subordinate from before the switch of the main would halt on `takeOver`.
+- **Older servers** (moot until releases differ, since none of these versions was released): a subordinate from before the switch of the main would halt on `takeOver`, and a server from before the family plan (2026-12-03) does not link with a newer one, since `announce` and `apps` now carry the registry and the app list.
 - **todo on `1.0.0-rc.1` does not sync with a server built from `main`:** since stage 2 of the files plan (2026-11-13) the contract is the set of documents with transactions, which that package does not speak; and todo's `e2e/server-sync.spec.ts` and `e2e/server-hub.spec.ts` read `<dir>/apps/todo/…`, which a server built from `main` keeps in `<dir>/WSS-Data/apps/todo/…` (D12). They pass against `v1.0.0-rc.1`, which todo's CI checks out; run locally against `../workspace-server`, they fail until todo moves (stage 6). Since stage 5 the client package's engine has another adapter (F10) and pairing record (F16), so todo builds against `client/` only once it moves (stage 6); its devices pair again then. The installed server and todo are updated together.
 - **The installed server ignores data in the old layout:** a server updated from before 2026-11-13 finds no data in `<data folder>/apps/` (nothing migrates, D12); move it into `WSS-Data/apps/` by hand, or start over.
 - **The main's Apps tab drops a divergence's mark once a device of the main chose,** while the choice still waits to reach the subordinate (`Hub.Divergences` lists only those waiting for a choice); the subordinate's page keeps the mark until the choice arrives there.

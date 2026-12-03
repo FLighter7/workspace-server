@@ -303,7 +303,17 @@ func (s *server) AddApp(a apps.App) error {
 	return nil
 }
 
-func (s *server) DeleteApp(id string) error {
+func (s *server) DeleteApp(id string, here bool) error {
+	if here {
+		if s.link.Role() != upstream.RoleSubordinate {
+			return web.ErrOnMain
+		}
+		if err := s.hub.ExcludeApp(id); err != nil {
+			return err
+		}
+		s.logf("app %q deleted on this server only, with its documents; the family keeps it", id)
+		return nil
+	}
 	err := s.hub.RemoveApp(id)
 	if !errors.Is(err, apps.ErrNotFound) {
 		s.hub.AppsChanged() // the list may have changed even if a later step failed
@@ -476,9 +486,19 @@ func (s *server) RenameServer(id, name string) error {
 
 // RemoveDevice removes a device from the family. A subordinate removes no
 // server of the family: that would unlink it from the main.
-func (s *server) RemoveDevice(id string) error {
-	if d, ok := s.devices.Get(id); ok && d.IsServer() && s.link.Role() == upstream.RoleSubordinate {
+func (s *server) RemoveDevice(id string, here bool) error {
+	d, ok := s.devices.Get(id)
+	if ok && d.IsServer() && s.link.Role() == upstream.RoleSubordinate {
 		return web.ErrFamilyServer
+	}
+	if here {
+		if s.link.Role() != upstream.RoleSubordinate {
+			return web.ErrOnMain
+		}
+		if !ok || d.IsServer() {
+			return devices.ErrNoDevice
+		}
+		return s.hub.BlockDevices(id)
 	}
 	if !s.hub.RemoveDevice(id) {
 		return devices.ErrNoDevice
@@ -516,15 +536,26 @@ func (s *server) MoveDevice(id, machine string) (string, error) {
 
 // RemoveMachine removes the devices paired on a machine, which goes with
 // the last of them, and closes their sessions.
-func (s *server) RemoveMachine(id string) bool {
-	found := false
+func (s *server) RemoveMachine(id string, here bool) error {
+	var ids []string
 	for _, d := range s.devices.List() {
 		if d.Machine == id && !d.IsServer() {
-			found = true
-			s.hub.RemoveDevice(d.ID)
+			ids = append(ids, d.ID)
 		}
 	}
-	return found
+	if len(ids) == 0 {
+		return devices.ErrNoMachine
+	}
+	if here {
+		if s.link.Role() != upstream.RoleSubordinate {
+			return web.ErrOnMain
+		}
+		return s.hub.BlockDevices(ids...)
+	}
+	for _, d := range ids {
+		s.hub.RemoveDevice(d)
+	}
+	return nil
 }
 
 // IssuePairing issues a pairing code with a new secret, on a main and on a

@@ -81,6 +81,9 @@ var (
 	ErrNoPicker = errors.New("this computer has no window to choose a folder in that the server can show")
 	// ErrNotMain: only a main hands its role to a subordinate.
 	ErrNotMain = errors.New("this server is linked to a main server, which hands the role of main on")
+	// ErrOnMain: a main serves the whole family, which its subordinates
+	// sync through it, so it removes nothing only on itself.
+	ErrOnMain = errors.New("a main server deletes everywhere only: its subordinates sync through it")
 	// ErrFamilyServer: on a subordinate, the family's servers are shown
 	// only; they are renamed and removed on the main's page.
 	ErrFamilyServer = errors.New("the servers of the family are renamed and removed on the main server's page")
@@ -176,8 +179,10 @@ type Backend interface {
 	// errors wrap apps.ErrInvalid or apps.ErrExists.
 	AddApp(a apps.App) error
 	// DeleteApp removes the app, its folder and its devices, closing their
-	// sessions. An unknown app is an error wrapping apps.ErrNotFound.
-	DeleteApp(id string) error
+	// sessions: from the whole family, or, here, only from this server, which
+	// stops serving it while the family keeps it. An unknown app is an error
+	// wrapping apps.ErrNotFound; here on a main is ErrOnMain.
+	DeleteApp(id string, here bool) error
 	// SetQuota sets the app's quota; zero is the default. Its errors wrap
 	// apps.ErrNotFound, apps.ErrInvalid (out of range, or under what the
 	// app's files take), or are internal. Any server of the family sets
@@ -194,10 +199,12 @@ type Backend interface {
 	// devices.ErrInvalidName or ErrFamilyServer (on a subordinate), or are
 	// internal.
 	RenameServer(id, name string) error
-	// RemoveDevice removes the device from the family and closes its
-	// sessions. Its errors wrap devices.ErrNoDevice or ErrFamilyServer (a
-	// server-kind device, on a subordinate), or are internal.
-	RemoveDevice(id string) error
+	// RemoveDevice removes the device from the family, or, here, only from
+	// this server, which admits it no more while the family keeps it, and
+	// closes its sessions. Its errors wrap devices.ErrNoDevice,
+	// ErrFamilyServer (a server-kind device, on a subordinate) or ErrOnMain
+	// (here, on a main), or are internal.
+	RemoveDevice(id string, here bool) error
 	// Machines returns the machines the family's devices of apps are paired
 	// on.
 	Machines() []MachineInfo
@@ -208,9 +215,10 @@ type Backend interface {
 	// "", and returns the machine it is on now. Its errors wrap
 	// devices.ErrNoDevice or devices.ErrNoMachine, or are internal.
 	MoveDevice(id, machine string) (string, error)
-	// RemoveMachine removes every device paired on the machine and closes
-	// their sessions. It reports false when there is no such machine.
-	RemoveMachine(id string) bool
+	// RemoveMachine removes every device paired on the machine, from the
+	// family or only here, as RemoveDevice does, and closes their sessions.
+	// Its errors wrap devices.ErrNoMachine or ErrOnMain, or are internal.
+	RemoveMachine(id string, here bool) error
 	// IssuePairing creates a pairing code with a new secret, revoking the
 	// previous one; the device that pairs with it joins machine, or a new
 	// machine for "" or one that is gone by then. A main and a subordinate
