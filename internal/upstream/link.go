@@ -88,8 +88,6 @@ const (
 	// to sync again (a changed push, or a local write), so a sync that runs
 	// out of attempts is followed by another.
 	syncAttempts = 4
-	// inviteWait bounds asking the main for a pairing code.
-	inviteWait = 10 * time.Second
 	// forgetBudget bounds asking the main, when unlinking, to forget this
 	// server: reaching it, hello and forget.
 	forgetBudget = 5 * time.Second
@@ -267,7 +265,6 @@ type Link struct {
 	watchKick chan struct{} // the family watcher: try again now
 	announce  chan struct{} // announce again: how devices reach this server changed
 	presence  chan struct{} // tell the main this server's presence again
-	invites   chan inviteReq
 	wg        sync.WaitGroup
 	bg        sync.WaitGroup // a switch the main asked for (takeOver)
 
@@ -331,7 +328,7 @@ func Open(d Deps) (*Link, error) {
 	}
 	return &Link{
 		d: d, st: st, fam: fam, kick: make(chan struct{}, 1), watchKick: make(chan struct{}, 1),
-		announce: make(chan struct{}, 1), presence: make(chan struct{}, 1), invites: make(chan inviteReq),
+		announce: make(chan struct{}, 1), presence: make(chan struct{}, 1),
 		pushes: map[string][]time.Time{}, stopped: map[string]bool{}, failing: map[string]string{}, resumes: map[string]chan struct{}{},
 		up: map[string]*string{}, links: map[string]*appLink{}, hidden: map[string][2]*string{}, local: map[string]chan struct{}{},
 		divs: map[string]*divergence{}, divTell: make(chan struct{}, 1),
@@ -348,6 +345,18 @@ func (l *Link) Role() string {
 		return RoleSubordinate
 	}
 	return RoleMain
+}
+
+// MainServer is how devices reach the main this server follows, under its
+// name as it last named itself; nil on a main.
+func (l *Link) MainServer() *wsclient.Server {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.st == nil {
+		return nil
+	}
+	s := l.st.server()
+	return &s
 }
 
 // Start runs the link, when there is one, and the family watcher, on a main
@@ -683,53 +692,6 @@ func (l *Link) forget(ctx context.Context, st *state) bool {
 	}
 }
 
-type inviteReq struct {
-	machine string // the main's machine the browser joins; "" for a new one
-	reply   chan inviteResult
-}
-
-type inviteResult struct {
-	inv wsclient.Invitation
-	err error
-}
-
-// Invite asks the main, over the link session, for a pairing code of its
-// own, the one its page's "Pair a device" would show, for a browser on this
-// computer: the browser pairs with the main, and learns this server from the
-// main's welcome; machine, when not "", is the main's machine (a physical
-// device of the user's) the browser joins. It needs the main: a link that is
-// not connected now is a *RefusedError with ReasonUnreachable, and a halted
-// one names why it halted. A server that is not linked is ErrNotLinked.
-func (l *Link) Invite(ctx context.Context, machine string) (wsclient.Invitation, error) {
-	l.mu.Lock()
-	linked, connected, halted, reason, lastErr := l.st != nil, l.connected, l.halted, l.reason, l.lastErr
-	l.mu.Unlock()
-	switch {
-	case !linked:
-		return wsclient.Invitation{}, ErrNotLinked
-	case halted:
-		return wsclient.Invitation{}, &RefusedError{Reason: reason, Err: errors.New(lastErr)}
-	case !connected:
-		return wsclient.Invitation{}, errUnreachable()
-	}
-	req := inviteReq{machine: machine, reply: make(chan inviteResult, 1)}
-	select {
-	case l.invites <- req:
-	case <-ctx.Done():
-		return wsclient.Invitation{}, errUnreachable()
-	}
-	select {
-	case r := <-req.reply:
-		return r.inv, r.err
-	case <-ctx.Done():
-		return wsclient.Invitation{}, errUnreachable()
-	}
-}
-
-func errUnreachable() error {
-	return &RefusedError{Reason: ReasonUnreachable, Err: errors.New("the main is out of reach now, and only it issues pairing codes")}
-}
-
 // Resume undoes the write guard's stop of app: the guard forgets the app's
 // pushes within its minute, so the app has MaxPushesPerMinute again, and the
 // app syncs with the main at once, by the sync rule, over a new session;
@@ -782,22 +744,6 @@ func (l *Link) resumeSignalLocked(app string) chan struct{} {
 		l.resumes[app] = ch
 	}
 	return ch
-}
-
-// invite asks the main for a pairing code over its link session cl, and
-// checks that the code is the main's own.
-func (l *Link) invite(ctx context.Context, cl *wsclient.Client, mainID, machine string) inviteResult {
-	ctx, cancel := context.WithTimeout(ctx, inviteWait)
-	defer cancel()
-	inv, err := cl.Invite(ctx, machine)
-	if err != nil {
-		return inviteResult{err: refused(err)}
-	}
-	if c, err := wsclient.ParseCode(inv.Code); err != nil || c.ServerID != mainID {
-		return inviteResult{err: &RefusedError{Reason: wsclient.CodeProtocol, Err: errors.New("the main sent a pairing code that is not its own")}}
-	}
-	l.d.Logf("the main issued a pairing code for a browser on this computer, valid until %s", inv.ExpiresAt.Format(time.RFC3339))
-	return inviteResult{inv: inv}
 }
 
 // checkWelcome refuses a welcome from a server other than id, or one that is
@@ -1005,7 +951,7 @@ func (l *Link) session(ctx context.Context) error {
 	// not, and this server then stays unknown to its devices. Every announce
 	// carries the family's registry as this server holds it, which the main
 	// merges, and answers with the result, merged here in turn.
-	announces := w.Subordinates != nil && l.d.Self != nil && l.d.Devices != nil
+	announces := w.Servers != nil && l.d.Self != nil && l.d.Devices != nil
 	var lastAnnounce time.Time
 	announce := func() error {
 		select { // this announce carries the change
@@ -1160,10 +1106,6 @@ func (l *Link) session(ctx context.Context) error {
 			if err := announce(); err != nil {
 				return err
 			}
-		case req := <-l.invites:
-			// Beside the loop: the main's answer is awaited without holding
-			// up the app list, the registry or a failure.
-			wg.Go(func() { req.reply <- l.invite(sctx, cl, st.ServerID, req.machine) })
 		case err := <-fatal:
 			return err
 		case <-cl.Done():

@@ -39,11 +39,13 @@ describe('the locale catalogs', () => {
 	});
 
 	// The message for an expired code names the button that makes a new one.
-	it.each(Object.keys(catalogs))('%s: "expired" names the button that makes a new code', (lang) => {
-		const catalog = catalogs[lang];
-		expect(catalog.expired).toContain(catalog.newCode);
-		expect(catalog.pairExpired).toContain(catalog.getNewCode);
-	});
+	it.each(Object.keys(catalogs))(
+		'%s: "pairExpired" names the button that makes a new code',
+		(lang) => {
+			const catalog = catalogs[lang];
+			expect(catalog.pairExpired).toContain(catalog.getNewCode);
+		},
+	);
 
 	// Used keys are checked by the type checker (DefineLocaleMessage); a key no
 	// code names would only rot. Keys are named as quoted strings: t('key'),

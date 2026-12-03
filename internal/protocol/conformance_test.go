@@ -7,7 +7,6 @@ import (
 	"reflect"
 	"slices"
 	"testing"
-	"time"
 
 	"github.com/FLighter7/workspace-server/internal/conformance"
 )
@@ -119,7 +118,6 @@ type call struct {
 	Revision *string         `json:"revision"`
 	Cursor   *string         `json:"cursor"`
 	Since    json.RawMessage `json:"since"`
-	Machine  string          `json:"machine"`
 	Seen     []PresenceEntry `json:"seen"`
 }
 
@@ -205,19 +203,19 @@ func configure(t *testing.T, b *fakeBackend, state map[string]json.RawMessage) {
 		switch key {
 		case "welcome":
 			var w struct {
-				ServerID     string           `json:"serverId"`
-				Name         string           `json:"name"`
-				Revision     *string          `json:"revision"`
-				Hosts        []string         `json:"hosts"`
-				Role         string           `json:"role"`
-				Term         int              `json:"term"`
-				Subordinates []ServerInfo     `json:"subordinates"`
-				Diverged     []DivergedServer `json:"diverged"`
+				ServerID string           `json:"serverId"`
+				Name     string           `json:"name"`
+				Revision *string          `json:"revision"`
+				Hosts    []string         `json:"hosts"`
+				Role     string           `json:"role"`
+				Term     int              `json:"term"`
+				Servers  []ServerInfo     `json:"servers"`
+				Diverged []DivergedServer `json:"diverged"`
 			}
 			decode(raw, &w)
 			b.welcome = Welcome{
 				ServerID: w.ServerID, Name: w.Name, Revision: w.Revision, Hosts: w.Hosts, Role: w.Role,
-				Term: w.Term, Subordinates: w.Subordinates, Diverged: w.Diverged,
+				Term: w.Term, Servers: w.Servers, Diverged: w.Diverged,
 			}
 		case "helloError":
 			b.helloErr = refusal(raw)
@@ -287,15 +285,6 @@ func configure(t *testing.T, b *fakeBackend, state map[string]json.RawMessage) {
 			b.termErr = refusal(raw)
 		case "announceError":
 			b.announceErr = refusal(raw)
-		case "invite":
-			var i struct {
-				Code      string    `json:"code"`
-				ExpiresAt time.Time `json:"expiresAt"`
-			}
-			decode(raw, &i)
-			b.inviteCode, b.inviteExpires = i.Code, i.ExpiresAt
-		case "inviteError":
-			b.inviteErr = refusal(raw)
 		default:
 			t.Fatalf("unknown backend state %q", key)
 		}
@@ -493,7 +482,7 @@ func checkCall(t *testing.T, b *fakeBackend, ex exchange) {
 		if got, want := b.pairs[len(b.pairs)-1], [4]string{kind, c.App, c.Secret, c.Name}; got != want {
 			t.Errorf("backend Pair got %v, want %v", got, want)
 		}
-	case "apps", "invite", "head", "list":
+	case "apps", "head", "list":
 		if ex.Error != "" {
 			return // the backend refused, or the session did before asking it
 		}
@@ -505,9 +494,6 @@ func checkCall(t *testing.T, b *fakeBackend, ex exchange) {
 		}
 		if n != 1 {
 			t.Errorf("backend %s called %d times, want 1", c.Method, n)
-		}
-		if c.Method == "invite" && b.inviteMachine != c.Machine {
-			t.Errorf("backend Invite got machine %q, want %q", b.inviteMachine, c.Machine)
 		}
 	case "announce":
 		if ex.Error != "" {

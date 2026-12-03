@@ -667,9 +667,14 @@ func newServer(opts serverOptions, logger *log.Logger) (*server, error) {
 		// it on to the main when this server is a subordinate (and finds
 		// its own writes already in step).
 		Changed: func(app string, _ *string) { s.link.LocalWrite(app) },
-		// A subordinate's page asks for a code for a browser on its
-		// computer: the one this server's page would issue.
-		Invite: s.IssuePairing,
+		// A subordinate lists its main first among the family's servers.
+		Main: func() *protocol.ServerInfo {
+			if m := s.link.MainServer(); m != nil {
+				si := protocol.ServerInfo(*m)
+				return &si
+			}
+			return nil
+		},
 		// Switching the main: the family's term in every welcome, and a
 		// term another server of the family tells.
 		Term: func() int { return s.link.Term() },

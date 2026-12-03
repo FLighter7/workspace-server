@@ -338,7 +338,7 @@ describe('Making this server the main', () => {
 });
 
 describe('The link on a subordinate', () => {
-	it('shows a halted link, the stopped apps and that a restart resumes them, and offers no code', async () => {
+	it('shows a halted link, the stopped apps and that a restart resumes them', async () => {
 		upstream.mockResolvedValue({
 			...linked,
 			connected: false,
@@ -356,8 +356,6 @@ describe('The link on a subordinate', () => {
 		// A halted link syncs nothing, so it resumes nothing either.
 		expect(resumeButton('todo')).toBeNull();
 		expect(text()).not.toContain('“Resume”');
-		// A halted link reaches no main, which alone issues codes.
-		expect(button("Pair this computer's browser")).toBeUndefined();
 		expect(button('Unlink')).toBeDefined();
 	});
 

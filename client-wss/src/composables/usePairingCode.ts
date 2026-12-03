@@ -143,13 +143,6 @@ export function createPairingCode(request: (machine: string) => Promise<Pairing>
  */
 export const ownCode = createPairingCode((machine) => serverApi.issuePairing(machine));
 
-/**
- * The main's code, which a subordinate's page asks the main for, for a
- * browser on this computer. Issuing it revokes the code the main's own page
- * shows, as a new code always does.
- */
-export const invitedCode = createPairingCode((machine) => serverApi.invite(machine));
-
 /** "m:ss" for the seconds left. */
 export function formatLeft(seconds: number): string {
 	return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;

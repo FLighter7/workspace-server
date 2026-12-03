@@ -149,7 +149,6 @@ type textFrame struct {
 	Tx       string           `json:"tx"`
 	Keep     string           `json:"keep"`
 	Since    json.RawMessage  `json:"since"`
-	Machine  string           `json:"machine"`
 	Seen     *[]PresenceEntry `json:"seen"`
 }
 
@@ -211,7 +210,7 @@ func (s *Session) HandleText(msg string) {
 		return
 	}
 	switch f.T {
-	case "hello", "pair", "forget", "apps", "announce", "invite", "term", "diverged", "presence":
+	case "hello", "pair", "forget", "apps", "announce", "term", "diverged", "presence":
 	default:
 		if !documentFrames[f.T] {
 			s.fail(CodeProtocol, fmt.Sprintf("unknown frame type %q", f.T))
@@ -325,17 +324,6 @@ func (s *Session) HandleText(msg string) {
 				s.answer(e)
 			}
 		}
-	case "invite":
-		if app != "" {
-			s.fail(CodeProtocol, "only a link session may ask for a pairing code")
-			return
-		}
-		code, expires, e := s.b.Invite(s, f.Machine)
-		if e != nil {
-			s.answer(e)
-			return
-		}
-		s.queueFrame(invitedFrame{"invited", code, expires.UTC().Format(time.RFC3339)})
 	case "term":
 		si, err := f.serverInfo()
 		switch {
@@ -681,9 +669,9 @@ func (s *Session) authenticate(app, device string, w Welcome, paired *pairedFram
 		hosts = []string{}
 	}
 	welcome := welcomeFrame{"welcome", Version, w.Role, w.Term, w.ServerID, w.Name, w.Revision, hosts, nil, nil}
-	if w.Subordinates != nil {
-		list := serverList(w.Subordinates)
-		welcome.Subordinates = &list
+	if w.Servers != nil {
+		list := serverList(w.Servers)
+		welcome.Servers = &list
 	}
 	if len(w.Diverged) > 0 {
 		welcome.Diverged = w.Diverged
@@ -1252,16 +1240,16 @@ type (
 		Token  string `json:"token"`
 	}
 	welcomeFrame struct {
-		T            string           `json:"t"`
-		Proto        int              `json:"proto"`
-		Role         string           `json:"role,omitempty"`
-		Term         int              `json:"term,omitempty"`
-		ServerID     string           `json:"serverId"`
-		Name         string           `json:"name"`
-		Revision     *string          `json:"revision"`
-		Hosts        []string         `json:"hosts"`
-		Subordinates *[]ServerInfo    `json:"subordinates,omitempty"`
-		Diverged     []DivergedServer `json:"diverged,omitempty"`
+		T        string           `json:"t"`
+		Proto    int              `json:"proto"`
+		Role     string           `json:"role,omitempty"`
+		Term     int              `json:"term,omitempty"`
+		ServerID string           `json:"serverId"`
+		Name     string           `json:"name"`
+		Revision *string          `json:"revision"`
+		Hosts    []string         `json:"hosts"`
+		Servers  *[]ServerInfo    `json:"servers,omitempty"`
+		Diverged []DivergedServer `json:"diverged,omitempty"`
 	}
 	errorFrame struct {
 		T       string `json:"t"`
@@ -1285,13 +1273,6 @@ type (
 	}
 	takeOverFrame struct {
 		T string `json:"t"`
-	}
-	// invitedFrame answers invite: a pairing code of this server and when
-	// it expires, in RFC 3339 UTC.
-	invitedFrame struct {
-		T         string `json:"t"`
-		Code      string `json:"code"`
-		ExpiresAt string `json:"expiresAt"`
 	}
 )
 

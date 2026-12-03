@@ -47,11 +47,13 @@ export interface Welcome {
 	 */
 	term?: number;
 	/**
-	 * A main's subordinates, which serve its devices too: absent from a
-	 * subordinate and from a server from before subordinates, `[]` from a
-	 * main without any. An entry this client cannot read is left out.
+	 * The other servers of the family, which serve its devices too: a main
+	 * lists its subordinates, a subordinate its main and the other
+	 * subordinates; `[]` from a server with no other server in its family,
+	 * absent from an older server. An entry this client cannot read is left
+	 * out.
 	 */
-	subordinates?: FallbackServer[];
+	servers?: FallbackServer[];
 	/**
 	 * The servers whose copy of the app diverged from their main's and waits
 	 * for a device's choice (`resolve`); absent when there is none.
@@ -313,8 +315,8 @@ function readWelcome(frame: Frame): Welcome {
 	if (typeof frame.term === 'number' && Number.isSafeInteger(frame.term) && frame.term >= 0) {
 		welcome.term = frame.term;
 	}
-	if (Array.isArray(frame.subordinates)) {
-		welcome.subordinates = frame.subordinates
+	if (Array.isArray(frame.servers)) {
+		welcome.servers = frame.servers
 			.map(readFallbackServer)
 			.filter((server): server is FallbackServer => server !== null);
 	}

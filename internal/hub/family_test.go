@@ -94,7 +94,7 @@ func TestAFamilyServerMayOnlyTellATerm(t *testing.T) {
 	s.HandleText(helloFrame("todo", "Laptop00000001", token))
 	expectClosedWithError(t, fc, protocol.CodeBadToken)
 
-	for _, f := range []string{`{"t":"apps"}`, announceFrame(laptopInfo()), `{"t":"invite"}`} {
+	for _, f := range []string{`{"t":"apps"}`, announceFrame(laptopInfo())} {
 		link, linkFc := e.linkSession(t, "192.168.1.9:5001", "Laptop00000001", token)
 		link.HandleText(f)
 		expectClosedWithError(t, linkFc, protocol.CodeProtocol)

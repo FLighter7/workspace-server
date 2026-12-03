@@ -104,11 +104,7 @@ describe('upstreamError', () => {
 		expect(upstreamError(new ApiError('invalid', '')).key).toBe('linkInvalidCode');
 	});
 
-	it("takes an action's own words for a reason, and falls back to the generic texts", () => {
-		const unreachable = new ApiError('upstream', '', 'unreachable');
-		expect(upstreamError(unreachable, { unreachable: 'inviteUnreachable' }).key).toBe(
-			'inviteUnreachable',
-		);
+	it('falls back to the generic texts', () => {
 		expect(upstreamError(new ApiError('upstream', '', 'teapot')).key).toBe('errInternal');
 		expect(upstreamError(new ApiError('network', '')).key).toBe('errNetwork');
 	});

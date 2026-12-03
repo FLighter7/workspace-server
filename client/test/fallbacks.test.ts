@@ -1,15 +1,25 @@
 import { describe, expect, it } from 'vitest';
 import type { Pairing, PairingStore } from '../src/PairingStore.js';
-import { MAIN_GRACE_MS, SyncEngine, type SyncAdapter, type SyncState } from '../src/SyncEngine.js';
+import {
+	CHANGE_DEBOUNCE_MS,
+	MAIN_GRACE_MS,
+	SyncEngine,
+	type SyncAdapter,
+	type SyncState,
+} from '../src/SyncEngine.js';
 import { FakeServer } from '../src/testing/FakeServer.js';
 import { DATA } from './engineHarness.js';
 import { CODE, makePairing, settle } from './fixtures.js';
 
 /*
- * A main and its subordinate, as two fake servers: the device pairs with
- * the main, learns the subordinate from the main's welcome, and syncs with
- * it when the main is out of reach. The subordinate admits the main's
- * devices, so the two share their device registry.
+ * A main and its subordinate, as two fake servers, each listing the other
+ * in its welcome: the device pairs with one of them, learns the other from
+ * its welcome, and syncs with it when the paired server is out of reach.
+ * Every server of the family admits the same devices, so they share their
+ * device registry; a test that pairs on the subordinate gives the main its
+ * own, which has not heard of the device yet. A tablet, a second
+ * subordinate, can be reached too, but no server lists it unless a test
+ * says so.
  */
 
 interface Timer {
@@ -40,7 +50,13 @@ function setup(options: { fallbacks?: boolean } = {}) {
 	sub.fingerprint = Array.from({ length: 32 }, () => 'CD').join(':');
 	sub.role = 'subordinate';
 	sub.devices = main.devices;
-	main.subordinates = [sub.entry()];
+	const tablet = new FakeServer();
+	Object.assign(tablet, { serverId: 'S3', name: 'Tablet', port: 47803, role: 'subordinate' });
+	tablet.hosts = ['c.local', '192.168.1.7'];
+	tablet.fingerprint = Array.from({ length: 32 }, () => 'EF').join(':');
+	tablet.devices = main.devices;
+	main.servers = [sub.entry()];
+	sub.servers = [main.entry()];
 
 	const state = {
 		pairing: makePairing({
@@ -75,7 +91,7 @@ function setup(options: { fallbacks?: boolean } = {}) {
 		adapter,
 		onState: (next) => states.push(next),
 		deviceName: () => 'iPhone Safari',
-		connect: FakeServer.route(main, sub),
+		connect: FakeServer.route(main, sub, tablet),
 		now: () => new Date('2026-11-12T12:00:00.000Z'),
 		timers: {
 			set: (callback, ms) => {
@@ -100,11 +116,11 @@ function setup(options: { fallbacks?: boolean } = {}) {
 		await settle();
 	}
 
-	return { main, sub, state, states, engine, pending, last, fire };
+	return { main, sub, tablet, state, states, engine, pending, last, fire };
 }
 
 describe('SyncEngine with fallback servers', () => {
-	it('learns the subordinates from the main’s welcome', async () => {
+	it('learns the family’s other servers from the main’s welcome', async () => {
 		const { engine, state, last, main, sub } = setup({ fallbacks: false });
 
 		engine.start(true);
@@ -115,7 +131,7 @@ describe('SyncEngine with fallback servers', () => {
 		expect(main.log.filter((entry) => entry === 'connect')).toHaveLength(1);
 	});
 
-	it('pairing keeps the subordinates the welcome lists', async () => {
+	it('pairing keeps the servers the welcome lists', async () => {
 		const { engine, state, main, sub } = setup({ fallbacks: false });
 		state.pairing = null;
 		engine.start(true);
@@ -192,7 +208,7 @@ describe('SyncEngine with fallback servers', () => {
 		expect(pending()).toEqual([]);
 	});
 
-	it('keeps what the subordinate’s welcome says about it, and the fallback list it lacks', async () => {
+	it('keeps what the subordinate’s welcome says about it', async () => {
 		const { engine, main, sub, state } = setup();
 		main.connectError = 'connectTimeout';
 		sub.hosts = ['b.local', '10.0.0.9'];
@@ -202,6 +218,30 @@ describe('SyncEngine with fallback servers', () => {
 
 		expect(state.pairing?.hosts).toEqual(main.hosts);
 		expect(state.pairing?.fallbacks).toEqual([{ ...sub.entry(), hosts: ['b.local', '10.0.0.9'] }]);
+	});
+
+	it('takes the list a subordinate’s welcome names too: it replaces the one the main named', async () => {
+		const { engine, main, sub, tablet, state } = setup();
+		main.connectError = 'connectTimeout';
+		sub.servers = [main.entry(), tablet.entry()];
+
+		engine.start(true);
+		await settle();
+
+		expect(state.pairing?.serverId).toBe(main.serverId);
+		expect(state.pairing?.fallbacks).toEqual([sub.entry(), tablet.entry()]);
+	});
+
+	it('leaves the list as it is when a welcome names none, as an older server’s does', async () => {
+		const { engine, main, sub, tablet, state } = setup();
+		main.connectError = 'connectTimeout';
+		if (state.pairing) state.pairing.fallbacks = [sub.entry(), tablet.entry()];
+		sub.servers = undefined;
+
+		engine.start(true);
+		await settle();
+
+		expect(state.pairing?.fallbacks).toEqual([sub.entry(), tablet.entry()]);
 	});
 
 	it('shares lastRevision: a subordinate holding the same documents is not read again', async () => {
@@ -222,9 +262,9 @@ describe('SyncEngine with fallback servers', () => {
 		expect(sub.log).toEqual(['connect', 'hello#1', 'close#1', 'connect', 'hello#2', 'head#2']);
 	});
 
-	it('drops the subordinates the main no longer lists', async () => {
+	it('drops the servers the main no longer lists', async () => {
 		const { engine, main, state } = setup();
-		main.subordinates = [];
+		main.servers = [];
 
 		engine.start(true);
 		await settle();
@@ -319,9 +359,7 @@ describe('SyncEngine with fallback servers', () => {
 			const s = setup();
 			s.sub.role = 'main';
 			s.sub.term = 1;
-			s.sub.subordinates = [s.main.entry()];
 			s.main.role = 'subordinate';
-			s.main.subordinates = undefined;
 			if (options.deskAway) s.main.connectError = 'connectTimeout';
 			return s;
 		}
@@ -384,18 +422,12 @@ describe('SyncEngine with fallback servers', () => {
 		});
 
 		it('takes the main of the higher term while the family is split', async () => {
-			const { engine, last, main, sub, state } = setup();
-			const tablet = new FakeServer();
-			Object.assign(tablet, { serverId: 'S3', name: 'Tablet', port: 47803, role: 'main', term: 2 });
-			tablet.fingerprint = Array.from({ length: 32 }, () => 'EF').join(':');
-			tablet.devices = main.devices;
+			const { engine, last, main, sub, tablet, state } = setup();
+			Object.assign(tablet, { role: 'main', term: 2 });
 			sub.role = 'main';
 			sub.term = 1;
 			main.role = 'subordinate';
-			main.subordinates = undefined;
 			if (state.pairing) state.pairing.fallbacks = [sub.entry(), tablet.entry()];
-			const route = FakeServer.route(main, sub, tablet);
-			(engine as unknown as { connectTo: typeof route }).connectTo = route;
 
 			engine.start(true);
 			await settle();
@@ -412,6 +444,118 @@ describe('SyncEngine with fallback servers', () => {
 			await settle();
 
 			expect(state.pairing?.term).toBe(3);
+		});
+	});
+
+	describe('a device paired with a subordinate', () => {
+		/**
+		 * A family of the desk (the main), the laptop and the tablet, each
+		 * listing the other two. The device pairs on the laptop: the laptop's
+		 * registry has it at once, the desk's and the tablet's only once the
+		 * laptop's next link has carried it there.
+		 */
+		async function pairedWithLaptop() {
+			const s = setup({ fallbacks: false });
+			s.state.pairing = null;
+			s.main.devices = new Map(s.main.devices);
+			s.tablet.devices = new Map(s.main.devices);
+			s.main.servers = [s.sub.entry(), s.tablet.entry()];
+			s.sub.servers = [s.main.entry(), s.tablet.entry()];
+			s.tablet.servers = [s.main.entry(), s.sub.entry()];
+			s.engine.start(true);
+
+			await s.engine.pair({ ...CODE, ...s.sub.entry() });
+
+			/** The laptop's next link carries the device to the desk, and the device's write. */
+			const admitOnMain = (): void => {
+				const pairing = s.state.pairing as Pairing;
+				s.main.devices.set(pairing.device, pairing.token);
+				s.main.storeDocument(DATA, s.sub.document(DATA) ?? '');
+			};
+
+			return { ...s, admitOnMain };
+		}
+
+		it('learns the main and the other subordinates from the subordinate’s welcome', async () => {
+			const { state, last, main, sub, tablet } = await pairedWithLaptop();
+
+			expect(state.pairing).toMatchObject({
+				serverId: sub.serverId,
+				name: 'Laptop',
+				port: sub.port,
+				fingerprint: sub.fingerprint,
+			});
+			expect(state.pairing?.fallbacks).toEqual([main.entry(), tablet.entry()]);
+			expect(state.pairing).not.toHaveProperty('term');
+			expect(last()).toMatchObject({ status: 'connected', serverName: 'Laptop', via: null });
+			expect(sub.text(DATA)).not.toBeNull();
+		});
+
+		it('syncs with the subordinate while the main refuses the device, and does not stop', async () => {
+			const { engine, state, last, main, sub, tablet, pending } = await pairedWithLaptop();
+			const paired = state.pairing;
+
+			engine.setVisible(false);
+			engine.setVisible(true);
+			await settle();
+
+			expect(main.log).toEqual(['connect', 'hello#1', 'close#1']);
+			expect(tablet.log).toEqual(['connect', 'hello#1', 'close#1']);
+			expect(sub.log.slice(-3)).toEqual(['connect', 'hello#2', 'head#2']);
+			expect(last()).toMatchObject({
+				status: 'connected',
+				serverName: 'Laptop',
+				via: null,
+				error: null,
+			});
+			expect(state.pairing).toEqual(paired);
+			expect(pending()).toEqual([]);
+
+			// Sync goes on: another device's write on the laptop is read.
+			sub.storeDocument(DATA, '{"notes":["other"]}');
+			await engine.syncNow();
+			expect(sub.log.slice(-3)).toEqual(['head#2', 'list#2', 'get#2']);
+			expect(last()).toMatchObject({ status: 'connected', error: null });
+		});
+
+		it('moves its pairing to the main once the main knows it, and keeps syncing', async () => {
+			const { engine, state, last, main, sub, tablet, admitOnMain, fire } =
+				await pairedWithLaptop();
+			const { device, token, lastRevision } = state.pairing as Pairing;
+			admitOnMain();
+
+			engine.setVisible(false);
+			engine.setVisible(true);
+			await settle();
+
+			expect(state.pairing).toMatchObject({
+				serverId: main.serverId,
+				name: 'Desk',
+				port: main.port,
+				fingerprint: main.fingerprint,
+				hosts: main.hosts,
+				device,
+				token,
+				lastRevision,
+			});
+			expect(state.pairing?.fallbacks).toEqual([sub.entry(), tablet.entry()]);
+			expect(last()).toMatchObject({ status: 'connected', serverName: 'Desk', via: null });
+			// The desk holds the set the device last synced: nothing to read.
+			expect(main.log).toEqual(['connect', 'hello#1', 'head#1']);
+
+			// A local edit goes to the desk now.
+			state.changeCount++;
+			engine.localChanged();
+			await fire(CHANGE_DEBOUNCE_MS);
+			expect(main.log.slice(-3)).toEqual(['head#1', 'list#1', 'get#1']);
+
+			// The next connection takes the desk at once; the laptop's refusals stop nothing now.
+			sub.helloError = 'badToken';
+			engine.setVisible(false);
+			engine.setVisible(true);
+			await settle();
+			expect(main.log.slice(-2)).toEqual(['hello#2', 'head#2']);
+			expect(last()).toMatchObject({ status: 'connected', serverName: 'Desk', via: null });
 		});
 	});
 });

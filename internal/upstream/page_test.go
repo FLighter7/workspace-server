@@ -14,22 +14,15 @@ import (
 	"github.com/FLighter7/workspace-server/internal/wsclient"
 )
 
-// What the subordinate's page asks of the link, on real servers linked over
-// WebRTC: a pairing code of the main for a browser on the subordinate's
-// computer (invite), and unlinking.
+// What the subordinate's page does with the family, on real servers linked
+// over WebRTC: pairing a device there, and unlinking.
 
-// The main issues an ordinary pairing code of its own for the subordinate:
-// a browser pairs with the main with it, hears of the subordinate in the
-// main's welcome, and is admitted there on the main's word. The code is for
-// a machine of the main's, which the subordinate knows from the main's
-// registry, and the browser joins it. A server that is not linked, or whose
-// main is out of reach, gets no code.
-func TestInviteIssuesAWorkingCode(t *testing.T) {
+// A subordinate pairs a device itself, on a machine of the family's, while
+// the main is reachable and while it is not: the device's welcome lists the
+// main, and the main admits the device once the registry reaches it.
+func TestPairingOnASubordinate(t *testing.T) {
 	main := startNode(t, "Desk")
 	sub := startNode(t, "Laptop")
-	if _, err := sub.link.Invite(ctx(t), ""); !errors.Is(err, ErrNotLinked) {
-		t.Errorf("invite before linking: %v, want ErrNotLinked", err)
-	}
 	sub.linkTo(main)
 	waitFor(t, "the link", func() bool { return sub.link.Status().Connected })
 	notes, _, err := main.devices.Pair("notes", "Windows Edge")
@@ -40,56 +33,47 @@ func TestInviteIssuesAWorkingCode(t *testing.T) {
 		t.Fatal(err)
 	}
 	main.hub.DevicesChanged()
-	waitFor(t, "the subordinate to learn the main's machine", func() bool {
+	waitFor(t, "the subordinate to learn the family's machine", func() bool {
 		list := sub.devices.Machines()
 		return len(list) == 1 && list[0].ID == notes.Machine && list[0].Name == "Laptop itself"
 	})
 
-	before := time.Now()
-	inv, err := sub.link.Invite(ctx(t), notes.Machine)
+	secret, _ := sub.secrets.IssueFor(notes.Machine)
+	d := sub.dial(ctx(t), "todo")
+	t.Cleanup(d.cl.Close)
+	p, w, err := d.cl.Pair(ctx(t), "", secret, "Browser")
 	if err != nil {
-		t.Fatalf("invite: %v", err)
+		t.Fatalf("pair on the subordinate: %v", err)
 	}
-	c, err := wsclient.ParseCode(inv.Code)
-	if err != nil || c.ServerID != main.id.ServerID {
-		t.Fatalf("the code %q (%v) is not the main's", inv.Code, err)
-	}
-	if !inv.ExpiresAt.After(before.Add(9*time.Minute)) || inv.ExpiresAt.After(time.Now().Add(10*time.Minute)) {
-		t.Errorf("the code expires at %s, want in 10 minutes", inv.ExpiresAt)
-	}
-	if !main.logs.has(`issued a pairing code for a browser on the subordinate "Laptop"`) {
-		t.Error("the main did not log the code it issued")
-	}
-
-	browser, err := wsclient.Dial(ctx(t), c.Target, "todo", wsclient.DialOptions{})
-	if err != nil {
-		t.Fatalf("dial the main: %v", err)
-	}
-	t.Cleanup(browser.Close)
-	p, w, err := browser.Pair(ctx(t), "", c.Secret, "Browser")
-	if err != nil {
-		t.Fatalf("pair with the invited code: %v", err)
-	}
-	if _, err := browser.Head(ctx(t)); err != nil { // confirms the pairing
+	if _, err := d.cl.Head(ctx(t)); err != nil { // confirms the pairing
 		t.Fatal(err)
 	}
-	if got, want := w.Subordinates, []wsclient.Server{sub.self()}; !reflect.DeepEqual(got, want) {
-		t.Errorf("the main's welcome lists %+v, want the subordinate", got)
+	if got, want := w.Servers, []wsclient.Server{main.self()}; w.Role != RoleSubordinate || !reflect.DeepEqual(got, want) {
+		t.Errorf("the subordinate's welcome lists %+v as %s, want its main", got, w.Role)
 	}
-	if d, _ := main.devices.Get(p.Device); d.Machine != notes.Machine {
-		t.Errorf("the browser is on machine %q, want the one invited for, %q", d.Machine, notes.Machine)
+	if got, _ := sub.devices.Get(p.Device); got.Machine != notes.Machine {
+		t.Errorf("the browser is on machine %q, want the one chosen, %q", got.Machine, notes.Machine)
 	}
-	waitFor(t, "the subordinate to admit the browser", func() bool { _, ok := sub.devices.Get(p.Device); return ok })
-	sub.connect("todo", p.Device, p.Token)
+	waitFor(t, "the main to admit the browser", func() bool {
+		got, ok := main.devices.Get(p.Device)
+		return ok && got.Machine == notes.Machine
+	})
+	main.connect("todo", p.Device, p.Token)
 
+	// The main away: the subordinate pairs all the same, and the main
+	// admits the device once the two meet.
 	if err := main.l.Close(); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, "the link to notice", func() bool { return !sub.link.Status().Connected })
-	var re *RefusedError
-	if _, err := sub.link.Invite(ctx(t), ""); !errors.As(err, &re) || re.Reason != ReasonUnreachable {
-		t.Errorf("invite with the main away: %v, want %s", err, ReasonUnreachable)
+	id, token := sub.pair("todo")
+	sub.connect("todo", id, token)
+	if _, ok := main.devices.Get(id); ok {
+		t.Fatal("the main knows the device before the two met")
 	}
+	main.listen()
+	waitFor(t, "the main to admit the device paired while it was away", func() bool { _, ok := main.devices.Get(id); return ok })
+	main.connect("todo", id, token)
 }
 
 // Unlinking stops the link, deletes upstream.json, stops admitting the
@@ -138,8 +122,8 @@ func TestUnlink(t *testing.T) {
 	if slices.ContainsFunc(main.devices.List(), devices.Device.IsServer) {
 		t.Errorf("the main still knows the server: %+v", main.devices.List())
 	}
-	if phone := main.device("todo"); phone.welcome.Subordinates == nil || len(phone.welcome.Subordinates) != 0 {
-		t.Errorf("the main still hands out %+v", phone.welcome.Subordinates)
+	if phone := main.device("todo"); phone.welcome.Servers == nil || len(phone.welcome.Servers) != 0 {
+		t.Errorf("the main still hands out %+v", phone.welcome.Servers)
 	}
 
 	// The data stays, and nothing moves any more.

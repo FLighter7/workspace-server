@@ -62,8 +62,8 @@ export interface SyncState<DocCode extends string = never> {
 	serverName: string | null;
 	/**
 	 * The name of the server the open connection goes to when it is not the
-	 * paired one but one of its fallbacks (a subordinate standing in for its
-	 * main); `null` otherwise.
+	 * paired one but one of its fallbacks (another server of its family
+	 * standing in for it); `null` otherwise.
 	 */
 	via: string | null;
 	lastSyncAt: string | null;
@@ -401,22 +401,23 @@ interface Reached {
 }
 
 /**
- * The fallbacks a welcome teaches: the subordinates a main lists, without
- * the paired server, and keeping the answering server itself when it is
- * not the paired one (a main a device reached as a fallback lists its
- * subordinates, not itself).
+ * The fallbacks a welcome teaches: the family's other servers it lists (a
+ * main its subordinates, a subordinate its main and the other
+ * subordinates), without the paired server, and keeping the answering
+ * server itself when it is not the paired one (a server lists the others of
+ * its family, never itself).
  */
 function fallbacksFrom(
 	pairing: Pairing,
 	answering: string,
-	subordinates: FallbackServer[],
+	servers: FallbackServer[],
 ): FallbackServer[] {
 	const own = (pairing.fallbacks ?? []).filter(
 		(server) => server.serverId === answering && answering !== pairing.serverId,
 	);
 	const seen = new Set<string>([pairing.serverId]);
 
-	return [...own, ...subordinates].filter((server) => {
+	return [...own, ...servers].filter((server) => {
 		if (seen.has(server.serverId)) return false;
 		seen.add(server.serverId);
 		return true;
@@ -424,7 +425,8 @@ function fallbacksFrom(
 }
 
 /**
- * `pairing` moved over to the main the device reached as a fallback: the
+ * `pairing` moved over to the main the device reached as a fallback (the
+ * device paired with a subordinate, or the family switched its main): the
  * main of the family is the server the device pairs with, so that only its
  * refusals stop sync and the device follows the family through every switch
  * of its main. The server it paired with before becomes a fallback. The
@@ -719,10 +721,12 @@ export class SyncEngine<DocCode extends string = never> {
 			hosts: welcome.hosts,
 			lastRevision: null,
 			lastSyncAt: null,
+			// The family's term, which a subordinate names for its main too.
+			...(welcome.term ? { term: welcome.term } : {}),
 		};
 		this.pairing = withFallbacks(
 			pairing,
-			fallbacksFrom(pairing, welcome.serverId, welcome.subordinates ?? []),
+			fallbacksFrom(pairing, welcome.serverId, welcome.servers ?? []),
 		);
 		this.store.save(this.pairing);
 		this.halted = null;
@@ -845,7 +849,9 @@ export class SyncEngine<DocCode extends string = never> {
 			welcome.role === 'main' &&
 			(welcome.term ?? 0) >= (pairing.term ?? 0)
 		) {
-			// The family's main moved: the device follows it.
+			// The family's main answers as a fallback: the device paired with a
+			// subordinate and the main knows it now, or the main moved. The
+			// device follows it.
 			this.pairing = movedTo(pairing, server, welcome);
 			this.store.save(this.pairing);
 		}
@@ -866,8 +872,9 @@ export class SyncEngine<DocCode extends string = never> {
 	 *
 	 * Fails with the paired server's own error when no server answered, and
 	 * at once when the paired server refuses with an error that halts: a
-	 * fallback's refusal never does, since a subordinate learns of a new
-	 * device only at its next link.
+	 * fallback's refusal never does, since a server of the family learns of
+	 * a device paired on another only at their next link (a subordinate of a
+	 * device the main paired, the main of one a subordinate paired).
 	 */
 	private reachAny(pairing: Pairing, generation: number): Promise<Reached> {
 		const servers: FallbackServer[] = [pairing, ...(pairing.fallbacks ?? [])];
@@ -1652,9 +1659,12 @@ export class SyncEngine<DocCode extends string = never> {
 
 	/**
 	 * Keeps what a welcome says about the server that sent it (its hosts and
-	 * name: the paired server's, or that fallback's), and the fallbacks a
-	 * main lists. A welcome without a list (a subordinate's, or an older
-	 * server's) leaves the fallbacks as they are.
+	 * name: the paired server's, or that fallback's), and the fallbacks it
+	 * lists: every server of the family lists the others, and each welcome
+	 * replaces the list. A welcome without a list (an older server's) leaves
+	 * the fallbacks as they are. The family's term comes from the paired
+	 * server, a main's own or a subordinate's main's: a device paired with a
+	 * subordinate follows only a main at that term or a higher one.
 	 */
 	private learn(serverId: string, welcome: Welcome): void {
 		const pairing = this.pairing;
@@ -1665,7 +1675,7 @@ export class SyncEngine<DocCode extends string = never> {
 				? {
 						...pairing,
 						...seen,
-						...(welcome.role === 'main' && welcome.term ? { term: welcome.term } : {}),
+						...(welcome.term ? { term: welcome.term } : {}),
 					}
 				: withFallbacks(
 						pairing,
@@ -1673,8 +1683,8 @@ export class SyncEngine<DocCode extends string = never> {
 							server.serverId === serverId ? { ...server, ...seen } : server,
 						),
 					);
-		if (welcome.subordinates) {
-			next = withFallbacks(next, fallbacksFrom(next, serverId, welcome.subordinates));
+		if (welcome.servers) {
+			next = withFallbacks(next, fallbacksFrom(next, serverId, welcome.servers));
 		}
 		this.pairing = next;
 		this.store.save(next);
@@ -1684,14 +1694,17 @@ export class SyncEngine<DocCode extends string = never> {
 	/**
 	 * Takes the divergences a welcome names, which replace those of any
 	 * server before, and the main's name for asking about them: the server's
-	 * own when it answers as a main, otherwise the paired server's, the main
+	 * own when it answers as a main; a subordinate's main, which it lists
+	 * first among the family's servers; or else the paired server's, the main
 	 * this device last heard of.
 	 */
 	private heard(welcome: Welcome): void {
 		this.connectedTo = welcome.serverId;
 		this.diverged = welcome.diverged ?? [];
 		this.mainName =
-			welcome.role === 'subordinate' ? (this.pairing?.name ?? welcome.name) : welcome.name;
+			welcome.role === 'subordinate'
+				? (welcome.servers?.[0]?.name ?? this.pairing?.name ?? welcome.name)
+				: welcome.name;
 		this.setState({});
 	}
 

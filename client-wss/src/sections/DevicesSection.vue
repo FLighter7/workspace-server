@@ -29,29 +29,7 @@
 		<!-- Not drawn: the header's tab names the page. It stays for a screen reader, and as the
 			focus's fallback when a removed device's button leaves. -->
 		<h1 id="devices-h" tabindex="-1" class="d-sr-only">{{ t('tabDevices') }}</h1>
-		<!-- A subordinate pairs nothing: devices pair with its main, and a
-		     browser on this computer gets a code from the main through it. -->
-		<div v-if="mainName !== null" class="mb-4">
-			<p class="mb-3">
-				<I18nT keypath="subordinateDevices" scope="global">
-					<template #name>
-						<bdi>{{ mainName }}</bdi>
-					</template>
-				</I18nT>
-			</p>
-			<div :class="[s.actions, $style.center]">
-				<VBtn
-					:class="$style.action"
-					color="primary"
-					variant="flat"
-					:prepend-icon="mdiPlus"
-					@click="inviteOpen = true"
-				>
-					{{ t('inviteButton') }}
-				</VBtn>
-			</div>
-		</div>
-		<div v-else-if="upstreamLoaded" :class="[s.actions, $style.center, 'mb-4']">
+		<div :class="[s.actions, $style.center, 'mb-4']">
 			<VBtn
 				:class="$style.action"
 				:aria-label="t('pairDevice')"
@@ -88,7 +66,7 @@
 					:key="device.id"
 					:device="device"
 					:handing-over="handingOver === device.id"
-					:readonly="mainName !== null"
+					:readonly="subordinate"
 					@hand-over="handOver(device)"
 					@rename="openRename('server', device.id)"
 					@delete="deleteServer(device)"
@@ -128,13 +106,12 @@
 			@changed="onChanged"
 		/>
 		<RenameDialog v-model="renameOpen" :target="renaming" @saved="onRenamed" />
-		<InviteDialog v-model="inviteOpen" :main="mainName ?? ''" />
 	</section>
 </template>
 
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
-import { I18nT, useI18n } from 'vue-i18n';
+import { useI18n } from 'vue-i18n';
 import { mdiInformationOutline, mdiPlus } from '@mdi/js';
 import { serverApi } from '@/api/client';
 import type { AppInfo, DeviceInfo, MachineInfo } from '@/api/types';
@@ -152,7 +129,6 @@ import { ask } from '@/composables/useConfirm';
 import { usePolling } from '@/composables/usePolling';
 import { rescueFocus } from '@/composables/useReturnFocus';
 import s from '@/styles/section.module.scss';
-import InviteDialog from './InviteDialog.vue';
 import PairDialog from './PairDialog.vue';
 
 /**
@@ -171,10 +147,11 @@ const loaded = ref(false);
 const message = ref<Message | null>(null);
 const infoOpen = ref(false);
 const pairOpen = ref(false);
-const inviteOpen = ref(false);
-/** The main's name while this server is its subordinate; null on a main. */
-const mainName = ref<string | null>(null);
-const upstreamLoaded = ref(false);
+/**
+ * This server is linked to a main: the family's servers are shown only, since
+ * they are renamed, deleted and made the main on the main's page.
+ */
+const subordinate = ref(false);
 /** The server-kind device the role is being handed to. */
 const handingOver = ref<string | null>(null);
 const appsOpen = ref(false);
@@ -250,12 +227,11 @@ onMounted(async () => {
 async function loadUpstream(): Promise<void> {
 	try {
 		const upstream = await serverApi.upstream();
-		mainName.value = upstream.linked ? (upstream.name ?? '') : null;
+		subordinate.value = upstream.linked;
 	} catch {
-		// Shown as a main: a subordinate's own pairing codes are refused with
-		// their own message.
+		// Shown as a main: a subordinate refuses a change to a server of the
+		// family with its own message.
 	}
-	upstreamLoaded.value = true;
 }
 
 onMounted(loadUpstream);

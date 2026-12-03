@@ -11,11 +11,11 @@
 // device (a subordinate server linked to it) is admitted to every listed
 // app, and also to a link session, which has no app: it is told the app list
 // on request and again whenever the list changes. Over its link session a
-// subordinate announces how devices reach it, which a main lists in every
-// welcome, and its registry, which the main merges into its own (Announce)
-// and tells every subordinate again whenever it changes. A subordinate
-// merges the main's back (MergeFamily). A subordinate pairs nothing: devices
-// pair with its main.
+// subordinate announces how devices reach it, which every server of the
+// family lists in its welcome, and its registry, which the main merges into
+// its own (Announce) and tells every subordinate again whenever it changes.
+// A subordinate merges the main's back (MergeFamily). Every server pairs
+// devices, which join the family's registry; servers link to the main only.
 //
 // The servers of a family reach one another to settle which of them is the
 // main (docs/architecture.md, "Switching the main"): a link session may tell
@@ -73,11 +73,10 @@ type Deps struct {
 	// to its link, which compares the set with its main's and its base:
 	// its own commits come back to it too, and find the two in step.
 	Changed func(app string, revision *string)
-	// Invite, if set, issues a pairing code of this server with a new
-	// secret, as its page's "Pair a device" does (the new secret revokes the
-	// previous one). A subordinate asks for one over its link session
-	// (invite), for a browser on its own computer.
-	Invite func(machine string) (code string, expires time.Time, err error)
+	// Main, if set, is how devices reach this server's main, nil on a main:
+	// a subordinate lists it first among the family's servers in every
+	// welcome.
+	Main func() *protocol.ServerInfo
 	// Term, if set, is the family's term as this server knows it, read at
 	// every welcome. Unset means 0.
 	Term func() int
@@ -268,8 +267,9 @@ func (h *Hub) Pair(s *protocol.Session, kind, app, secret, name string) (string,
 	if h.limit.blocked(ip, h.d.Now()) {
 		return "", "", protocol.Welcome{}, errBlocked()
 	}
-	if h.role() == protocol.RoleSubordinate {
-		// Nothing is checked or used: the secret, if any, stays good.
+	if kind == protocol.KindServer && h.role() == protocol.RoleSubordinate {
+		// Servers link to the main only. Nothing is checked or used: the
+		// secret, if any, stays good.
 		return "", "", protocol.Welcome{}, errNotMain()
 	}
 	if !h.d.Secrets.Check(secret) {
@@ -363,9 +363,7 @@ func (h *Hub) welcome(s *protocol.Session, app string) (protocol.Welcome, *proto
 		}
 	}
 	w := protocol.Welcome{ServerID: h.d.ServerID, Name: h.d.Name(), Revision: rev, Hosts: h.d.Hosts(), Role: h.role(), Term: h.term()}
-	if w.Role == protocol.RoleMain {
-		w.Subordinates = h.subordinates()
-	}
+	w.Servers = h.familyServers()
 	if app != "" {
 		// A change after this read is pushed to s, which holds the list
 		// until its welcome is out.
@@ -390,15 +388,25 @@ func (h *Hub) role() string {
 	return protocol.RoleMain
 }
 
-// subordinates lists what this server's subordinates announced, never nil:
-// a main always sends the list, [] included, so that a device drops the
-// subordinates it no longer has, and a subordinate knows that its main
-// takes announce.
-func (h *Hub) subordinates() []protocol.ServerInfo {
-	list := h.d.Devices.Subordinates()
-	out := make([]protocol.ServerInfo, 0, len(list))
-	for _, si := range list {
-		out = append(out, protocol.ServerInfo(si))
+// familyServers lists the family's other servers for a welcome, never nil: on a
+// main its subordinates, as they announced themselves; on a subordinate its
+// main first, then the other servers of the registry. Every server always
+// sends the list, [] included, so that a device drops a server the family
+// no longer has, and a subordinate knows that its main takes announce.
+func (h *Hub) familyServers() []protocol.ServerInfo {
+	out := []protocol.ServerInfo{}
+	seen := map[string]bool{h.d.ServerID: true}
+	if h.role() != protocol.RoleMain && h.d.Main != nil {
+		if m := h.d.Main(); m != nil {
+			out = append(out, *m)
+			seen[m.ServerID] = true
+		}
+	}
+	for _, si := range h.d.Devices.Subordinates() {
+		if !seen[si.ServerID] {
+			seen[si.ServerID] = true
+			out = append(out, protocol.ServerInfo(si))
+		}
 	}
 	return out
 }
@@ -596,38 +604,6 @@ func (h *Hub) Term(s *protocol.Session, term int, server protocol.ServerInfo, de
 		return protocol.TermAnswer{}, &protocol.Error{Code: protocol.CodeProtocol, Message: "term: " + err.Error()}
 	}
 	return a, nil
-}
-
-// Invite issues a pairing code of this server for the subordinate whose link
-// session s is: the code this server's own page issues, so a browser on the
-// subordinate's computer pairs with this server, the main, and then learns
-// the subordinate from its welcome. The code names no app, as no pairing
-// code does: the device's pair names its own. Only a link session of a
-// server-kind device may ask; any other session gets a protocol error, which
-// closes it. A subordinate answers notMain: its codes would be refused.
-func (h *Hub) Invite(s *protocol.Session, machine string) (string, time.Time, *protocol.Error) {
-	h.mu.Lock()
-	m, ok := h.sessions[s]
-	h.mu.Unlock()
-	if !ok || !m.server || m.app != "" || m.family {
-		return "", time.Time{}, &protocol.Error{Code: protocol.CodeProtocol, Message: "only the link session of a server linked to this one may ask for a pairing code"}
-	}
-	if h.role() == protocol.RoleSubordinate {
-		return "", time.Time{}, errNotMain()
-	}
-	if h.d.Invite == nil {
-		return "", time.Time{}, h.errInternal(errors.New("this server issues no pairing codes"))
-	}
-	code, expires, err := h.d.Invite(machine)
-	if err != nil {
-		return "", time.Time{}, h.errInternal(err)
-	}
-	name := m.device
-	if d, ok := h.d.Devices.Get(m.device); ok {
-		name = d.ShownName()
-	}
-	h.d.Logf("issued a pairing code for a browser on the subordinate %q; it replaces any code this server's page showed", name)
-	return code, expires, nil
 }
 
 // DevicesChanged tells every link session that announced itself the device

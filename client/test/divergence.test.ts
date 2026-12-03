@@ -22,7 +22,8 @@ function family() {
 	sub.fingerprint = Array.from({ length: 32 }, () => 'CD').join(':');
 	sub.hosts = ['b.local', '192.168.1.6'];
 	sub.devices = main.devices;
-	main.subordinates = [sub.entry()];
+	main.servers = [sub.entry()];
+	sub.servers = [main.entry()];
 	const laptop = { serverId: 'S2', name: 'Laptop', since: SINCE };
 	main.diverged = [laptop];
 	sub.diverged = [laptop];
@@ -68,6 +69,21 @@ describe('SyncEngine and a divergence of the servers', () => {
 
 		expect(phone.last()).toMatchObject({
 			via: 'Laptop',
+			diverged: [{ ...laptop, mainName: 'Desk' }],
+		});
+	});
+
+	it('names the main from the subordinate’s list when the device is paired with the subordinate', async () => {
+		const { main, sub, laptop } = family();
+		main.connectError = 'connectTimeout';
+		const phone = device(main, sub);
+		phone.state.pairing = makePairing({ ...sub.entry(), fallbacks: [main.entry()] });
+
+		phone.engine.start(true);
+		await settle();
+
+		expect(phone.last()).toMatchObject({
+			serverName: 'Laptop',
 			diverged: [{ ...laptop, mainName: 'Desk' }],
 		});
 	});

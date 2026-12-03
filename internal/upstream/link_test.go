@@ -172,9 +172,14 @@ func (n *node) open() {
 		Role:     func() string { return n.cur.Load().Role() },
 		Logf:     n.logs.printf,
 		Changed:  func(app string, _ *string) { n.cur.Load().LocalWrite(app) },
-		Invite: func(machine string) (string, time.Time, error) {
-			secret, expires := n.secrets.IssueFor(machine)
-			return n.codeWith(secret), expires, nil
+		Main: func() *protocol.ServerInfo {
+			if l := n.cur.Load(); l != nil {
+				if m := l.MainServer(); m != nil {
+					si := protocol.ServerInfo(*m)
+					return &si
+				}
+			}
+			return nil
 		},
 		Term: func() int { return n.cur.Load().Term() },
 		Follow: func(sender string, term int, si protocol.ServerInfo, device, token string) (protocol.TermAnswer, error) {

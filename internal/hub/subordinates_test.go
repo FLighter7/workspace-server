@@ -3,10 +3,8 @@ package hub
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"errors"
 	"reflect"
 	"slices"
-	"strings"
 	"testing"
 	"time"
 
@@ -95,21 +93,21 @@ func hashOf(token string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// A subordinate answers pair with notMain, of either kind, before checking
-// the secret: it stays good for the main's page, nothing is created, and the
-// attempts count no failures.
-func TestPairRefusedOnASubordinate(t *testing.T) {
+// A subordinate pairs devices as a main does, and the device joins the
+// family's registry, which the subordinate then tells its main
+// (RegistryChanged). A server-kind pair is notMain there, before the secret
+// is checked: servers link to the main only; the secret stays good, nothing
+// is created, and the attempts count no failures.
+func TestPairOnASubordinate(t *testing.T) {
 	e := newEnv(t)
 	e.hub.d.Role = func() string { return protocol.RoleSubordinate }
+	told := 0
+	e.hub.d.RegistryChanged = func() { told++ }
 	secret, _ := e.secrets.Issue()
 
 	for i := range 12 { // past the rate limit, were these failures
-		f := pairFrame("todo", secret, "Phone")
-		if i%2 == 1 {
-			f = serverPairFrame(secret, "Tablet")
-		}
 		s, fc := e.connect(t, "192.168.1.9:5000")
-		s.HandleText(f)
+		s.HandleText(serverPairFrame(secret, "Tablet"))
 		waitFor(t, "the session to close", fc.isClosed)
 		if errs := framesOf(fc, "error"); len(errs) != 1 || errs[0]["code"] != protocol.CodeNotMain {
 			t.Fatalf("attempt %d: frames %v, want one notMain error", i, fc.frames())
@@ -121,23 +119,32 @@ func TestPairRefusedOnASubordinate(t *testing.T) {
 	if list := e.devices.List(); len(list) != 0 {
 		t.Errorf("devices %+v, want none", list)
 	}
-	id, token := e.device(t, "todo")
-	if _, fc := e.login(t, "192.168.1.9:5000", "todo", id, token); fc.isClosed() {
-		t.Error("the address was blocked")
+
+	s, fc := e.connect(t, "192.168.1.9:5001")
+	s.HandleText(pairFrame("todo", secret, "Phone"))
+	paired := waitFrames(t, fc, "paired", 1)[0]
+	if w := framesOf(fc, "welcome"); len(w) != 1 || w[0]["role"] != "subordinate" {
+		t.Errorf("the welcome after pairing on a subordinate: %v", w)
+	}
+	if _, ok := e.devices.Get(paired["device"].(string)); !ok {
+		t.Error("the device paired on the subordinate is not in the registry")
+	}
+	if told == 0 {
+		t.Error("the main was not to be told of the device paired here")
 	}
 }
 
 // A link session announces how devices reach its subordinate; the main keeps
 // it with the server-kind device, lists it in every welcome, and answers with
-// its registry. A subordinate's welcome lists nothing.
+// its registry. A subordinate's welcome lists its main and the others.
 func TestAnnounceAndTheSubordinatesList(t *testing.T) {
 	e := newEnv(t)
 	phone, phoneToken := e.device(t, "todo")
 	srv, srvToken := e.serverDevice(t)
 
 	_, fc := e.login(t, "192.168.1.10:5000", "todo", phone, phoneToken)
-	if w := framesOf(fc, "welcome")[0]; !reflect.DeepEqual(w["subordinates"], []any{}) {
-		t.Errorf("a main's welcome before any announce: %v, want subordinates []", w)
+	if w := framesOf(fc, "welcome")[0]; !reflect.DeepEqual(w["servers"], []any{}) {
+		t.Errorf("a main's welcome before any announce: %v, want servers []", w)
 	}
 
 	link, linkFc := e.linkSession(t, "192.168.1.9:5000", srv, srvToken)
@@ -159,7 +166,7 @@ func TestAnnounceAndTheSubordinatesList(t *testing.T) {
 	}
 
 	_, fc = e.login(t, "192.168.1.10:5001", "todo", phone, phoneToken)
-	if w := framesOf(fc, "welcome")[0]; !reflect.DeepEqual(w["subordinates"], []any{laptopInfo()}) {
+	if w := framesOf(fc, "welcome")[0]; !reflect.DeepEqual(w["servers"], []any{laptopInfo()}) {
 		t.Errorf("a main's welcome %v, want the laptop listed", w)
 	}
 
@@ -168,14 +175,23 @@ func TestAnnounceAndTheSubordinatesList(t *testing.T) {
 	link.HandleText(announceFrame(moved))
 	waitFrames(t, linkFc, "devices", 2)
 	_, fc = e.login(t, "192.168.1.10:5002", "todo", phone, phoneToken)
-	if w := framesOf(fc, "welcome")[0]; !reflect.DeepEqual(w["subordinates"], []any{moved}) {
+	if w := framesOf(fc, "welcome")[0]; !reflect.DeepEqual(w["servers"], []any{moved}) {
 		t.Errorf("after a second announce: %v, want the new port and hosts", w)
 	}
 
+	// A subordinate lists its main first, then the other servers of the
+	// family its registry holds.
 	e.hub.d.Role = func() string { return protocol.RoleSubordinate }
+	desk := protocol.ServerInfo{
+		ServerID: "Ab3dEf6hIj9k", Name: "Desk", Password: "Pq7rS6tU5vW4xY3zA2bC1dE0",
+		Fingerprint: "30:31:32:33:34:35:36:37:38:39:3A:3B:3C:3D:3E:3F:40:41:42:43:44:45:46:47:48:49:4A:4B:4C:4D:4E:4F",
+		Port:        47800, Hosts: []string{"192.168.1.20"},
+	}
+	e.hub.d.Main = func() *protocol.ServerInfo { return &desk }
 	_, fc = e.login(t, "192.168.1.10:5003", "todo", phone, phoneToken)
-	if w := framesOf(fc, "welcome")[0]; w["subordinates"] != nil || w["role"] != "subordinate" {
-		t.Errorf("a subordinate's welcome %v, want no subordinates", w)
+	deskObj := obj{"serverId": desk.ServerID, "name": "Desk", "password": desk.Password, "fingerprint": desk.Fingerprint, "port": float64(47800), "hosts": []any{"192.168.1.20"}}
+	if w := framesOf(fc, "welcome")[0]; !reflect.DeepEqual(w["servers"], []any{deskObj, moved}) || w["role"] != "subordinate" {
+		t.Errorf("a subordinate's welcome %v, want its main, then the laptop", w)
 	}
 }
 
@@ -220,87 +236,6 @@ func TestAnnounceRefusals(t *testing.T) {
 	}
 	if d, _ := e.devices.Get(srv); d.Server != nil {
 		t.Errorf("the server-kind device kept %+v from a refused announce", d.Server)
-	}
-}
-
-// invite: a subordinate's link session gets a pairing code of the main, the
-// code its page issues, and the main logs it. Any other session gets
-// protocol and closes, before authentication notAuthenticated; nothing is
-// issued for them. A subordinate answers notMain and keeps the session, and
-// a failure to issue is internal.
-func TestInvite(t *testing.T) {
-	e := newEnv(t)
-	issued := 0
-	var fail error
-	var machines []string
-	e.hub.d.Invite = func(machine string) (string, time.Time, error) {
-		machines = append(machines, machine)
-		if fail != nil {
-			return "", time.Time{}, fail
-		}
-		issued++
-		return "wsrv1.code" + string(rune('0'+issued)), time.Date(2026, 11, 12, 10, 10, 0, 500, time.UTC), nil
-	}
-	phone, phoneToken := e.device(t, "todo")
-	srv, srvToken := e.serverDevice(t)
-
-	link, linkFc := e.linkSession(t, "192.168.1.9:5000", srv, srvToken)
-	link.HandleText(`{"t":"invite"}`)
-	got := waitFrames(t, linkFc, "invited", 1)[0]
-	if want := (obj{"t": "invited", "code": "wsrv1.code1", "expiresAt": "2026-11-12T10:10:00Z"}); !reflect.DeepEqual(got, want) {
-		t.Errorf("the answer %v, want %v", got, want)
-	}
-	if !strings.Contains(e.logs.String(), `issued a pairing code for a browser on the subordinate "Laptop"`) {
-		t.Errorf("the log %q does not name the subordinate", e.logs.String())
-	}
-
-	for _, c := range []struct {
-		name  string
-		login func() (*protocol.Session, *fakeChannel)
-	}{
-		{"a device's session", func() (*protocol.Session, *fakeChannel) {
-			return e.login(t, "192.168.1.10:5000", "todo", phone, phoneToken)
-		}},
-		{"a server-kind device's app session", func() (*protocol.Session, *fakeChannel) {
-			return e.login(t, "192.168.1.9:5001", "todo", srv, srvToken)
-		}},
-	} {
-		s, fc := c.login()
-		s.HandleText(`{"t":"invite"}`)
-		expectClosedWithError(t, fc, protocol.CodeProtocol)
-		if n := len(framesOf(fc, "invited")); n != 0 {
-			t.Errorf("%s: got %d codes", c.name, n)
-		}
-	}
-	s, fc := e.connect(t, "192.168.1.11:5000")
-	s.HandleText(`{"t":"invite"}`)
-	expectOpenAfterError(t, s, fc, protocol.CodeNotAuthenticated)
-	if issued != 1 {
-		t.Errorf("%d codes issued, want only the link session's", issued)
-	}
-
-	fail = errors.New("disk full")
-	link.HandleText(`{"t":"invite"}`)
-	expectError(t, waitFrames(t, linkFc, "error", 1)[0], protocol.CodeInternal)
-	fail = nil
-
-	e.hub.d.Role = func() string { return protocol.RoleSubordinate }
-	link.HandleText(`{"t":"invite"}`)
-	expectError(t, waitFrames(t, linkFc, "error", 2)[1], protocol.CodeNotMain)
-	settleLink(t, link, linkFc) // the session stays open
-	if issued != 1 || linkFc.isClosed() {
-		t.Errorf("a subordinate issued a code (%d), or closed the session", issued)
-	}
-
-	// An invite for a machine asks for a code for it.
-	e.hub.d.Role = func() string { return protocol.RoleMain }
-	link.HandleText(`{"t":"invite","machine":"Mac0123456789ab"}`)
-	waitFrames(t, linkFc, "invited", 2)
-	if got := machines[len(machines)-1]; got != "Mac0123456789ab" {
-		t.Errorf("the code was issued for machine %q, want the one asked for", got)
-	}
-	if machines[0] != "" {
-		t.Errorf("an invite with no machine asked for %q", machines[0])
 	}
 }
 

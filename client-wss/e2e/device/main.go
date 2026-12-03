@@ -74,10 +74,10 @@ func run(ctx context.Context, code, app string, pushed, extra int) (result, erro
 	if _, err := up.Head(ctx); err != nil { // confirms the pairing
 		return result{}, err
 	}
-	if len(w.Subordinates) != 1 {
-		return result{}, fmt.Errorf("the main lists %d subordinates, want 1", len(w.Subordinates))
+	if len(w.Servers) != 1 {
+		return result{}, fmt.Errorf("the main lists %d servers, want 1", len(w.Servers))
 	}
-	s := w.Subordinates[0]
+	s := w.Servers[0]
 	sub, etag, err := admitted(ctx, wsclient.Target{Password: s.Password, Fingerprint: s.Fingerprint, Port: s.Port, Hosts: []string{"127.0.0.1"}}, app, p)
 	if err != nil {
 		return result{}, fmt.Errorf("connect to the subordinate %q: %w", s.Name, err)

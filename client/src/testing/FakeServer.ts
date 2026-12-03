@@ -102,9 +102,11 @@ const TOMBSTONES = 1000;
  *
  * Several engines may share one server, standing in for several devices.
  * Several servers stand in for a main and its subordinates: give each its
- * own `serverId` and `port`, list the subordinates' `entry()` in the main's
- * `subordinates`, let them share `devices` (the main's registry, which a
- * subordinate admits), and pass `FakeServer.route(...)` as `connect`.
+ * own `serverId` and `port`, list the others' `entry()` in each one's
+ * `servers` (a main its subordinates, a subordinate its main and the other
+ * subordinates), let them share `devices` (the family's registry, which
+ * every server admits; give one its own map for a server the registry has
+ * not reached yet), and pass `FakeServer.route(...)` as `connect`.
  */
 export class FakeServer {
 	serverId = 'S1';
@@ -118,8 +120,12 @@ export class FakeServer {
 	role: string | undefined = undefined;
 	/** The welcome's term; left out, as a family that never switched its main does, when `undefined`. */
 	term: number | undefined = undefined;
-	/** The welcome's list of subordinates; left out when `undefined`, as a subordinate does. */
-	subordinates: FallbackServer[] | undefined = undefined;
+	/**
+	 * The welcome's list of the family's other servers: a main's
+	 * subordinates, a subordinate's main and other subordinates; left out
+	 * when `undefined`, as an older server does.
+	 */
+	servers: FallbackServer[] | undefined = undefined;
 	/** The app's documents, by canonical key (`path/id.type`). */
 	readonly documents = new Map<string, FakeDocument>();
 	/** The set's tombstones, by canonical key, oldest first. */
@@ -197,7 +203,7 @@ export class FakeServer {
 		return client;
 	};
 
-	/** How a device reaches this server, as a main lists it among its subordinates. */
+	/** How a device reaches this server, as the family's other servers list it in `servers`. */
 	entry(): FallbackServer {
 		return {
 			serverId: this.serverId,
@@ -707,8 +713,8 @@ export class FakeClient implements SyncClient {
 		};
 		if (this.server.role !== undefined) welcome.role = this.server.role;
 		if (this.server.term !== undefined) welcome.term = this.server.term;
-		if (this.server.subordinates) {
-			welcome.subordinates = this.server.subordinates.map((s) => ({ ...s, hosts: [...s.hosts] }));
+		if (this.server.servers) {
+			welcome.servers = this.server.servers.map((s) => ({ ...s, hosts: [...s.hosts] }));
 		}
 		if (this.server.diverged.length > 0) {
 			welcome.diverged = this.server.diverged.map((server) => ({ ...server }));

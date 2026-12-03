@@ -542,8 +542,8 @@ func (a *api) removeMachine(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// pairingRequest is the optional body of POST /api/pairing and POST
-// /api/upstream/invite: the machine the device that pairs joins, absent or
+// pairingRequest is the optional body of POST /api/pairing: the machine the
+// device that pairs joins, absent or
 // "" for a new one.
 type pairingRequest struct {
 	Machine string `json:"machine"`
@@ -562,8 +562,6 @@ func (a *api) issuePairing(w http.ResponseWriter, r *http.Request) {
 	}
 	code, expires, err := a.b.IssuePairing(req.Machine)
 	switch {
-	case errors.Is(err, ErrNotMain):
-		writeError(w, http.StatusConflict, codeNotMain, err.Error())
 	case err != nil:
 		writeError(w, http.StatusInternalServerError, codeInternal, err.Error())
 	default:
@@ -686,30 +684,6 @@ func (a *api) unlinkUpstream(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, codeNotLinked, err.Error())
 	case errors.Is(err, upstream.ErrBusy):
 		writeError(w, http.StatusConflict, codeBusy, err.Error())
-	default:
-		writeError(w, http.StatusInternalServerError, codeInternal, err.Error())
-	}
-}
-
-// inviteUpstream answers with a pairing code of the main, which it issued
-// over the link for a browser on this computer, as POST /api/pairing
-// answers with this server's own.
-func (a *api) inviteUpstream(w http.ResponseWriter, r *http.Request) {
-	var req pairingRequest
-	if !readOptionalJSON(w, r, &req) {
-		return
-	}
-	ctx, cancel := context.WithTimeout(r.Context(), linkTimeout)
-	defer cancel()
-	code, expires, err := a.b.InviteUpstream(ctx, req.Machine)
-	var refused *upstream.RefusedError
-	switch {
-	case err == nil:
-		writePairing(w, code, expires)
-	case errors.Is(err, upstream.ErrNotLinked):
-		writeError(w, http.StatusConflict, codeNotLinked, err.Error())
-	case errors.As(err, &refused):
-		writeJSON(w, http.StatusBadGateway, refusedBody{Error: codeUpstream, Message: err.Error(), Reason: refused.Reason})
 	default:
 		writeError(w, http.StatusInternalServerError, codeInternal, err.Error())
 	}

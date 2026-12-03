@@ -140,8 +140,11 @@ test('the laptop hands the role back to the desk from its Devices', async ({ bro
 		'Desk is the main now; this server syncs through it.',
 		{ timeout: 45_000 },
 	);
-	// Now a subordinate, this server pairs nothing: devices pair with the desk.
-	await expect(page.getByText('This server is linked to the main server Desk')).toBeVisible();
+	// Now a subordinate, this server shows the family's servers only: they are
+	// changed on the desk's page. It still pairs devices itself.
+	await expect(page.getByRole('button', { name: 'Make it the main' })).toHaveCount(0);
+	await expect(page.getByRole('button', { name: 'Delete Desk' })).toHaveCount(0);
+	await expect(page.getByRole('button', { name: 'Pair a device' })).toBeVisible();
 	await expect.poll(() => follows(laptop, desk, 2), { timeout: 20_000 }).toBe(true);
 
 	await expectNoCspViolations(page);

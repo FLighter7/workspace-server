@@ -101,22 +101,22 @@ type Channel interface {
 // Welcome is what a welcome tells the client. Revision is the revision of
 // the app's set, nil for an empty set, and always on a link session. Role is
 // empty when the server named none: a server from before roles. Term is the
-// family's term as the server knows it, 0 when it names none. Subordinates is
-// what a main lists: nil when the welcome carries no list (a subordinate, or a
-// main from before subordinates were handed out, which takes no announce
-// either), and empty but not nil for a main without any. An entry this client
-// cannot read is left out. Diverged lists the servers whose copy of the app
+// family's term as the server knows it, 0 when it names none. Servers are the
+// family's other servers: a main lists its subordinates, a subordinate its
+// main and the other subordinates; nil when the welcome carries no list, and
+// empty but not nil for a family of one. An entry this client cannot read is
+// left out. Diverged lists the servers whose copy of the app
 // diverged from their main's and waits for a device's choice; nil when the
 // welcome names none.
 type Welcome struct {
-	ServerID     string           `json:"serverId"`
-	Name         string           `json:"name"`
-	Revision     *string          `json:"revision"`
-	Hosts        []string         `json:"hosts"`
-	Role         string           `json:"role,omitempty"`
-	Term         int              `json:"term,omitempty"`
-	Subordinates []Server         `json:"subordinates,omitempty"`
-	Diverged     []DivergedServer `json:"diverged,omitempty"`
+	ServerID string           `json:"serverId"`
+	Name     string           `json:"name"`
+	Revision *string          `json:"revision"`
+	Hosts    []string         `json:"hosts"`
+	Role     string           `json:"role,omitempty"`
+	Term     int              `json:"term,omitempty"`
+	Servers  []Server         `json:"servers,omitempty"`
+	Diverged []DivergedServer `json:"diverged,omitempty"`
 }
 
 // DivergedServer is a server whose copy of an app diverged from its main's,
@@ -128,8 +128,8 @@ type DivergedServer struct {
 }
 
 // Server is how a device reaches a server: a pairing code without the
-// secret, as a subordinate announces itself and a main lists its
-// subordinates. Fingerprint is uppercase colon hex.
+// secret, as a subordinate announces itself and every server lists the
+// family's others. Fingerprint is uppercase colon hex.
 type Server struct {
 	ServerID    string   `json:"serverId"`
 	Name        string   `json:"name"`
@@ -819,36 +819,6 @@ func (c *Client) Term(ctx context.Context, term int, self Server, device, token 
 	return a, err
 }
 
-// Invitation is a pairing code of the main, which it issued for a browser on
-// the subordinate's computer, and when it expires.
-type Invitation struct {
-	Code      string
-	ExpiresAt time.Time
-}
-
-// Invite asks the main, over a link session, for a pairing code of its own:
-// the code its page's "Pair a device" shows, for a browser on this server's
-// computer to pair with the main. machine, when not "", is the main's
-// machine (a physical device of the user's) the browser that pairs joins.
-func (c *Client) Invite(ctx context.Context, machine string) (Invitation, error) {
-	var inv Invitation
-	frame := map[string]any{"t": "invite"}
-	if machine != "" {
-		frame["machine"] = machine
-	}
-	err := c.request(ctx, frame, nil, nil, func(in incoming) (bool, error) {
-		code, ok1 := readString(in.frame["code"])
-		at, ok2 := readString(in.frame["expiresAt"])
-		expires, err := time.Parse(time.RFC3339, at)
-		if in.t != "invited" || !ok1 || code == "" || !ok2 || err != nil {
-			return false, protocolError("a malformed invited")
-		}
-		inv = Invitation{Code: code, ExpiresAt: expires}
-		return true, nil
-	})
-	return inv, err
-}
-
 // Diverged tells the main, over a link session, the state of this server's
 // copy of app: since is when it diverged from the main's and began to wait
 // for a device's choice, nil when no divergence of it waits for one. Nothing
@@ -957,8 +927,8 @@ func readWelcome(frame map[string]json.RawMessage) (Welcome, error) {
 	if term, ok := readCount(frame["term"]); ok {
 		w.Term = int(term)
 	}
-	if raw, ok := frame["subordinates"]; ok {
-		w.Subordinates = readServers(raw)
+	if raw, ok := frame["servers"]; ok {
+		w.Servers = readServers(raw)
 	}
 	if raw, ok := frame["diverged"]; ok {
 		list, ok := readDiverged(raw)
@@ -992,7 +962,7 @@ func readDiverged(raw json.RawMessage) ([]DivergedServer, bool) {
 	return out, true
 }
 
-// readServers reads a main's list of subordinates, never nil: an entry this
+// readServers reads a welcome's list of the family's servers, never nil: an entry this
 // client cannot read is left out, and so is a list that is not one.
 func readServers(raw json.RawMessage) []Server {
 	var entries []json.RawMessage

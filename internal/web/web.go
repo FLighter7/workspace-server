@@ -79,9 +79,8 @@ var (
 	// ErrNoPicker: this computer has no window to choose a folder in that
 	// the server can show.
 	ErrNoPicker = errors.New("this computer has no window to choose a folder in that the server can show")
-	// ErrNotMain: a subordinate issues no pairing codes; devices pair with
-	// its main.
-	ErrNotMain = errors.New("this server is linked to a main server, and devices pair with the main")
+	// ErrNotMain: only a main hands its role to a subordinate.
+	ErrNotMain = errors.New("this server is linked to a main server, which hands the role of main on")
 	// ErrFamilyServer: on a subordinate, the family's servers are shown
 	// only; they are renamed and removed on the main's page.
 	ErrFamilyServer = errors.New("the servers of the family are renamed and removed on the main server's page")
@@ -222,8 +221,8 @@ type Backend interface {
 	RemoveMachine(id string) bool
 	// IssuePairing creates a pairing code with a new secret, revoking the
 	// previous one; the device that pairs with it joins machine, or a new
-	// machine for "" or one that is gone by then. A subordinate refuses with
-	// ErrNotMain.
+	// machine for "" or one that is gone by then. A main and a subordinate
+	// issue codes alike: the device joins the family's registry.
 	IssuePairing(machine string) (code string, expires time.Time, err error)
 	// Refusals returns the recent pairings refused for an unknown app,
 	// newest first.
@@ -271,11 +270,6 @@ type Backend interface {
 	// reports whether the main no longer knows this server. Its errors wrap
 	// upstream.ErrNotLinked or ErrBusy, or are internal.
 	UnlinkUpstream(ctx context.Context) (forgotten bool, err error)
-	// InviteUpstream asks the main, over the link, for a pairing code of its
-	// own, for a browser on this computer, which joins the main's machine,
-	// or a new machine for "". Its errors wrap upstream.ErrNotLinked, or are
-	// an *upstream.RefusedError, or are internal.
-	InviteUpstream(ctx context.Context, machine string) (code string, expires time.Time, err error)
 	// PromoteUpstream makes this server, a subordinate, the main of its
 	// family. planned (force false) needs the main reachable and the
 	// documents the same on both, and reports whether the former main
@@ -349,7 +343,6 @@ func newHandler(b Backend, port func() int, ui fs.FS) http.Handler {
 	mux.HandleFunc("GET /api/upstream", a.upstreamStatus)
 	mux.HandleFunc("POST /api/upstream", a.linkUpstream)
 	mux.HandleFunc("DELETE /api/upstream", a.unlinkUpstream)
-	mux.HandleFunc("POST /api/upstream/invite", a.inviteUpstream)
 	mux.HandleFunc("POST /api/upstream/promote", a.promoteUpstream)
 	mux.HandleFunc("POST /api/upstream/hand-over", a.handOver)
 	mux.HandleFunc("POST /api/upstream/resume", a.resumeUpstream)

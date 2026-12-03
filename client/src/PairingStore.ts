@@ -56,9 +56,10 @@ export interface Pairing extends ServerTarget {
 	/** ISO 8601 UTC of the last successful sync. */
 	lastSyncAt: string | null;
 	/**
-	 * The paired server's subordinates, as its last `welcome` listed them:
-	 * the engine syncs with one of them when the paired server is out of
-	 * reach. Absent when there are none.
+	 * The family's other servers, as the last `welcome` from any of them
+	 * listed them (a main lists its subordinates, a subordinate its main and
+	 * the other subordinates): the engine syncs with one of them when the
+	 * paired server is out of reach. Absent when there are none.
 	 */
 	fallbacks?: FallbackServer[];
 	/**

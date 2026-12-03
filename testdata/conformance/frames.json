@@ -2,8 +2,8 @@
 	"about": [
 		"Exchanges. A session is new, authenticated as device \"d1\" of app \"todo\", or a link session (authenticated as the server-kind device \"s1\", with no app). With the backend in the state given, a client call sends the client frame (and clientBody, if any); the server answers with the server frames (and serverBody); the call resolves with result or fails with the error code. push is a changed frame the server sends unasked, with that revision; pushDiverged is a diverged frame and pushResolved a resolved frame the server sends unasked; pushApps is an apps frame and pushDevices a devices frame (with pushRemoved as its removed) the server sends unasked; pushTakeOver is a takeOver frame the server sends unasked; pushPresence is a presence frame (its seen) the server sends unasked to a link session; pushResolve is a resolve frame the server sends unasked to a link session.",
 		"closes: the server closes the channel after its frames. An error frame also carries a message, English text for a developer whose wording is the server's; it is not compared.",
-		"Bodies are UTF-8 text. A body follows the frame that announces it: a put's body is its bytes past its offset, a doc's body the document's bytes past the offset it names. backend keys: welcome, helloError, paired, pairError, head (a revision), list ({revision, docs, removed}: the whole set), listError, doc ({path, id, type, etag, body}: the document the server holds), stale (the revision a stale answer names), getError, began (what a begin returns to), beginError, putError, deleteError, committed ({revision, docs}), conflict ({revision, docs}), commitError, abortError, resolveError, apps, appsError, devices, removed, announceError, invite ({code, expiresAt}), inviteError, term ({term, main}), termError. pageSize, when given, is the most entries the server puts in one list page in that exchange: a server pages by at most 500, and a client counts on no size.",
-		"Results: head and changed resolve with the revision; list with the page ({revision, docs, removed, cursor?}) and get with the document ({path, id, type, etag, bytes, offset, body}), or either with {stale: revision} when the server answers stale; begin with {tx, staged}; put and delete with {path, id, type, received}; commit with {committed: true, revision, docs}, or {committed: false, revision, docs} on a conflict; abort with {tx}; resolve with {server}; diverged with its servers and resolved with its server. A diverged a subordinate sends on its link session is not answered: the call resolves with null once it is sent, and a resolve pushed to a link session is heard as {app, keep, since}. A cursor is opaque: a client sends back the one it got, with the revision of the page that named it. A welcome result holds role, term, subordinates and diverged when the frame carries them. A registry result is the list of devices, or {devices, removed} when the frame carries removed.",
+		"Bodies are UTF-8 text. A body follows the frame that announces it: a put's body is its bytes past its offset, a doc's body the document's bytes past the offset it names. backend keys: welcome, helloError, paired, pairError, head (a revision), list ({revision, docs, removed}: the whole set), listError, doc ({path, id, type, etag, body}: the document the server holds), stale (the revision a stale answer names), getError, began (what a begin returns to), beginError, putError, deleteError, committed ({revision, docs}), conflict ({revision, docs}), commitError, abortError, resolveError, apps, appsError, devices, removed, announceError, term ({term, main}), termError. pageSize, when given, is the most entries the server puts in one list page in that exchange: a server pages by at most 500, and a client counts on no size.",
+		"Results: head and changed resolve with the revision; list with the page ({revision, docs, removed, cursor?}) and get with the document ({path, id, type, etag, bytes, offset, body}), or either with {stale: revision} when the server answers stale; begin with {tx, staged}; put and delete with {path, id, type, received}; commit with {committed: true, revision, docs}, or {committed: false, revision, docs} on a conflict; abort with {tx}; resolve with {server}; diverged with its servers and resolved with its server. A diverged a subordinate sends on its link session is not answered: the call resolves with null once it is sent, and a resolve pushed to a link session is heard as {app, keep, since}. A cursor is opaque: a client sends back the one it got, with the revision of the page that named it. A welcome result holds role, term, servers and diverged when the frame carries them. A registry result is the list of devices, or {devices, removed} when the frame carries removed.",
 		"exchanges are spoken by every client. serverKind holds the exchanges of a server-kind device: a subordinate server linking to its main. The client package does not speak them; the server's Session and its Go client play them.",
 		"tolerated: frames one side accepts although the other side never sends them."
 	],
@@ -115,7 +115,7 @@
 			}
 		},
 		{
-			"name": "hello to a main that lists its subordinates",
+			"name": "hello to a main that lists its subordinates as the servers of the family",
 			"session": "new",
 			"backend": {
 				"welcome": {
@@ -127,7 +127,7 @@
 						"192.168.1.20"
 					],
 					"role": "main",
-					"subordinates": [
+					"servers": [
 						{
 							"serverId": "Lp7tOp0123ab",
 							"name": "Laptop",
@@ -167,7 +167,7 @@
 						"0b7c5a52-6a3e-4d2b-9f1e-7d2c3b4a5f60.local",
 						"192.168.1.20"
 					],
-					"subordinates": [
+					"servers": [
 						{
 							"serverId": "Lp7tOp0123ab",
 							"name": "Laptop",
@@ -191,7 +191,7 @@
 					"192.168.1.20"
 				],
 				"role": "main",
-				"subordinates": [
+				"servers": [
 					{
 						"serverId": "Lp7tOp0123ab",
 						"name": "Laptop",
@@ -207,7 +207,132 @@
 			}
 		},
 		{
-			"name": "hello to a main without subordinates",
+			"name": "hello to a subordinate, which lists its main and the other subordinates as the servers of the family",
+			"session": "new",
+			"backend": {
+				"welcome": {
+					"serverId": "Lp7tOp0123ab",
+					"name": "Laptop",
+					"revision": "e1",
+					"hosts": [
+						"5c1d2e3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f.local",
+						"192.168.1.30"
+					],
+					"role": "subordinate",
+					"servers": [
+						{
+							"serverId": "Ab3dEf6hIj9k",
+							"name": "Desk",
+							"password": "Pq7rS6tU5vW4xY3zA2bC1dE0",
+							"fingerprint": "30:31:32:33:34:35:36:37:38:39:3A:3B:3C:3D:3E:3F:40:41:42:43:44:45:46:47:48:49:4A:4B:4C:4D:4E:4F",
+							"port": 47800,
+							"hosts": [
+								"0b7c5a52-6a3e-4d2b-9f1e-7d2c3b4a5f60.local",
+								"192.168.1.20"
+							]
+						},
+						{
+							"serverId": "Tb1Tb2Tb3Tb4",
+							"name": "Tablet",
+							"password": "Mn8oP7qR6sT5uV4wX3yZ2aB1",
+							"fingerprint": "50:51:52:53:54:55:56:57:58:59:5A:5B:5C:5D:5E:5F:60:61:62:63:64:65:66:67:68:69:6A:6B:6C:6D:6E:6F",
+							"port": 47802,
+							"hosts": [
+								"7d8e9f0a-1b2c-4d3e-8f4a-5b6c7d8e9f0a.local",
+								"192.168.1.40"
+							]
+						}
+					]
+				}
+			},
+			"call": {
+				"method": "hello",
+				"app": "todo",
+				"device": "Dev0123456789ab",
+				"token": "tok-hello"
+			},
+			"client": {
+				"t": "hello",
+				"proto": 1,
+				"app": "todo",
+				"device": "Dev0123456789ab",
+				"token": "tok-hello"
+			},
+			"server": [
+				{
+					"t": "welcome",
+					"proto": 1,
+					"role": "subordinate",
+					"serverId": "Lp7tOp0123ab",
+					"name": "Laptop",
+					"revision": "e1",
+					"hosts": [
+						"5c1d2e3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f.local",
+						"192.168.1.30"
+					],
+					"servers": [
+						{
+							"serverId": "Ab3dEf6hIj9k",
+							"name": "Desk",
+							"password": "Pq7rS6tU5vW4xY3zA2bC1dE0",
+							"fingerprint": "30:31:32:33:34:35:36:37:38:39:3A:3B:3C:3D:3E:3F:40:41:42:43:44:45:46:47:48:49:4A:4B:4C:4D:4E:4F",
+							"port": 47800,
+							"hosts": [
+								"0b7c5a52-6a3e-4d2b-9f1e-7d2c3b4a5f60.local",
+								"192.168.1.20"
+							]
+						},
+						{
+							"serverId": "Tb1Tb2Tb3Tb4",
+							"name": "Tablet",
+							"password": "Mn8oP7qR6sT5uV4wX3yZ2aB1",
+							"fingerprint": "50:51:52:53:54:55:56:57:58:59:5A:5B:5C:5D:5E:5F:60:61:62:63:64:65:66:67:68:69:6A:6B:6C:6D:6E:6F",
+							"port": 47802,
+							"hosts": [
+								"7d8e9f0a-1b2c-4d3e-8f4a-5b6c7d8e9f0a.local",
+								"192.168.1.40"
+							]
+						}
+					]
+				}
+			],
+			"result": {
+				"serverId": "Lp7tOp0123ab",
+				"name": "Laptop",
+				"revision": "e1",
+				"hosts": [
+					"5c1d2e3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f.local",
+					"192.168.1.30"
+				],
+				"role": "subordinate",
+				"servers": [
+					{
+						"serverId": "Ab3dEf6hIj9k",
+						"name": "Desk",
+						"password": "Pq7rS6tU5vW4xY3zA2bC1dE0",
+						"fingerprint": "30:31:32:33:34:35:36:37:38:39:3A:3B:3C:3D:3E:3F:40:41:42:43:44:45:46:47:48:49:4A:4B:4C:4D:4E:4F",
+						"port": 47800,
+						"hosts": [
+							"0b7c5a52-6a3e-4d2b-9f1e-7d2c3b4a5f60.local",
+							"192.168.1.20"
+						]
+					},
+					{
+						"serverId": "Tb1Tb2Tb3Tb4",
+						"name": "Tablet",
+						"password": "Mn8oP7qR6sT5uV4wX3yZ2aB1",
+						"fingerprint": "50:51:52:53:54:55:56:57:58:59:5A:5B:5C:5D:5E:5F:60:61:62:63:64:65:66:67:68:69:6A:6B:6C:6D:6E:6F",
+						"port": 47802,
+						"hosts": [
+							"7d8e9f0a-1b2c-4d3e-8f4a-5b6c7d8e9f0a.local",
+							"192.168.1.40"
+						]
+					}
+				]
+			}
+		},
+		{
+			"name": "hello to a main with no other server in the family",
 			"session": "new",
 			"backend": {
 				"welcome": {
@@ -219,7 +344,7 @@
 						"192.168.1.20"
 					],
 					"role": "main",
-					"subordinates": []
+					"servers": []
 				}
 			},
 			"call": {
@@ -247,7 +372,7 @@
 						"0b7c5a52-6a3e-4d2b-9f1e-7d2c3b4a5f60.local",
 						"192.168.1.20"
 					],
-					"subordinates": []
+					"servers": []
 				}
 			],
 			"result": {
@@ -259,7 +384,7 @@
 					"192.168.1.20"
 				],
 				"role": "main",
-				"subordinates": []
+				"servers": []
 			}
 		},
 		{
@@ -276,7 +401,7 @@
 					],
 					"role": "main",
 					"term": 2,
-					"subordinates": []
+					"servers": []
 				}
 			},
 			"call": {
@@ -305,7 +430,7 @@
 						"5c1d2e3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f.local",
 						"192.168.1.30"
 					],
-					"subordinates": []
+					"servers": []
 				}
 			],
 			"result": {
@@ -318,7 +443,7 @@
 				],
 				"role": "main",
 				"term": 2,
-				"subordinates": []
+				"servers": []
 			}
 		},
 		{
@@ -470,34 +595,6 @@
 			],
 			"closes": true,
 			"error": "badSecret"
-		},
-		{
-			"name": "pair with a subordinate, which leaves pairing to its main",
-			"session": "new",
-			"backend": {
-				"pairError": "notMain"
-			},
-			"call": {
-				"method": "pair",
-				"app": "todo",
-				"secret": "q83vEjRWeJCrze8SNFZ4kA",
-				"name": "Windows Edge"
-			},
-			"client": {
-				"t": "pair",
-				"proto": 1,
-				"app": "todo",
-				"secret": "q83vEjRWeJCrze8SNFZ4kA",
-				"name": "Windows Edge"
-			},
-			"server": [
-				{
-					"t": "error",
-					"code": "notMain"
-				}
-			],
-			"closes": true,
-			"error": "notMain"
 		},
 		{
 			"name": "head before hello",
@@ -2655,141 +2752,6 @@
 			"error": "notAuthenticated"
 		},
 		{
-			"name": "invite, which a main answers with a pairing code of its own",
-			"session": "link",
-			"backend": {
-				"invite": {
-					"code": "wsrv1.eyJ2IjoxLCJpZCI6IkFiM2RFZjZoSWo5ayIsIm4iOiJEZXNrIiwicCI6ImFiY2RlZmdoaWprbG1ub3BxcnN0dXZ3eCIsImYiOiJDaHNzUFU1ZllIR0NrNlMxeHRmby1Rb2JMRDFPWDJCeGdwT2t0Y2JYNlBrIiwibyI6NDc4MDAsImgiOlsiMGI3YzVhNTItNmEzZS00ZDJiLTlmMWUtN2QyYzNiNGE1ZjYwLmxvY2FsIiwiMTkyLjE2OC4xLjIwIiwiMTAuMC4wLjUiXSwicyI6InE4M3ZFalJXZUpDcnplOFNORlo0a0EifQ",
-					"expiresAt": "2026-11-12T10:10:00Z"
-				}
-			},
-			"call": {
-				"method": "invite"
-			},
-			"client": {
-				"t": "invite"
-			},
-			"server": [
-				{
-					"t": "invited",
-					"code": "wsrv1.eyJ2IjoxLCJpZCI6IkFiM2RFZjZoSWo5ayIsIm4iOiJEZXNrIiwicCI6ImFiY2RlZmdoaWprbG1ub3BxcnN0dXZ3eCIsImYiOiJDaHNzUFU1ZllIR0NrNlMxeHRmby1Rb2JMRDFPWDJCeGdwT2t0Y2JYNlBrIiwibyI6NDc4MDAsImgiOlsiMGI3YzVhNTItNmEzZS00ZDJiLTlmMWUtN2QyYzNiNGE1ZjYwLmxvY2FsIiwiMTkyLjE2OC4xLjIwIiwiMTAuMC4wLjUiXSwicyI6InE4M3ZFalJXZUpDcnplOFNORlo0a0EifQ",
-					"expiresAt": "2026-11-12T10:10:00Z"
-				}
-			],
-			"result": {
-				"code": "wsrv1.eyJ2IjoxLCJpZCI6IkFiM2RFZjZoSWo5ayIsIm4iOiJEZXNrIiwicCI6ImFiY2RlZmdoaWprbG1ub3BxcnN0dXZ3eCIsImYiOiJDaHNzUFU1ZllIR0NrNlMxeHRmby1Rb2JMRDFPWDJCeGdwT2t0Y2JYNlBrIiwibyI6NDc4MDAsImgiOlsiMGI3YzVhNTItNmEzZS00ZDJiLTlmMWUtN2QyYzNiNGE1ZjYwLmxvY2FsIiwiMTkyLjE2OC4xLjIwIiwiMTAuMC4wLjUiXSwicyI6InE4M3ZFalJXZUpDcnplOFNORlo0a0EifQ",
-				"expiresAt": "2026-11-12T10:10:00Z"
-			}
-		},
-		{
-			"name": "invite for a machine the user already has, which the device that pairs with the code joins",
-			"session": "link",
-			"backend": {
-				"invite": {
-					"code": "wsrv1.eyJ2IjoxLCJpZCI6IkFiM2RFZjZoSWo5ayIsIm4iOiJEZXNrIiwicCI6ImFiY2RlZmdoaWprbG1ub3BxcnN0dXZ3eCIsImYiOiJDaHNzUFU1ZllIR0NrNlMxeHRmby1Rb2JMRDFPWDJCeGdwT2t0Y2JYNlBrIiwibyI6NDc4MDAsImgiOlsiMGI3YzVhNTItNmEzZS00ZDJiLTlmMWUtN2QyYzNiNGE1ZjYwLmxvY2FsIiwiMTkyLjE2OC4xLjIwIiwiMTAuMC4wLjUiXSwicyI6InE4M3ZFalJXZUpDcnplOFNORlo0a0EifQ",
-					"expiresAt": "2026-11-12T10:10:00Z"
-				}
-			},
-			"call": {
-				"method": "invite",
-				"machine": "Mac0123456789ab"
-			},
-			"client": {
-				"t": "invite",
-				"machine": "Mac0123456789ab"
-			},
-			"server": [
-				{
-					"t": "invited",
-					"code": "wsrv1.eyJ2IjoxLCJpZCI6IkFiM2RFZjZoSWo5ayIsIm4iOiJEZXNrIiwicCI6ImFiY2RlZmdoaWprbG1ub3BxcnN0dXZ3eCIsImYiOiJDaHNzUFU1ZllIR0NrNlMxeHRmby1Rb2JMRDFPWDJCeGdwT2t0Y2JYNlBrIiwibyI6NDc4MDAsImgiOlsiMGI3YzVhNTItNmEzZS00ZDJiLTlmMWUtN2QyYzNiNGE1ZjYwLmxvY2FsIiwiMTkyLjE2OC4xLjIwIiwiMTAuMC4wLjUiXSwicyI6InE4M3ZFalJXZUpDcnplOFNORlo0a0EifQ",
-					"expiresAt": "2026-11-12T10:10:00Z"
-				}
-			],
-			"result": {
-				"code": "wsrv1.eyJ2IjoxLCJpZCI6IkFiM2RFZjZoSWo5ayIsIm4iOiJEZXNrIiwicCI6ImFiY2RlZmdoaWprbG1ub3BxcnN0dXZ3eCIsImYiOiJDaHNzUFU1ZllIR0NrNlMxeHRmby1Rb2JMRDFPWDJCeGdwT2t0Y2JYNlBrIiwibyI6NDc4MDAsImgiOlsiMGI3YzVhNTItNmEzZS00ZDJiLTlmMWUtN2QyYzNiNGE1ZjYwLmxvY2FsIiwiMTkyLjE2OC4xLjIwIiwiMTAuMC4wLjUiXSwicyI6InE4M3ZFalJXZUpDcnplOFNORlo0a0EifQ",
-				"expiresAt": "2026-11-12T10:10:00Z"
-			}
-		},
-		{
-			"name": "invite to a subordinate, which pairs nothing",
-			"session": "link",
-			"backend": {
-				"inviteError": "notMain"
-			},
-			"call": {
-				"method": "invite"
-			},
-			"client": {
-				"t": "invite"
-			},
-			"server": [
-				{
-					"t": "error",
-					"code": "notMain"
-				}
-			],
-			"error": "notMain"
-		},
-		{
-			"name": "invite that the main refuses",
-			"session": "link",
-			"backend": {
-				"inviteError": "protocol"
-			},
-			"call": {
-				"method": "invite"
-			},
-			"client": {
-				"t": "invite"
-			},
-			"server": [
-				{
-					"t": "error",
-					"code": "protocol"
-				}
-			],
-			"closes": true,
-			"error": "protocol"
-		},
-		{
-			"name": "invite on an app session",
-			"session": "authenticated",
-			"backend": {},
-			"call": {
-				"method": "invite",
-				"app": "todo"
-			},
-			"client": {
-				"t": "invite"
-			},
-			"server": [
-				{
-					"t": "error",
-					"code": "protocol"
-				}
-			],
-			"closes": true,
-			"error": "protocol"
-		},
-		{
-			"name": "invite before hello",
-			"session": "new",
-			"backend": {},
-			"call": {
-				"method": "invite"
-			},
-			"client": {
-				"t": "invite"
-			},
-			"server": [
-				{
-					"t": "error",
-					"code": "notAuthenticated"
-				}
-			],
-			"error": "notAuthenticated"
-		},
-		{
 			"name": "pair as a server with a subordinate",
 			"session": "new",
 			"backend": {
@@ -3982,7 +3944,7 @@
 							"0b7c5a52-6a3e-4d2b-9f1e-7d2c3b4a5f60.local",
 							"192.168.1.20"
 						],
-						"subordinates": [
+						"servers": [
 							{
 								"serverId": "Tb1tOp0123ab",
 								"name": "Tablet",
@@ -4017,7 +3979,7 @@
 						"192.168.1.20"
 					],
 					"role": "main",
-					"subordinates": [
+					"servers": [
 						{
 							"serverId": "Lp7tOp0123ab",
 							"name": "Laptop",

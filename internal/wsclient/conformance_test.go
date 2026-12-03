@@ -325,7 +325,6 @@ type call struct {
 	Tx       string          `json:"tx"`
 	Keep     string          `json:"keep"`
 	Since    *string         `json:"since"`
-	Machine  string          `json:"machine"`
 	Seen     []Seen          `json:"seen"`
 }
 
@@ -434,14 +433,11 @@ func start(cl *Client, c *call) (any, error) {
 		return nil, cl.Diverged(ctx, c.App, since)
 	case "presence":
 		return nil, cl.Presence(ctx, c.Seen)
-	case "invite":
-		inv, err := cl.Invite(ctx, c.Machine)
-		return map[string]any{"code": inv.Code, "expiresAt": inv.ExpiresAt.UTC().Format(time.RFC3339)}, err
 	}
 	panic("unknown method " + c.Method)
 }
 
-// welcomeResult is w as the vectors write a welcome: role and subordinates
+// welcomeResult is w as the vectors write a welcome: role and servers
 // only when the frame carried them, an empty list included.
 func welcomeResult(w Welcome) map[string]any {
 	r := map[string]any{"serverId": w.ServerID, "name": w.Name, "revision": w.Revision, "hosts": w.Hosts}
@@ -451,8 +447,8 @@ func welcomeResult(w Welcome) map[string]any {
 	if w.Term != 0 {
 		r["term"] = w.Term
 	}
-	if w.Subordinates != nil {
-		r["subordinates"] = w.Subordinates
+	if w.Servers != nil {
+		r["servers"] = w.Servers
 	}
 	if w.Diverged != nil {
 		r["diverged"] = w.Diverged

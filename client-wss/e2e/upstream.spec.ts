@@ -89,9 +89,7 @@ test('a server links to its main by a pasted code, and shows the link', async ({
 	await expect(fact(page, 'State')).toHaveText('Connected');
 	await expect(fact(page, 'Apps synced')).toHaveText('todo');
 	await expect(fact(page, 'Last sync')).not.toHaveText('Not yet');
-	await expect(section.getByRole('button', { name: "Pair this computer's browser" })).toBeVisible();
 	expect(sub.document('todo')).toEqual({ v: 1 });
-	await expect(sub.api('POST', '/api/pairing')).rejects.toThrow(/409.*notMain/);
 
 	await expectNoCspViolations(page);
 	await page.context().close();
@@ -142,27 +140,28 @@ test("the main's Devices shows the linked server as a server, and the main offer
 	await page.context().close();
 });
 
-test("the linked server pairs this computer's browser through the main", async ({ browser }) => {
-	const { main, sub } = servers();
-	const mainStatus = await main.api<Status>('GET', '/api/status');
-	const page = await openPage(browser, sub.base, '#devices');
+test('the linked server pairs a device itself, with a code of its own', async ({ browser }) => {
+	const { sub } = servers();
+	const subStatus = await sub.api<Status>('GET', '/api/status');
+	const page = await openPage(browser, sub.base, '#devices', {
+		permissions: ['clipboard-read', 'clipboard-write'],
+	});
 
-	await expect(page.getByText('This server is linked to the main server Desk')).toBeVisible();
-	await expect(page.getByRole('button', { name: 'Pair a device' })).toHaveCount(0);
-	const open = page.getByRole('button', { name: "Pair this computer's browser" });
+	const open = page.getByRole('button', { name: 'Pair a device' });
 	await open.click();
-	const dialog = page.getByRole('dialog', { name: "Pair this computer's browser" });
-	await expect(
-		dialog.getByRole('heading', { level: 2, name: "Pair this computer's browser" }),
-	).toBeFocused();
-	await expect(dialog).toContainText('This is a pairing code of the main server, Desk.');
+	const dialog = page.getByRole('dialog', { name: 'Pair a device' });
+	await expect(dialog.getByRole('heading', { level: 2, name: 'Pair a device' })).toBeFocused();
 
 	const qr = dialog.getByRole('img', { name: 'The pairing code as a QR code' });
 	await expect(qr).toBeVisible();
 	expect(await qr.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
 	await expect(dialog.getByText(/Valid for \d+:\d\d/)).toBeVisible();
-	const code = await dialog.getByLabel('The code as text').inputValue();
-	expect(decodeCode(code).id).toBe(mainStatus.serverId);
+	// The code's text is not shown: Copy the code puts it on the clipboard.
+	await dialog.getByRole('button', { name: 'Copy the code' }).click();
+	await expect(dialog.getByRole('button', { name: 'Copied', exact: true })).toBeVisible();
+	const code = await page.evaluate(() => navigator.clipboard.readText());
+	// This server's own code, not the main's: a device pairs with any server of the family.
+	expect(decodeCode(code).id).toBe(subStatus.serverId);
 
 	await dialog.getByRole('button', { name: 'Close' }).click();
 	await expect(dialog).toBeHidden();

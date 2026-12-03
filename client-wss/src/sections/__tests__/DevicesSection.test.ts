@@ -7,7 +7,7 @@ import type { DeviceInfo, UpstreamStatus } from '@/api/types';
 import ConfirmDialog from '@/components/ConfirmDialog.vue';
 import { resetNotices, noticeState } from '@/composables/useNotify';
 import { formatWhen } from '@/composables/useFormat';
-import { invitedCode, ownCode } from '@/composables/usePairingCode';
+import { ownCode } from '@/composables/usePairingCode';
 import { mountPage, settle } from '@/testing/mountPage';
 import DevicesSection from '../DevicesSection.vue';
 
@@ -110,7 +110,6 @@ const labelled = (label: string, within: ParentNode = document): HTMLButtonEleme
 afterEach(() => {
 	vi.useRealTimers();
 	vi.restoreAllMocks();
-	invitedCode.drop();
 	ownCode.drop();
 	resetNotices();
 	document.body.innerHTML = '';
@@ -421,7 +420,6 @@ describe('DevicesSection on a main', () => {
 			'.v-select.v-input--density-comfortable .v-field--variant-outlined',
 		) as HTMLElement;
 		expect(field.querySelector('label')?.textContent?.trim()).toBe('Device group');
-		expect(dialog.textContent).not.toContain('If another app on this device is paired already');
 		const qr = dialog.querySelector('img') as HTMLImageElement;
 		expect(qr.alt).toBe('The pairing code as a QR code');
 		expect(
@@ -518,34 +516,40 @@ describe('DevicesSection on a subordinate', () => {
 		vi.spyOn(serverApi, 'devices').mockResolvedValue([]);
 	});
 
-	it('points to the main instead of issuing codes that would be refused', async () => {
-		const issue = vi.spyOn(serverApi, 'issuePairing');
-		mountPage(Page);
-		await settle();
-		expect(button('Pair')).toBeUndefined();
-		expect(text()).toContain('This server is linked to the main server Desk');
-		expect(button("Pair this computer's browser")).toBeDefined();
-		expect(issue).not.toHaveBeenCalled();
-	});
-
-	it("shows the main's code for this computer's browser", async () => {
-		const invite = vi.spyOn(serverApi, 'invite').mockResolvedValue({
-			code: 'wsrv1.main-code',
+	it("pairs a device itself, as a main does, for one of the family's devices", async () => {
+		const issue = vi.spyOn(serverApi, 'issuePairing').mockImplementation(async (machine = '') => ({
+			code: `wsrv1.laptop-code-${machine}`,
 			expiresAt: new Date(Date.now() + 600_000).toISOString(),
-			qr: 'data:image/png;base64,iVBORw0KGgo=',
-		});
+			qr: `data:image/png;base64,${issue.mock.calls.length}`,
+		}));
+		vi.spyOn(serverApi, 'refusals').mockResolvedValue([]);
 		mountPage(Page);
 		await settle();
-		button("Pair this computer's browser").click();
+		expect(labelled('Pair a device')).toBe(button('Pair'));
+		expect(issue).not.toHaveBeenCalled();
+
+		button('Pair').click();
 		await settle();
-		expect(invite).toHaveBeenCalledTimes(1);
 		const dialog = document.querySelector('[role="dialog"]') as HTMLElement;
-		expect(dialog.textContent).toContain('This is a pairing code of the main server, Desk.');
-		expect(dialog.querySelector('img')?.getAttribute('alt')).toBe('The pairing code as a QR code');
-		expect(dialog.querySelector('textarea')?.value).toBe('wsrv1.main-code');
-		// Its device's field keeps its label, and the hint the Pair a device dialog leaves out.
-		expect(dialog.querySelector('.v-select label')?.textContent?.trim()).toBe('Device');
-		expect(dialog.textContent).toContain('If another app on this device is paired already');
+		expect(dialog.querySelector('h2')?.textContent?.trim()).toBe('Pair a device');
+		expect(issue.mock.calls).toEqual([['']]);
+		expect(dialog.querySelector('img')?.getAttribute('src')).toBe('data:image/png;base64,1');
+
+		// The family's devices, which this server holds as the main does.
+		const field = dialog.querySelector('.v-select .v-field') as HTMLElement;
+		expect(field.querySelector('label')?.textContent?.trim()).toBe('Device group');
+		field.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+		await settle();
+		const items = [...document.querySelectorAll<HTMLElement>('.v-list-item')];
+		expect(items.map((item) => item.textContent?.trim())).toEqual([
+			'A new device',
+			"Alex's phone",
+			'Desk',
+		]);
+		items.find((item) => item.textContent?.trim() === 'Desk')?.click();
+		await settle();
+		expect(issue.mock.calls).toEqual([[''], ['Machine000000002']]);
+		expect(dialog.querySelector('img')?.getAttribute('src')).toBe('data:image/png;base64,2');
 	});
 
 	it("shows the family's devices, and the other servers with no way to change them", async () => {
@@ -561,17 +565,22 @@ describe('DevicesSection on a subordinate', () => {
 		expect(button('Details', card)).toBeDefined();
 	});
 
-	it('says that only a reachable main issues a code', async () => {
-		vi.spyOn(serverApi, 'invite').mockRejectedValue(
-			new ApiError('upstream', 'away', 'unreachable'),
+	it("says that the family's servers are changed on the main's page when it refuses", async () => {
+		// The link not read: shown as a main, with Delete on the servers.
+		vi.spyOn(serverApi, 'upstream').mockRejectedValue(new ApiError('network', ''));
+		vi.spyOn(serverApi, 'devices').mockResolvedValue([laptop]);
+		vi.spyOn(serverApi, 'removeDevice').mockRejectedValue(
+			new ApiError('notMain', 'a server of the family is removed on the main'),
 		);
 		mountPage(Page);
 		await settle();
-		button("Pair this computer's browser").click();
+		labelled('Delete Laptop').click();
+		await settle();
+		button('Delete', document.querySelector('[role="dialog"]') as HTMLElement).click();
 		await settle();
 		expect(text()).toContain(
-			'The main server cannot be reached now, and only it issues pairing codes.',
+			"The servers of the family are renamed and deleted on the main server's page.",
 		);
-		expect(document.querySelector('[role="dialog"] img')).toBeNull();
+		expect(headings('h3')).toEqual(['Laptop']);
 	});
 });

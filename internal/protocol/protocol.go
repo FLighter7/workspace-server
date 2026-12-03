@@ -92,19 +92,21 @@ func (e *Error) Error() string { return e.Code + ": " + e.Message }
 // session. Role is RoleMain or RoleSubordinate; an empty Role is left out of
 // the frame. Term is the family's term as this server knows it (see
 // docs/protocol.md, "Switching the main"); 0 is left out of the frame.
-// Subordinates is what a main lists: nil leaves the field out of the frame
-// (a subordinate), and an empty, non-nil list sends [] (a main without any).
+// Servers are the other servers of the family that serve its devices too:
+// a main lists its subordinates, a subordinate its main and the other
+// subordinates; nil leaves the field out of the frame, and an empty,
+// non-nil list sends [] (a family of one).
 // Diverged lists the servers whose divergence on the app waits for a
 // device's choice; empty leaves the field out.
 type Welcome struct {
-	ServerID     string
-	Name         string
-	Revision     *string
-	Hosts        []string
-	Role         string
-	Term         int
-	Subordinates []ServerInfo
-	Diverged     []DivergedServer
+	ServerID string
+	Name     string
+	Revision *string
+	Hosts    []string
+	Role     string
+	Term     int
+	Servers  []ServerInfo
+	Diverged []DivergedServer
 }
 
 // Key names a document as the frames carry it: its folder ("" for the app's
@@ -339,12 +341,6 @@ type Backend interface {
 	// only for a link session; an error with CodeProtocol closes the
 	// session.
 	Term(s *Session, term int, server ServerInfo, device, token string) (TermAnswer, *Error)
-	// Invite issues a pairing code of this server for a subordinate, which
-	// shows it for a browser on its own computer: the code this server's own
-	// page issues, with a new secret. The session calls it only for a link
-	// session; an error with CodeProtocol closes the session, any other is
-	// answered and the session stays open.
-	Invite(s *Session, machine string) (code string, expires time.Time, err *Error)
 
 	// The documents, for app sessions only. An error with CodeProtocol
 	// closes the session; any other is answered, and the session stays

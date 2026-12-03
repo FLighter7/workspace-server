@@ -21,10 +21,10 @@ export interface PairingCode extends ServerTarget {
 }
 
 /**
- * Another server that serves this device's pairing: a subordinate of the
- * main it paired with, which the main lists in its `welcome`. The device
- * reaches it with the same device id and token, so it is a pairing code
- * without the secret.
+ * Another server that serves this device's pairing: a server of the family
+ * of the one it paired with (a main's subordinate, a subordinate's main or
+ * sibling), as a `welcome` lists it. The device reaches it with the same
+ * device id and token, so it is a pairing code without the secret.
  */
 export interface FallbackServer extends ServerTarget {
 	serverId: string;
@@ -36,7 +36,7 @@ const FINGERPRINT_HEX = /^([0-9A-F]{2}:){31}[0-9A-F]{2}$/;
 const HOST = /^[A-Za-z0-9.:-]{1,253}$/;
 
 /**
- * Reads one server of a main's list, or of a stored pairing; `null` for one
+ * Reads one server of a welcome's list, or of a stored pairing; `null` for one
  * this device could not build a connection to, which is then left out.
  */
 export function readFallbackServer(value: unknown): FallbackServer | null {

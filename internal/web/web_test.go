@@ -70,7 +70,7 @@ type fakeBackend struct {
 	linkErr   error
 	linkCodes []string
 	pairErr   error    // IssuePairing fails with it
-	pairedFor []string // the machine of each IssuePairing and InviteUpstream
+	pairedFor []string // the machine of each IssuePairing
 
 	machines  []MachineInfo
 	moved     map[string]string // device id -> machine, per MoveDevice
@@ -81,8 +81,6 @@ type fakeBackend struct {
 	unlinks   int
 	unlinkErr error
 	forgotten bool
-	invites   int
-	inviteErr error
 
 	promotes    []bool // force, per call
 	promoteErr  error
@@ -156,23 +154,6 @@ func (f *fakeBackend) ResumeUpstream(app string) error {
 	f.upstream.Stopped = slices.DeleteFunc(f.upstream.Stopped, func(id string) bool { return id == app })
 	f.upstream.Apps = append(f.upstream.Apps, app)
 	return nil
-}
-
-func (f *fakeBackend) InviteUpstream(ctx context.Context, machine string) (string, time.Time, error) {
-	f.invites++
-	f.pairedFor = append(f.pairedFor, machine)
-	if _, ok := ctx.Deadline(); !ok {
-		return "", time.Time{}, errors.New("no deadline")
-	}
-	if f.inviteErr != nil {
-		return "", time.Time{}, f.inviteErr
-	}
-	code := pairing.EncodeCode(pairing.Code{
-		V: 1, ID: "MainServer01", N: "Desk", P: "abcdefghijklmnopqrstuvwx",
-		F: "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8", O: 47801,
-		H: []string{"192.168.1.10"}, S: "c2VjcmV0c2VjcmV0c2VjcmV0",
-	})
-	return code, testNow.Add(10 * time.Minute), nil
 }
 
 func (f *fakeBackend) LinkUpstream(ctx context.Context, code string) error {
@@ -555,7 +536,6 @@ func TestGuardMutatingNeedsHeader(t *testing.T) {
 		{http.MethodPut, "/api/config", `{"dataDir":"/x"}`},
 		{http.MethodPost, "/api/upstream", `{"code":"wsrv1.x"}`},
 		{http.MethodDelete, "/api/upstream", ""},
-		{http.MethodPost, "/api/upstream/invite", ""},
 		{http.MethodPost, "/api/upstream/resume", `{"app":"todo"}`},
 	} {
 		r := request(tc.method, tc.path, tc.body)
@@ -565,7 +545,7 @@ func TestGuardMutatingNeedsHeader(t *testing.T) {
 			t.Errorf("%s %s without the header: status %d, want 403", tc.method, tc.path, w.Code)
 		}
 	}
-	if len(f.configCalls)+len(f.added)+len(f.deleted)+len(f.removed)+len(f.calls)+len(f.dataDirs)+len(f.linkCodes)+f.unlinks+f.invites+len(f.resumed)+len(f.quotas)+len(f.opened)+len(f.moved) != 0 || f.issued != 1 {
+	if len(f.configCalls)+len(f.added)+len(f.deleted)+len(f.removed)+len(f.calls)+len(f.dataDirs)+len(f.linkCodes)+f.unlinks+len(f.resumed)+len(f.quotas)+len(f.opened)+len(f.moved) != 0 || f.issued != 1 {
 		t.Errorf("refused requests reached the backend: %+v", f)
 	}
 }
@@ -1220,15 +1200,14 @@ func TestRenameServer(t *testing.T) {
 	wantStatus(t, serve(h, request(http.MethodDelete, "/api/devices/D1", "")), http.StatusNoContent)
 }
 
-// A pairing code, of this server or of the main, is issued for the machine
-// the body names, or for a new one when there is no body.
+// A pairing code is issued for the machine the body names, or for a new one
+// when there is no body.
 func TestPairingForAMachine(t *testing.T) {
 	f := newFake()
 	h := newTestHandler(f)
 	wantStatus(t, serve(h, request(http.MethodPost, "/api/pairing", "")), http.StatusOK)
 	wantStatus(t, serve(h, request(http.MethodPost, "/api/pairing", `{"machine":"M1"}`)), http.StatusOK)
-	wantStatus(t, serve(h, request(http.MethodPost, "/api/upstream/invite", `{"machine":"M2"}`)), http.StatusOK)
-	if want := []string{"", "M1", "M2"}; !reflect.DeepEqual(f.pairedFor, want) {
+	if want := []string{"", "M1"}; !reflect.DeepEqual(f.pairedFor, want) {
 		t.Errorf("codes issued for %q, want %q", f.pairedFor, want)
 	}
 	wantError(t, serve(h, request(http.MethodPost, "/api/pairing", `{"machine":1}`)), http.StatusBadRequest, "invalid")
@@ -1592,10 +1571,8 @@ func TestLinkUpstream(t *testing.T) {
 	wantError(t, serve(h, request(http.MethodPost, "/api/upstream", `{"secret":"x"}`)), http.StatusBadRequest, "invalid")
 }
 
-// DELETE /api/upstream unlinks and says whether the main forgot this server;
-// POST /api/upstream/invite answers with the main's code as /api/pairing
-// answers with this server's own. Both have a deadline.
-func TestUnlinkAndInvite(t *testing.T) {
+// DELETE /api/upstream unlinks and says whether the main forgot this server.
+func TestUnlink(t *testing.T) {
 	f := newFake()
 	h := newTestHandler(f)
 
@@ -1618,32 +1595,6 @@ func TestUnlinkAndInvite(t *testing.T) {
 		wantError(t, serve(h, request(http.MethodDelete, "/api/upstream", "")), tc.status, tc.code)
 	}
 
-	w = serve(h, request(http.MethodPost, "/api/upstream/invite", ""))
-	wantStatus(t, w, http.StatusOK)
-	var inv struct {
-		Code      string    `json:"code"`
-		ExpiresAt time.Time `json:"expiresAt"`
-		QR        string    `json:"qr"`
-	}
-	if err := json.Unmarshal(w.Body.Bytes(), &inv); err != nil {
-		t.Fatal(err)
-	}
-	if c, err := pairing.DecodeCode(inv.Code); err != nil || c.ID != "MainServer01" {
-		t.Errorf("the invited code %q (%v), want the main's", inv.Code, err)
-	}
-	if !inv.ExpiresAt.Equal(testNow.Add(10*time.Minute)) || !strings.HasPrefix(inv.QR, "data:image/png;base64,") {
-		t.Errorf("the invitation %+v, want its expiry and a QR code", inv)
-	}
-
-	f.inviteErr = upstream.ErrNotLinked
-	wantError(t, serve(h, request(http.MethodPost, "/api/upstream/invite", "")), http.StatusConflict, "notLinked")
-	f.inviteErr = &upstream.RefusedError{Reason: upstream.ReasonUnreachable, Err: errors.New("away")}
-	w = serve(h, request(http.MethodPost, "/api/upstream/invite", ""))
-	wantError(t, w, http.StatusBadGateway, "upstream")
-	var body struct{ Reason string }
-	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil || body.Reason != "unreachable" {
-		t.Errorf("refusal %s, want reason unreachable", w.Body.String())
-	}
 }
 
 // Switching the main from the page: "Make this server the main", planned or
@@ -1756,12 +1707,4 @@ func TestResumeUpstream(t *testing.T) {
 	if len(f.resumed) != calls {
 		t.Errorf("invalid bodies reached the backend: %v", f.resumed[calls:])
 	}
-}
-
-// A subordinate issues no pairing codes of its own: they would fail with
-// notMain.
-func TestPairingOnASubordinate(t *testing.T) {
-	f := newFake()
-	f.pairErr = ErrNotMain
-	wantError(t, serve(newTestHandler(f), request(http.MethodPost, "/api/pairing", "")), http.StatusConflict, "notMain")
 }

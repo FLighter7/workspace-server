@@ -134,8 +134,6 @@ export const serverApi = {
 	/** Answers once the pairing with the main is done, which can take a while. */
 	link: (code: string) => request<UpstreamStatus>('POST', '/api/upstream', { code }),
 	unlink: () => request<Unlinked>('DELETE', '/api/upstream'),
-	/** A pairing code of the main, which it issues over the link. */
-	invite: (machine = '') => request<Pairing>('POST', '/api/upstream/invite', { machine }),
 	/** Makes this server, a subordinate, the main: planned, or forced while the main is away. */
 	promote: (force: boolean) => request<Promoted>('POST', '/api/upstream/promote', { force }),
 	/** Asks the subordinate serverId to take the role of main over. */

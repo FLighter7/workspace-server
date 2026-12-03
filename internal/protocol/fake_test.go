@@ -344,11 +344,6 @@ type fakeBackend struct {
 	termErr    *Error
 	terms      []termCall
 
-	inviteCode    string
-	inviteExpires time.Time
-	inviteErr     *Error
-	inviteMachine string // what the last invite asked for
-
 	divergedErr *Error
 	divergeds   []divergedCall
 	presences   [][]PresenceEntry
@@ -578,14 +573,6 @@ func (b *fakeBackend) Term(s *Session, term int, server ServerInfo, device, toke
 	b.calls = append(b.calls, "term")
 	b.terms = append(b.terms, termCall{term, server, device, token})
 	return b.termAnswer, b.termErr
-}
-
-func (b *fakeBackend) Invite(s *Session, machine string) (string, time.Time, *Error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	b.calls = append(b.calls, "invite")
-	b.inviteMachine = machine
-	return b.inviteCode, b.inviteExpires, b.inviteErr
 }
 
 // divergedCall is one call of Diverged.

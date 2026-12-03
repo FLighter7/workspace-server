@@ -154,9 +154,9 @@ The PC runs the main server, and a laptop can run a second one that keeps a copy
 
 Linking deletes nothing by itself. If both servers already hold an app's data and it differs, the two copies have diverged: see "When the two copies differ" below. The laptop also takes each app's quota from the main, now and whenever it changes there. A server that other servers are linked to cannot be linked to another main itself.
 
-### Pairing the laptop's browser
+### Pairing on the laptop
 
-Devices pair only with the main, the laptop's own browser too. On the laptop's page, press **Pair this computer's browser** (under Devices, or under Server → Upstream server). The laptop asks the main for a pairing code and shows it as a QR code and as text with a Copy button; paste it into the app's sync settings in the browser. If another app in it is paired already, choose the laptop under **Device** (**Device group** on the main's page). This needs the main to be reachable. As with any new code, the one on the main's page stops working.
+A device pairs with either server, once, and the other knows it too. On the laptop's page, open **Devices** and press **Pair**, as on the main's page: the code is the laptop's own, and works even while the main is out of reach. A device paired on the laptop syncs with the laptop at first; once the two servers have met, the main knows it too, and the device then syncs with the main whenever it can reach it, without pairing again. The laptop's own browser pairs the same way.
 
 ### At home and away
 

@@ -106,10 +106,6 @@
 				<p v-else-if="!upstream.connected" :class="$style.note">{{ t('connectingText') }}</p>
 
 				<div :class="[s.actions, 'mt-4']">
-					<!-- A halted link reaches no main, and only the main issues codes. -->
-					<VBtn v-if="!upstream.halted" color="primary" variant="flat" @click="inviteOpen = true">
-						{{ t('inviteButton') }}
-					</VBtn>
 					<VBtn :loading="promoting" @click="promote">{{ t('promoteButton') }}</VBtn>
 					<VBtn @click="unlink">{{ t('unlinkButton') }}</VBtn>
 				</div>
@@ -117,8 +113,6 @@
 		</VCard>
 
 		<StatusLine :message="message" />
-
-		<InviteDialog v-model="inviteOpen" :main="upstream.name ?? ''" />
 	</section>
 </template>
 
@@ -136,19 +130,16 @@ import { haltedKey, resumeError, upstreamError } from '@/composables/upstream';
 import { ask } from '@/composables/useConfirm';
 import { useFormat } from '@/composables/useFormat';
 import { notify } from '@/composables/useNotify';
-import { invitedCode } from '@/composables/usePairingCode';
 import { rescueFocus } from '@/composables/useReturnFocus';
 import type { MessageKey } from '@/i18n';
 import s from '@/styles/section.module.scss';
-import InviteDialog from './InviteDialog.vue';
 
 /**
  * The link to this server's main, while it is a subordinate: the link's
  * state, resuming an app the write guard stopped, the apps that wait for a
- * device's choice or that the quota holds, pairing this computer's browser
- * through the main, making this server the main, and unlinking. The section
- * polls the link; making this server the main or unlinking ends it, and the
- * panel goes with it.
+ * device's choice or that the quota holds, making this server the main, and
+ * unlinking. The section polls the link; making this server the main or
+ * unlinking ends it, and the panel goes with it.
  */
 const props = defineProps<{
 	/** Reads the link again; the panel goes when it has ended. */
@@ -163,7 +154,6 @@ const message = ref<Message | null>(null);
 const promoting = ref(false);
 /** The app whose Resume is in flight. */
 const resuming = ref<string | null>(null);
-const inviteOpen = ref(false);
 const heading = useTemplateRef<HTMLElement>('heading');
 
 const stopped = computed(() => upstream.value.stopped ?? []);
@@ -264,8 +254,6 @@ async function switchTo(force: boolean): Promise<'done' | 'unreachable' | 'faile
 	} finally {
 		promoting.value = false;
 	}
-	// A code of the old main means nothing here any more.
-	invitedCode.drop();
 	await ended();
 	return 'done';
 }
@@ -280,8 +268,6 @@ async function unlink(): Promise<void> {
 		message.value = upstreamError(error);
 		return;
 	}
-	// A code of the old main means nothing here any more.
-	invitedCode.drop();
 	await ended();
 }
 

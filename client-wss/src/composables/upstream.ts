@@ -11,13 +11,13 @@ const REASON_KEYS: Record<string, MessageKey> = {
 	connectTimeout: 'linkUnreachable',
 	closed: 'linkUnreachable',
 	unreachable: 'linkUnreachable',
-	// A main from before server-kind pairing, or before invite.
+	// A main from before server-kind pairing.
 	unknownApp: 'linkTooOld',
 	protocol: 'linkTooOld',
 	badToken: 'haltedRemoved',
 };
 
-/** The page API's own refusals of linking, unlinking, invite and resuming. */
+/** The page API's own refusals of linking, unlinking, switching the main and resuming. */
 const CODE_KEYS: Record<string, MessageKey> = {
 	invalid: 'linkInvalidCode',
 	exists: 'linkExists',
@@ -31,19 +31,13 @@ const CODE_KEYS: Record<string, MessageKey> = {
 };
 
 /**
- * An error of linking, unlinking or invite as a message: the page's text for
- * the main's reason or the API's code, then the server's detail. overrides
- * replaces the text of a reason where the action needs its own words.
+ * An error of linking, unlinking or switching the main as a message: the
+ * page's text for the main's reason or the API's code, then the server's
+ * detail.
  */
-export function upstreamError(
-	error: unknown,
-	overrides: Partial<Record<string, MessageKey>> = {},
-): Message {
+export function upstreamError(error: unknown): Message {
 	if (error instanceof ApiError) {
-		const key =
-			error.code === 'upstream'
-				? (overrides[error.reason] ?? REASON_KEYS[error.reason])
-				: CODE_KEYS[error.code];
+		const key = error.code === 'upstream' ? REASON_KEYS[error.reason] : CODE_KEYS[error.code];
 		if (key) return { key, detail: error.message, error: true };
 	}
 

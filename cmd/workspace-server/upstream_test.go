@@ -125,11 +125,6 @@ func TestTwoServersLinkPullAndPush(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), linkWait)
 	defer cancel()
-	// The subordinate pairs nothing, so its page issues no code that would
-	// fail with notMain.
-	if code, resp := sub.send(t, http.MethodPost, "/api/pairing", ""); code != http.StatusConflict || !strings.Contains(resp, `"notMain"`) {
-		t.Errorf("POST /api/pairing on the subordinate = %d %s, want 409 notMain", code, resp)
-	}
 
 	// A device pairs with the main, whose welcome lists the subordinate as
 	// it announced itself (connected means announced).
@@ -141,10 +136,10 @@ func TestTwoServersLinkPullAndPush(t *testing.T) {
 		t.Fatalf("pair with the main: %v", err)
 	}
 	subStatus := sub.status(t)
-	if len(w.Subordinates) != 1 {
-		t.Fatalf("the main's welcome lists %+v, want the subordinate", w.Subordinates)
+	if len(w.Servers) != 1 {
+		t.Fatalf("the main's welcome lists %+v, want the subordinate", w.Servers)
 	}
-	si := w.Subordinates[0]
+	si := w.Servers[0]
 	if si.ServerID != subStatus.ServerID || si.Name != subStatus.Name || si.Port != su || si.Hosts[0] != subStatus.MDNSName {
 		t.Errorf("the subordinate is listed as %+v; its status is %+v", si, subStatus)
 	}
@@ -215,12 +210,12 @@ func TestTwoServersLinkPullAndPush(t *testing.T) {
 	})
 }
 
-// Through the subordinate's page: a pairing code of the main for a browser
-// on its computer (invite), which pairs a device with the main; the main's
-// page shows the subordinate as a server and refuses to link while it has
-// one; unlinking makes the subordinate a main again, the main forgets it,
-// and the data stays.
-func TestTwoServersInviteAndUnlink(t *testing.T) {
+// Through the subordinate's page: a pairing code of its own, with which a
+// device pairs there, lists the main, and is admitted by the main; the
+// main's page shows the subordinate as a server and refuses to link while
+// it has one; unlinking makes the subordinate a main again, the main forgets
+// it, and the data stays.
+func TestTwoServersPairAndUnlink(t *testing.T) {
 	mainDir, subDir := t.TempDir(), t.TempDir()
 	mu, mp := freePorts(t)
 	su := freeUDPPort(t, mu, mp)
@@ -228,9 +223,6 @@ func TestTwoServersInviteAndUnlink(t *testing.T) {
 	main := startServer(t, mainDir, mu, mp)
 	sub := startServer(t, subDir, su, sp)
 
-	if code, resp := sub.send(t, http.MethodPost, "/api/upstream/invite", ""); code != http.StatusConflict || !strings.Contains(resp, `"notLinked"`) {
-		t.Errorf("invite before linking = %d %s, want 409 notLinked", code, resp)
-	}
 	c := main.pairingCode(t)
 	c.H = []string{"127.0.0.1"}
 	body, _ := json.Marshal(map[string]string{"code": pairing.EncodeCode(c)})
@@ -260,30 +252,33 @@ func TestTwoServersInviteAndUnlink(t *testing.T) {
 		t.Errorf("linking the main = %d %s, want 409 hasSubordinates", code, resp)
 	}
 
-	// invite: the main's code, which pairs a device with the main.
-	code, resp := sub.send(t, http.MethodPost, "/api/upstream/invite", "")
+	// The subordinate's own code, with which a device pairs there.
+	code, resp := sub.send(t, http.MethodPost, "/api/pairing", "")
 	if code != http.StatusOK {
-		t.Fatalf("POST /api/upstream/invite = %d %s\n%s", code, resp, sub.logs)
+		t.Fatalf("POST /api/pairing on the subordinate = %d %s\n%s", code, resp, sub.logs)
 	}
-	var inv struct{ Code, QR string }
-	if err := json.Unmarshal([]byte(resp), &inv); err != nil || !strings.HasPrefix(inv.QR, "data:image/png;base64,") {
-		t.Fatalf("the invitation %s", resp)
+	var issued struct{ Code, QR string }
+	if err := json.Unmarshal([]byte(resp), &issued); err != nil || !strings.HasPrefix(issued.QR, "data:image/png;base64,") {
+		t.Fatalf("the code %s", resp)
 	}
-	ic, err := pairing.DecodeCode(inv.Code)
-	if err != nil || ic.ID != c.ID {
-		t.Fatalf("the invited code %q (%v), want the main's", inv.Code, err)
+	ic, err := pairing.DecodeCode(issued.Code)
+	if err != nil || ic.ID != subStatus.ServerID {
+		t.Fatalf("the code %q (%v), want the subordinate's", issued.Code, err)
 	}
 	ic.H = []string{"127.0.0.1"}
 	ctx, cancel := context.WithTimeout(context.Background(), linkWait)
 	defer cancel()
 	browser, w, err := pairWith(ctx, ic)
 	if err != nil {
-		t.Fatalf("pair with the invited code: %v", err)
+		t.Fatalf("pair on the subordinate: %v", err)
 	}
-	if len(w.Subordinates) != 1 || w.Subordinates[0].ServerID != subStatus.ServerID {
-		t.Errorf("the main's welcome lists %+v, want the subordinate", w.Subordinates)
+	if len(w.Servers) != 1 || w.Servers[0].ServerID != c.ID {
+		t.Errorf("the subordinate's welcome lists %+v, want the main", w.Servers)
 	}
-	waitUntil(t, "the subordinate to admit the browser", func() bool { return sub.upstream(t).Devices == 1 })
+	waitUntil(t, "the main to admit the browser", func() bool {
+		_, devs := main.send(t, http.MethodGet, "/api/devices", "")
+		return strings.Contains(devs, browser.Device)
+	})
 
 	// Unlinking: the main is told, the link and its file go, and the data
 	// stays.

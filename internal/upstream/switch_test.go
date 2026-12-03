@@ -155,7 +155,7 @@ func TestPlannedSwitch(t *testing.T) {
 	waitFor(t, "the write to reach the desk and the tablet", func() bool {
 		return desk.etag("todo") == v2 && tablet.etag("todo") == v2
 	})
-	if w := desk.connect("todo", phone, phoneToken).welcome; w.Role != RoleSubordinate || w.Term != 1 || w.Subordinates != nil {
+	if w := desk.connect("todo", phone, phoneToken).welcome; w.Role != RoleSubordinate || w.Term != 1 {
 		t.Errorf("the desk's welcome %+v, want a subordinate at term 1", w)
 	}
 }

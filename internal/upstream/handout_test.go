@@ -19,8 +19,9 @@ import (
 // after a restart.
 
 // The subordinate announces itself at every link session, and again when
-// how devices reach it changes; the main lists it in every welcome, and a
-// subordinate's own welcome lists nothing. A subordinate pairs nothing.
+// how devices reach it changes; the main lists it in every welcome, and the
+// subordinate's own welcome lists its main. A subordinate links no server:
+// a server-kind pairing there is notMain.
 func TestAnnounceAndWelcomeList(t *testing.T) {
 	main := startNode(t, "Desk")
 	sub := startNode(t, "Laptop")
@@ -28,23 +29,23 @@ func TestAnnounceAndWelcomeList(t *testing.T) {
 	waitFor(t, "the link", func() bool { return sub.link.Status().Connected })
 
 	phone := main.device("todo")
-	if got, want := phone.welcome.Subordinates, []wsclient.Server{sub.self()}; !reflect.DeepEqual(got, want) {
+	if got, want := phone.welcome.Servers, []wsclient.Server{sub.self()}; !reflect.DeepEqual(got, want) {
 		t.Errorf("the main's welcome lists %+v, want %+v", got, want)
 	}
 	if phone.welcome.Role != RoleMain {
 		t.Errorf("the main's role %q", phone.welcome.Role)
 	}
 	tab := sub.device("todo")
-	if tab.welcome.Subordinates != nil || tab.welcome.Role != RoleSubordinate {
-		t.Errorf("the subordinate's welcome %+v, want role subordinate and no list", tab.welcome)
+	if want := []wsclient.Server{main.self()}; !reflect.DeepEqual(tab.welcome.Servers, want) || tab.welcome.Role != RoleSubordinate {
+		t.Errorf("the subordinate's welcome %+v, want role subordinate and its main, %+v", tab.welcome, want)
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), testDeadline)
 	defer cancel()
 	secret, _ := sub.secrets.Issue()
 	cl := sub.dial(ctx, "todo").cl
-	if _, _, err := cl.Pair(ctx, "", secret, "Phone"); !wsclient.HasCode(err, "notMain") {
-		t.Errorf("pair on the subordinate: %v, want notMain", err)
+	if _, _, err := cl.Pair(ctx, "server", secret, "Tablet"); !wsclient.HasCode(err, "notMain") {
+		t.Errorf("a server-kind pair on the subordinate: %v, want notMain", err)
 	}
 	if !sub.secrets.Check(secret) {
 		t.Error("the refused pairing used the secret up")
@@ -57,8 +58,8 @@ func TestAnnounceAndWelcomeList(t *testing.T) {
 		list := main.devices.Subordinates()
 		return len(list) == 1 && list[0].Name == "Laptop 2" && list[0].Port == 47999
 	})
-	if phone := main.device("todo"); len(phone.welcome.Subordinates) != 1 || phone.welcome.Subordinates[0].Port != 47999 {
-		t.Errorf("the main's welcome after the change lists %+v", phone.welcome.Subordinates)
+	if phone := main.device("todo"); len(phone.welcome.Servers) != 1 || phone.welcome.Servers[0].Port != 47999 {
+		t.Errorf("the main's welcome after the change lists %+v", phone.welcome.Servers)
 	}
 
 	for _, d := range main.devices.List() {
@@ -66,8 +67,8 @@ func TestAnnounceAndWelcomeList(t *testing.T) {
 			main.hub.RemoveDevice(d.ID)
 		}
 	}
-	if phone := main.device("todo"); phone.welcome.Subordinates == nil || len(phone.welcome.Subordinates) != 0 {
-		t.Errorf("after the subordinate's removal the main lists %+v, want []", phone.welcome.Subordinates)
+	if phone := main.device("todo"); phone.welcome.Servers == nil || len(phone.welcome.Servers) != 0 {
+		t.Errorf("after the subordinate's removal the main lists %+v, want []", phone.welcome.Servers)
 	}
 }
 

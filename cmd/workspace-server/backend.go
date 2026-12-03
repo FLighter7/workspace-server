@@ -416,13 +416,6 @@ func (s *server) ResumeUpstream(app string) error {
 	return s.link.Resume(app)
 }
 
-// InviteUpstream asks the main, over the link, for a pairing code of its own
-// for a browser on this computer.
-func (s *server) InviteUpstream(ctx context.Context, machine string) (string, time.Time, error) {
-	inv, err := s.link.Invite(ctx, machine)
-	return inv.Code, inv.ExpiresAt, err
-}
-
 // Devices lists the family's devices with their presence across the family:
 // connected to any server of it, through which others while not this one,
 // and when any last saw each.
@@ -549,13 +542,10 @@ func (s *server) RemoveMachine(id string) bool {
 	return found
 }
 
-// IssuePairing issues a pairing code with a new secret. A subordinate issues
-// none: it answers pair with notMain, so its code would only fail. Its page
-// asks the main for one instead (InviteUpstream).
+// IssuePairing issues a pairing code with a new secret, on a main and on a
+// subordinate alike: the device that pairs joins the family's registry,
+// which reaches every server of the family.
 func (s *server) IssuePairing(machine string) (string, time.Time, error) {
-	if s.link.Role() == upstream.RoleSubordinate {
-		return "", time.Time{}, web.ErrNotMain
-	}
 	secret, expires := s.secrets.IssueFor(machine)
 	s.mu.Lock()
 	code := pairing.Code{
