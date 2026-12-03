@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"io"
 	"os"
@@ -9,6 +10,8 @@ import (
 	"testing"
 
 	"github.com/FLighter7/workspace-server/internal/apps"
+	"github.com/FLighter7/workspace-server/internal/folderpick"
+	"github.com/FLighter7/workspace-server/internal/web"
 )
 
 // The Apps tab's facts: each app's folder under the apps root, none while
@@ -142,5 +145,66 @@ func TestOpenFolderOpensTheAppsFolder(t *testing.T) {
 	s.openFolder = func(string) error { return errors.New("no file manager") }
 	if err := s.OpenFolder("todo"); err == nil {
 		t.Error("a failing opener reported success")
+	}
+}
+
+// PickFolder shows one folder window at a time, opens it at the folder the
+// page gave or else the data folder, and tells a system without one; the
+// Status says whether there is one.
+func TestPickFolderOneAtATime(t *testing.T) {
+	s, dir := newTestServer(t, io.Discard)
+	type call struct{ title, start string }
+	var calls []call
+	entered, release := make(chan struct{}), make(chan struct{})
+	s.pickFolder = func(ctx context.Context, title, start string) (string, error) {
+		calls = append(calls, call{title, start})
+		if title == "wait" {
+			close(entered)
+			<-release
+		}
+		return filepath.Join(dir, "chosen"), nil
+	}
+
+	given := filepath.Join(dir, "elsewhere")
+	if got, err := s.PickFolder(context.Background(), "Choose", given); err != nil || got != filepath.Join(dir, "chosen") {
+		t.Fatalf("PickFolder = %q, %v", got, err)
+	}
+	if _, err := s.PickFolder(context.Background(), "Choose", "relative"); err != nil {
+		t.Fatal(err)
+	}
+	want := []call{{"Choose", given}, {"Choose", filepath.Join(dir, "WSS-Data")}}
+	if !slices.Equal(calls, want) {
+		t.Errorf("calls = %v, want %v", calls, want)
+	}
+
+	done := make(chan error)
+	go func() {
+		_, err := s.PickFolder(context.Background(), "wait", "")
+		done <- err
+	}()
+	<-entered
+	if _, err := s.PickFolder(context.Background(), "second", ""); !errors.Is(err, web.ErrPickerOpen) {
+		t.Errorf("a second window while one is open: %v, want ErrPickerOpen", err)
+	}
+	close(release)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.PickFolder(context.Background(), "again", ""); err != nil {
+		t.Errorf("a window after the first closed: %v", err)
+	}
+
+	s.pickFolder = func(context.Context, string, string) (string, error) { return "", folderpick.ErrUnsupported }
+	if _, err := s.PickFolder(context.Background(), "x", ""); !errors.Is(err, web.ErrNoPicker) {
+		t.Errorf("no window on this system: %v, want ErrNoPicker", err)
+	}
+
+	s.folderPicker = func() bool { return false }
+	if s.Status().FolderPicker {
+		t.Error("Status says there is a folder window where there is none")
+	}
+	s.folderPicker = func() bool { return true }
+	if !s.Status().FolderPicker {
+		t.Error("Status says there is no folder window where there is one")
 	}
 }

@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { defineComponent, h } from 'vue';
-import { serverApi } from '@/api/client';
+import { ApiError, serverApi } from '@/api/client';
 import type { DataDirCheck, DataDirVerdict, Status } from '@/api/types';
 import ConfirmDialog from '@/components/ConfirmDialog.vue';
 import NotificationCenter from '@/components/NotificationCenter.vue';
@@ -31,6 +31,7 @@ const status: Status = {
 	lastError: '',
 	role: 'main',
 	term: 0,
+	folderPicker: true,
 };
 
 let readStatus: ReturnType<typeof vi.spyOn>;
@@ -257,6 +258,85 @@ describe('ServerSection: changing the data folder', () => {
 
 		expect(dialog().textContent).toContain('Move the data?');
 		expect(setDataDir).not.toHaveBeenCalled();
+	});
+});
+
+describe('ServerSection: choosing the data folder in the system window', () => {
+	const field = (): HTMLInputElement => dialog().querySelector('input') as HTMLInputElement;
+
+	it('puts the folder chosen in the field, opening the window at what the field holds', async () => {
+		const pickFolder = vi.spyOn(serverApi, 'pickFolder').mockResolvedValue({ path: 'D:\\data' });
+		const checkDataDir = vi.spyOn(serverApi, 'checkDataDir').mockResolvedValue(check('create'));
+		vi.spyOn(serverApi, 'setDataDir').mockResolvedValue(null);
+		mountPage(Page);
+		await settle();
+		await press('Change the data folder');
+		await press('Browse…', dialog());
+
+		expect(pickFolder).toHaveBeenCalledWith(
+			'Choose the data folder',
+			'C:\\ws\\WSS-Data',
+			expect.any(AbortSignal),
+		);
+		expect(field().value).toBe('D:\\data');
+		expect(document.activeElement).toBe(field());
+		// Chosen is not saved: Save goes the usual way, through the check.
+		expect(checkDataDir).not.toHaveBeenCalled();
+		dialog().querySelector('form')?.dispatchEvent(new Event('submit'));
+		await settle();
+		expect(checkDataDir).toHaveBeenCalledWith('D:\\data');
+	});
+
+	it('keeps the field when the window closes without a choice', async () => {
+		vi.spyOn(serverApi, 'pickFolder').mockResolvedValue({ path: null });
+		mountPage(Page);
+		await settle();
+		await press('Change the data folder');
+		await press('Browse…', dialog());
+		expect(field().value).toBe('C:\\ws\\WSS-Data');
+	});
+
+	it('closes the window with the dialog', async () => {
+		let signal: AbortSignal | undefined;
+		vi.spyOn(serverApi, 'pickFolder').mockImplementation((_title, _start, given) => {
+			signal = given;
+			return new Promise(() => {});
+		});
+		mountPage(Page);
+		await settle();
+		await press('Change the data folder');
+		await press('Browse…', dialog());
+		expect(button('Save', dialog()).disabled).toBe(true);
+		expect(signal?.aborted).toBe(false);
+
+		await press('Cancel', dialog());
+		expect(signal?.aborted).toBe(true);
+	});
+
+	it('says that the window is open already', async () => {
+		vi.spyOn(serverApi, 'pickFolder').mockRejectedValue(
+			new ApiError('pickerOpen', 'the window to choose a folder in is open already'),
+		);
+		mountPage(Page);
+		await settle();
+		await press('Change the data folder');
+		await press('Browse…', dialog());
+		expect(dialog().textContent).toContain('The window to choose a folder in is open already');
+	});
+
+	it('offers no window where the server cannot show one', async () => {
+		readStatus.mockResolvedValue({ ...status, folderPicker: false });
+		mountPage(Page);
+		await settle();
+		await press('Change the data folder');
+		expect(button('Browse…', dialog())).toBeUndefined();
+	});
+
+	it('offers it beside the data folder alone', async () => {
+		mountPage(Page);
+		await settle();
+		await press('Change the server name');
+		expect(button('Browse…', dialog())).toBeUndefined();
 	});
 });
 

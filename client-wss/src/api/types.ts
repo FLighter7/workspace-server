@@ -24,6 +24,8 @@ export interface Status {
 	role: Role;
 	/** The family's term: it goes up by one every time a subordinate becomes the main. */
 	term: number;
+	/** The server can show the system's window to choose a folder in, on this computer. */
+	folderPicker: boolean;
 }
 
 export type Role = 'main' | 'subordinate';

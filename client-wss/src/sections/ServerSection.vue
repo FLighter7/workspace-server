@@ -282,6 +282,12 @@ function edit(which: 'name' | 'udp' | 'http' | 'dataDir'): void {
 			value: st.dataDir,
 			rules: [rules.required],
 			save: changeDataDir,
+			// The server shows the window: a page never learns the path of a folder chosen in
+			// the browser.
+			pick: st.folderPicker
+				? async (start, signal) =>
+						(await serverApi.pickFolder(t('dataDirPickTitle'), start, signal)).path
+				: undefined,
 		}),
 	};
 	field.value = fields[which]();

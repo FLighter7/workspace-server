@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -26,6 +27,7 @@ import (
 	"github.com/FLighter7/workspace-server/internal/config"
 	"github.com/FLighter7/workspace-server/internal/datadir"
 	"github.com/FLighter7/workspace-server/internal/devices"
+	"github.com/FLighter7/workspace-server/internal/folderpick"
 	"github.com/FLighter7/workspace-server/internal/hub"
 	"github.com/FLighter7/workspace-server/internal/identity"
 	"github.com/FLighter7/workspace-server/internal/mdns"
@@ -562,6 +564,12 @@ type server struct {
 	// openFolder shows a folder in the system's file manager
 	// (autostart.OpenFolder); tests replace it.
 	openFolder func(path string) error
+	// pickFolder shows the system's window to choose a folder in
+	// (folderpick.Pick), and folderPicker says whether there is one
+	// (folderpick.Available); tests replace both.
+	pickFolder   func(ctx context.Context, title, start string) (string, error)
+	folderPicker func() bool
+	picking      atomic.Bool // the window to choose a folder in is open
 
 	mu          sync.Mutex
 	cfg         config.Config // in effect: fileCfg with the flags' ports
@@ -579,12 +587,14 @@ var _ web.Backend = (*server)(nil)
 func newServer(opts serverOptions, logger *log.Logger) (*server, error) {
 	dir := opts.Dir
 	s := &server{
-		cfgPath:    filepath.Join(dir, configFile),
-		logger:     logger,
-		pageLog:    log.New(logger.Writer(), "web: ", logger.Flags()|log.Lmsgprefix),
-		lanAddrs:   netaddr.LANIPv4,
-		lanIfaces:  netaddr.LANInterfaces,
-		openFolder: autostart.OpenFolder,
+		cfgPath:      filepath.Join(dir, configFile),
+		logger:       logger,
+		pageLog:      log.New(logger.Writer(), "web: ", logger.Flags()|log.Lmsgprefix),
+		lanAddrs:     netaddr.LANIPv4,
+		lanIfaces:    netaddr.LANInterfaces,
+		openFolder:   autostart.OpenFolder,
+		pickFolder:   folderpick.Pick,
+		folderPicker: folderpick.Available,
 	}
 
 	id, err := identity.LoadOrCreate(filepath.Join(dir, identityFile))

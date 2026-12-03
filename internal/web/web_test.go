@@ -96,6 +96,11 @@ type fakeBackend struct {
 	quotaErr error
 	opened   []string // the apps whose folder was opened, per call
 	openErr  error
+
+	picks    []string // "<title>|<start>", per PickFolder
+	picked   string   // the folder PickFolder returns
+	pickErr  error
+	pickWait bool // PickFolder waits for its context to end
 }
 
 func (f *fakeBackend) record(call string) {
@@ -277,6 +282,15 @@ func (f *fakeBackend) SetQuota(id string, quota int64) error {
 		return nil
 	}
 	return fmt.Errorf("%w: %q", apps.ErrNotFound, id)
+}
+
+func (f *fakeBackend) PickFolder(ctx context.Context, title, start string) (string, error) {
+	f.picks = append(f.picks, title+"|"+start)
+	if f.pickWait {
+		<-ctx.Done()
+		return "", ctx.Err()
+	}
+	return f.picked, f.pickErr
 }
 
 func (f *fakeBackend) OpenFolder(id string) error {
@@ -521,6 +535,7 @@ func TestGuardMutatingNeedsHeader(t *testing.T) {
 		{http.MethodDelete, "/api/apps/todo", `{"confirm":"todo"}`},
 		{http.MethodPut, "/api/apps/todo", `{"quota":2097152}`},
 		{http.MethodPost, "/api/apps/todo/open", ""},
+		{http.MethodPost, "/api/data-dir/pick", `{"title":"x"}`},
 		{http.MethodDelete, "/api/devices/Q2xhdWRlUm9ja3Mx", ""},
 		{http.MethodPost, "/api/devices/Q2xhdWRlUm9ja3Mx/move", `{"machine":""}`},
 		{http.MethodPut, "/api/machines/M1", `{"name":"x"}`},
@@ -983,6 +998,71 @@ func TestOpenAppFolder(t *testing.T) {
 	wantError(t, open("/api/apps/todo/open"), http.StatusInternalServerError, "internal")
 }
 
+// POST /api/data-dir/pick shows the folder window with the page's title,
+// cut to titleRunes, and answers the folder chosen, or null without a
+// choice; a window open already is 409, none on this system 501.
+func TestPickFolder(t *testing.T) {
+	f := newFake()
+	h := newTestHandler(f)
+	pick := func(body string) *httptest.ResponseRecorder {
+		return serve(h, request(http.MethodPost, "/api/data-dir/pick", body))
+	}
+	path := func(w *httptest.ResponseRecorder) *string {
+		t.Helper()
+		wantStatus(t, w, http.StatusOK)
+		var got struct{ Path *string }
+		if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+			t.Fatalf("body %q: %v", w.Body.String(), err)
+		}
+		return got.Path
+	}
+
+	f.picked = `D:\Data`
+	if got := path(pick(`{"title":"Choose the data folder","start":"C:\\ws"}`)); got == nil || *got != `D:\Data` {
+		t.Errorf("path = %v, want D:\\Data", got)
+	}
+	f.picked = ""
+	if got := path(pick(`{"title":"Choose"}`)); got != nil {
+		t.Errorf("path = %q without a choice, want null", *got)
+	}
+	long := strings.Repeat("я", titleRunes+5)
+	path(pick(`{"title":"` + long + `"}`))
+	want := []string{`Choose the data folder|C:\ws`, "Choose|", strings.Repeat("я", titleRunes) + "|"}
+	if !slices.Equal(f.picks, want) {
+		t.Errorf("picks = %q, want %q", f.picks, want)
+	}
+
+	wantError(t, pick(`{"title":1}`), http.StatusBadRequest, "invalid")
+	wantError(t, pick(`{"folder":"x"}`), http.StatusBadRequest, "invalid")
+	f.pickErr = ErrPickerOpen
+	wantError(t, pick(`{}`), http.StatusConflict, "pickerOpen")
+	f.pickErr = ErrNoPicker
+	wantError(t, pick(`{}`), http.StatusNotImplemented, "unsupported")
+	f.pickErr = errors.New("choose a folder: show the window: Access is denied.")
+	wantError(t, pick(`{}`), http.StatusInternalServerError, "internal")
+}
+
+// A page that gives up on the folder window ends the backend's wait, which
+// closes the window, and gets no answer.
+func TestPickFolderGivenUp(t *testing.T) {
+	f := newFake()
+	f.pickWait = true
+	h := newTestHandler(f)
+	ctx, cancel := context.WithCancel(context.Background())
+	r := request(http.MethodPost, "/api/data-dir/pick", `{"title":"x"}`).WithContext(ctx)
+	done := make(chan *httptest.ResponseRecorder)
+	go func() { done <- serve(h, r) }()
+	cancel()
+	select {
+	case w := <-done:
+		if w.Body.Len() != 0 {
+			t.Errorf("answered %d %q to a page that is gone", w.Code, w.Body.String())
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the request did not end with its context")
+	}
+}
+
 func TestConfig(t *testing.T) {
 	f := newFake()
 	h := newTestHandler(f)
@@ -1166,7 +1246,7 @@ func TestJSONShape(t *testing.T) {
 	}
 
 	for path, want := range map[string][]string{
-		"/api/status":   {"addresses", "dataDir", "dataFree", "httpPort", "lastError", "listening", "mainServer", "mdnsName", "mdnsRunning", "name", "program", "role", "serverDir", "serverId", "term", "udpPort"},
+		"/api/status":   {"addresses", "dataDir", "dataFree", "folderPicker", "httpPort", "lastError", "listening", "mainServer", "mdnsName", "mdnsRunning", "name", "program", "role", "serverDir", "serverId", "term", "udpPort"},
 		"/api/upstream": {"apps", "connected", "halted", "linked", "subordinates", "term"},
 	} {
 		if got := keysOf(t, getObject(path)); !reflect.DeepEqual(got, want) {

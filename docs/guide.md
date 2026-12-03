@@ -247,7 +247,7 @@ WSS-Data/apps/<id>/.wss/            the server's own records for the app, not th
 ```
 
 - **Leave `WSS-Data` as it is.** Do not change, move, rename or delete it or anything in it, or the apps' data can be lost; its `README.txt` says the same. To move the data, change the data folder on the page.
-- **Choosing the data folder:** on the web page, under Server, press Change beside Data folder, type or paste the path of a folder and press Save.
+- **Choosing the data folder:** on the web page, under Server, press Change beside Data folder, type or paste the path of a folder, or press **Browse…** (Выбрать…) to choose it in the system's window, and press Save.
   - The server makes a `WSS-Data` folder inside the folder you choose. If you choose a `WSS-Data` folder itself, it is used as it is, with no second `WSS-Data` inside it.
   - The page shows the path of the `WSS-Data` folder.
   - A folder that does not exist yet is created.

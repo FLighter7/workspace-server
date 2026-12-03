@@ -15,6 +15,12 @@ export interface SettingField {
 	numeric?: boolean;
 	rules: ((value: string) => true | string)[];
 	/**
+	 * Chooses the value in the system's window instead of typing it, starting
+	 * from the value in the field: a folder. Resolves to null when the window was
+	 * closed without a choice; aborting signal closes the window.
+	 */
+	pick?: (start: string, signal: AbortSignal) => Promise<string | null>;
+	/**
 	 * Saves a changed value, saying in the dialog what it came to meanwhile.
 	 * Resolves to true when the dialog may close; the dialog stays busy until it
 	 * resolves, and shows what it throws.

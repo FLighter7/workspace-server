@@ -26,6 +26,7 @@ const ERROR_KEYS: Record<string, MessageKey> = {
 	dataExists: 'errDataExists',
 	changed: 'errDataChanged',
 	busy: 'errBusy',
+	pickerOpen: 'errPickerOpen',
 	notMain: 'errNotMain',
 	followsMain: 'errFollowsMain',
 };

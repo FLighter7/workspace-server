@@ -55,6 +55,7 @@ const status: Status = {
 	lastError: '',
 	role: 'main',
 	term: 0,
+	folderPicker: false,
 };
 
 const asMain: UpstreamStatus = {

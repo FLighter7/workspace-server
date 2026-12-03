@@ -111,6 +111,46 @@ test('the Server page: the card, the settings and the danger zone, light, dark a
 	}
 });
 
+test('the data folder is chosen in the system window, which a stand-in answers', async ({
+	browser,
+}) => {
+	const page = await openPage(browser, '#server');
+	// Stand-ins answer in place of the server, which would open a window, and which
+	// on a system without one would offer none.
+	await page.route('**/api/status', async (route) => {
+		const response = await route.fetch();
+		await route.fulfill({ response, json: { ...(await response.json()), folderPicker: true } });
+	});
+	const chosen = join(SCRATCH, 'chosen');
+	const asked: unknown[] = [];
+	await page.route('**/api/data-dir/pick', async (route) => {
+		const request = route.request();
+		expect(request.method()).toBe('POST');
+		expect(request.headers()['x-workspace-server']).toBe('1');
+		asked.push(request.postDataJSON());
+		await route.fulfill({ json: { path: chosen } });
+	});
+	await page.reload();
+
+	await page.getByRole('button', { name: 'Change the data folder' }).click();
+	const dialog = page.getByRole('dialog', { name: 'Change the data folder' });
+	const field = dialog.getByRole('textbox', { name: 'Data folder' });
+	await expect(field).toBeFocused();
+	const before = await field.inputValue();
+	const shots = join(SCRATCH, 'reports', 'server-page');
+	mkdirSync(shots, { recursive: true });
+	await page.screenshot({ path: join(shots, 'data-dir-dialog.png') });
+
+	await dialog.getByRole('button', { name: 'Browse…' }).click();
+	await expect(field).toHaveValue(chosen);
+	await expect(field).toBeFocused();
+	expect(asked).toEqual([{ title: 'Choose the data folder', start: before }]);
+
+	await dialog.getByRole('button', { name: 'Cancel' }).click();
+	await expect(dialog).toBeHidden();
+	await expectNoCspViolations(page);
+});
+
 test('an app is added and deleted', async ({ browser }) => {
 	const page = await openPage(browser, '#apps');
 

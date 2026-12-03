@@ -36,11 +36,17 @@ export const MARKER_HEADER = 'X-Workspace-Server';
 /**
  * Sends a request to the page's API. 201 and 204 resolve to null; any other
  * success to the parsed JSON. A failure rejects with ApiError: the server's
- * code and English message, or "network" when the server cannot be reached.
+ * code and English message, or "network" when the server cannot be reached,
+ * or "aborted" when signal gave the request up.
  */
-export async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+export async function request<T>(
+	method: string,
+	path: string,
+	body?: unknown,
+	signal?: AbortSignal,
+): Promise<T> {
 	const headers: Record<string, string> = { [MARKER_HEADER]: '1' };
-	const init: RequestInit = { method, headers, cache: 'no-store' };
+	const init: RequestInit = { method, headers, cache: 'no-store', signal };
 	if (body !== undefined) {
 		headers['Content-Type'] = 'application/json';
 		init.body = JSON.stringify(body);
@@ -50,7 +56,7 @@ export async function request<T>(method: string, path: string, body?: unknown): 
 	try {
 		response = await fetch(path, init);
 	} catch {
-		throw new ApiError('network', '');
+		throw new ApiError(signal?.aborted ? 'aborted' : 'network', '');
 	}
 
 	if (response.status === 201 || response.status === 204) return null as T;
@@ -84,6 +90,13 @@ export const serverApi = {
 	/** Null: path is the current folder. Otherwise the server restarts. */
 	setDataDir: (dataDir: string, verdict: DataDirVerdict) =>
 		request<{ restarting: boolean } | null>('PUT', '/api/config', { dataDir, verdict }),
+	/**
+	 * Shows the system's window to choose a folder in, titled title and open at
+	 * start, on the computer the server runs on, and resolves once it is closed:
+	 * the folder chosen, or null without a choice. Aborting signal closes it.
+	 */
+	pickFolder: (title: string, start: string, signal?: AbortSignal) =>
+		request<{ path: string | null }>('POST', '/api/data-dir/pick', { title, start }, signal),
 	stop: () => request<unknown>('POST', '/api/server/stop', { removeAutostart: true }),
 	reset: () => request<unknown>('DELETE', '/api/data'),
 	deleteServer: () => request<unknown>('DELETE', '/api/server'),

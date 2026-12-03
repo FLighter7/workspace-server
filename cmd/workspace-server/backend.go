@@ -12,6 +12,7 @@ import (
 
 	"github.com/FLighter7/workspace-server/internal/apps"
 	"github.com/FLighter7/workspace-server/internal/devices"
+	"github.com/FLighter7/workspace-server/internal/folderpick"
 	"github.com/FLighter7/workspace-server/internal/fsutil"
 	"github.com/FLighter7/workspace-server/internal/hub"
 	"github.com/FLighter7/workspace-server/internal/pairing"
@@ -24,6 +25,7 @@ import (
 
 func (s *server) Status() web.Status {
 	program, _ := binaryPath()
+	picker := s.folderPicker()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var dataFree *int64
@@ -31,22 +33,23 @@ func (s *server) Status() web.Status {
 		dataFree = &free
 	}
 	return web.Status{
-		Name:        s.cfg.Name,
-		ServerID:    s.id.ServerID,
-		MDNSName:    s.id.MDNSName,
-		MDNSRunning: s.mdnsRunning,
-		Listening:   s.listening,
-		Addresses:   addrStrings(s.addrs),
-		UDPPort:     s.cfg.UDPPort,
-		HTTPPort:    s.cfg.HTTPPort,
-		Program:     program,
-		ServerDir:   s.serverDir,
-		DataDir:     s.dataWSS,
-		DataFree:    dataFree,
-		MainServer:  isMainServer(s.serverDir),
-		LastError:   s.lastErr,
-		Role:        s.link.Role(),
-		Term:        s.link.Term(),
+		Name:         s.cfg.Name,
+		ServerID:     s.id.ServerID,
+		MDNSName:     s.id.MDNSName,
+		MDNSRunning:  s.mdnsRunning,
+		Listening:    s.listening,
+		Addresses:    addrStrings(s.addrs),
+		UDPPort:      s.cfg.UDPPort,
+		HTTPPort:     s.cfg.HTTPPort,
+		Program:      program,
+		ServerDir:    s.serverDir,
+		DataDir:      s.dataWSS,
+		DataFree:     dataFree,
+		MainServer:   isMainServer(s.serverDir),
+		LastError:    s.lastErr,
+		Role:         s.link.Role(),
+		Term:         s.link.Term(),
+		FolderPicker: picker,
 	}
 }
 
@@ -281,6 +284,27 @@ func (s *server) OpenFolder(id string) error {
 		return fmt.Errorf("%w: %q", apps.ErrNotFound, id)
 	}
 	return s.openFolder(dir)
+}
+
+// PickFolder shows the system's window to choose a folder in, one at a
+// time: a second window would only open over the first, whose answer the
+// page that asked for it still waits for. A start that is not an absolute
+// path opens the data folder.
+func (s *server) PickFolder(ctx context.Context, title, start string) (string, error) {
+	if !s.picking.CompareAndSwap(false, true) {
+		return "", web.ErrPickerOpen
+	}
+	defer s.picking.Store(false)
+	if !filepath.IsAbs(start) {
+		s.mu.Lock()
+		start = s.dataWSS
+		s.mu.Unlock()
+	}
+	path, err := s.pickFolder(ctx, title, start)
+	if errors.Is(err, folderpick.ErrUnsupported) {
+		return "", web.ErrNoPicker
+	}
+	return path, err
 }
 
 func (s *server) AddApp(a apps.App) error {

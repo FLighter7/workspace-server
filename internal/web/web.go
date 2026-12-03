@@ -43,6 +43,9 @@ type Status struct {
 	LastError   string   `json:"lastError"`  // why the last reset or data move failed; "" when none did
 	Role        string   `json:"role"`       // "main", or "subordinate" while linked to an upstream server
 	Term        int      `json:"term"`       // the family's term (see docs/architecture.md, "Switching the main")
+	// FolderPicker: the server can show the system's window to choose a
+	// folder in (PickFolder), on this computer.
+	FolderPicker bool `json:"folderPicker"`
 }
 
 // DataDirCheck is what changing the data folder to Path would do. Verdict is
@@ -71,6 +74,11 @@ var (
 	ErrDataInvalid = errors.New("the folder cannot be used")
 	// ErrBusy: the server is already changing its data folder or stopping.
 	ErrBusy = errors.New("the server is already being changed or stopped")
+	// ErrPickerOpen: the window to choose a folder in is open already.
+	ErrPickerOpen = errors.New("the window to choose a folder in is open already")
+	// ErrNoPicker: this computer has no window to choose a folder in that
+	// the server can show.
+	ErrNoPicker = errors.New("this computer has no window to choose a folder in that the server can show")
 	// ErrNotMain: a subordinate issues no pairing codes; devices pair with
 	// its main.
 	ErrNotMain = errors.New("this server is linked to a main server, and devices pair with the main")
@@ -236,6 +244,13 @@ type Backend interface {
 	// see. Its errors wrap ErrDataConflict, ErrDataChanged, ErrDataInvalid
 	// or ErrBusy, or are internal.
 	SetDataDir(path, verdict string) (restart bool, err error)
+	// PickFolder shows the system's window to choose a folder in, on this
+	// computer, titled title and open at start (or the nearest folder above
+	// it that exists; the data folder when start is not an absolute path),
+	// and waits for it. It returns the folder chosen, or "" when the window
+	// was closed without a choice; cancelling ctx closes the window. Its
+	// errors wrap ErrPickerOpen or ErrNoPicker, or ctx's, or are internal.
+	PickFolder(ctx context.Context, title, start string) (string, error)
 	// Restart restarts the server to apply what SetDataDir recorded.
 	Restart()
 
@@ -324,6 +339,7 @@ func newHandler(b Backend, port func() int, ui fs.FS) http.Handler {
 	mux.HandleFunc("DELETE /api/server", a.deleteServer)
 	mux.HandleFunc("DELETE /api/data", a.resetData)
 	mux.HandleFunc("GET /api/data-dir", a.checkDataDir)
+	mux.HandleFunc("POST /api/data-dir/pick", a.pickFolder)
 	mux.HandleFunc("GET /api/upstream", a.upstreamStatus)
 	mux.HandleFunc("POST /api/upstream", a.linkUpstream)
 	mux.HandleFunc("DELETE /api/upstream", a.unlinkUpstream)

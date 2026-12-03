@@ -31,6 +31,8 @@ const (
 	codeDataExists      = "dataExists"
 	codeChanged         = "changed"
 	codeBusy            = "busy"
+	codePickerOpen      = "pickerOpen"
+	codeUnsupported     = "unsupported"
 	// codeUpstream: the upstream server refused the link or could not be
 	// reached; the answer's reason says why.
 	codeUpstream = "upstream"
@@ -67,6 +69,7 @@ const (
 	maxBodyBytes = 64 << 10 // the largest request body read
 	qrPixels     = 512      // the side of the pairing QR code
 	displayRunes = 64       // refused app ids and device names are cut to this
+	titleRunes   = 200      // the folder window's title is cut to this
 )
 
 type api struct {
@@ -222,6 +225,52 @@ func (a *api) deleteServer(w http.ResponseWriter, r *http.Request) {
 
 func (a *api) resetData(w http.ResponseWriter, r *http.Request) {
 	answerThen(w, map[string]bool{"restarting": true}, a.b.Reset)
+}
+
+// pickRequest is what the folder window shows: its title, in the page's
+// language, and the folder it opens at.
+type pickRequest struct {
+	Title string `json:"title"`
+	Start string `json:"start"`
+}
+
+// pickFolder shows the system's window to choose a folder in, on the
+// computer the server runs on, which is the one the page is open on, and
+// answers once it is closed: the folder chosen, or null without a choice.
+// The request waits as long as the window is open; the page giving up on
+// it closes the window.
+func (a *api) pickFolder(w http.ResponseWriter, r *http.Request) {
+	var req pickRequest
+	if !readJSON(w, r, &req) {
+		return
+	}
+	path, err := a.b.PickFolder(r.Context(), cut(req.Title, titleRunes), req.Start)
+	switch {
+	case err == nil && path == "":
+		writeJSON(w, http.StatusOK, struct {
+			Path *string `json:"path"`
+		}{})
+	case err == nil:
+		writeJSON(w, http.StatusOK, struct {
+			Path string `json:"path"`
+		}{path})
+	case r.Context().Err() != nil:
+		// The page is gone, and nobody reads an answer.
+	case errors.Is(err, ErrPickerOpen):
+		writeError(w, http.StatusConflict, codePickerOpen, err.Error())
+	case errors.Is(err, ErrNoPicker):
+		writeError(w, http.StatusNotImplemented, codeUnsupported, err.Error())
+	default:
+		writeError(w, http.StatusInternalServerError, codeInternal, err.Error())
+	}
+}
+
+// cut cuts s to n runes.
+func cut(s string, n int) string {
+	if utf8.RuneCountInString(s) <= n {
+		return s
+	}
+	return string([]rune(s)[:n])
 }
 
 func (a *api) checkDataDir(w http.ResponseWriter, r *http.Request) {
