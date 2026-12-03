@@ -137,7 +137,10 @@ describe('ServerSection: the settings', () => {
 		expect(text()).toContain('Home — shown on devices');
 		expect(text()).toContain('47800 · after a change, every device pairs again');
 		expect(text()).toContain('47801');
-		expect(text()).toContain('C:\\ws\\WSS-Data · 10 GB free');
+		// The free space on a line of its own, under the path.
+		const lines = [...document.querySelectorAll('p')].map((p) => p.textContent?.trim());
+		expect(lines).toContain('C:\\ws\\WSS-Data');
+		expect(lines).toContain('10 GB free');
 		expect(text()).toContain('None: this server is a main, and devices pair with it.');
 	});
 

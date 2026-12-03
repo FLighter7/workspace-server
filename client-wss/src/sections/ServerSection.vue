@@ -101,9 +101,10 @@
 							<p>{{ t('dataDirLabel') }}</p>
 							<p class="text-body-medium text-medium-emphasis">
 								<code>{{ status.dataDir }}</code>
-								<template v-if="status.dataFree !== null">
-									· {{ t('dataFreeRow', { size: format.bytes(status.dataFree) }) }}
-								</template>
+							</p>
+							<!-- Always a line of its own: a long path wraps, and the space would land anywhere. -->
+							<p v-if="status.dataFree !== null" class="text-body-medium text-medium-emphasis">
+								{{ t('dataFreeRow', { size: format.bytes(status.dataFree) }) }}
 							</p>
 						</div>
 						<VBtn :class="$style.change" :aria-label="t('changeDataDir')" @click="edit('dataDir')">
