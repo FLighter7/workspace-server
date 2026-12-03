@@ -104,14 +104,13 @@ On the first start the server creates its folder and an entry for the `todo` app
 `http://localhost:47800/` opens only on this computer; other devices cannot reach it. It starts in the browser's language (English, Russian or Polish) and the system's light or dark theme; the two buttons at the top right change them, and the browser remembers the choice. It has three sections:
 
 - **Server** (Сервер):
-  - shows the name devices see, the computer's addresses, the server's `.local` name and whether it is published, and the two ports; a warning under the addresses means devices cannot connect at the moment (the reason is in `server.log`), and the server keeps trying;
-  - you can change the name and the ports here;
-  - **Data folder** (Папка данных): where the apps' data is kept; see "Where your data lives";
-  - **Upstream server** (Связь с главным сервером): links this server to a main one, as a laptop's server is linked to the PC's; see "A laptop as a second server";
-  - **Manage the server** (Управление сервером): three buttons, each of which asks first:
-    - **Stop the server** stops it and stops it starting at login, like `stop`. Your data is kept.
+  - at the top, the server itself: its name, whether it is the main or a linked one, and whether devices can connect. A red line under it means they cannot at the moment (the reason is in `server.log`), and the server keeps trying. A line about the `.local` name means it is not published: devices then find the server only at the addresses they know, and lose it if the computer's address changes. Under them, the server's ID and `.local` name, each with a copy button, and the computer's addresses;
+  - **Settings** (Настройки): the name devices see, the two ports and the **Data folder** (Папка данных), where the apps' data is kept (see "Where your data lives"); **Change** beside each opens a small window to change it;
+  - **Upstream server** (Связь с главным сервером): links this server to a main one, as a laptop's server is linked to the PC's; on a main it is the last line of Settings, with **Link…**, and on a linked server a part of its own; see "A laptop as a second server";
+  - **Stopping and deleting** (Остановка и удаление), outlined in red: three actions, each of which asks first:
+    - **Stop** (Остановить) stops the server and stops it starting at login, like `stop`. Your data is kept.
     - **Delete data** starts the server over as if it were new: every app's files, the list of apps and the paired devices are deleted, and every device must pair again. The name, the ports and the data folder are kept. The question lists each app's data, with **Open folder** beside it so that you can copy the files elsewhere first.
-    - **Delete the server and all data** stops the server and removes it from the computer, like `delete`: its data, its folders, the program file and the autostart.
+    - **Delete everything** (Удалить всё) stops the server and removes it from the computer, like `delete`: its data, its folders, the program file and the autostart.
 - **Devices** (Устройства):
   - **Pair a device** at the top opens the pairing code; on a server linked to a main, devices pair with the main instead;
   - lists servers linked to this one first, under **Linked servers**, then your devices (under **Devices** when there are linked servers), each once, however many apps are paired on it: its name, "Connected now" or when it was last seen, when it was paired, and the number of its apps. Clicking that number lists the apps on the device, each with when it paired and whether it is connected now;
@@ -150,7 +149,7 @@ The PC runs the main server, and a laptop can run a second one that keeps a copy
 
 1. Install workspace-server on the laptop as on any computer (see "Installing"), and open its page.
 2. Get a pairing code from the main server: on the PC's page, **Devices** → **Pair a device**, or from a phone paired with it (in todo: Sync → Pair another device).
-3. On the laptop's page, open **Server** and find **Upstream server**. Paste the code and press **Link**, or press **Scan with the camera** and hold the QR code up to the laptop's camera.
+3. On the laptop's page, open **Server** and press **Link…** on the **Upstream server** line. Paste the code and press **Link**, or press **Scan with the camera** and hold the QR code up to the laptop's camera.
 4. The laptop's server is now linked to the main: it takes the main's apps, copies their data, and shows the link's state.
 
 Linking deletes nothing by itself. If both servers already hold an app's data and it differs, the two copies have diverged: see "When the two copies differ" below. The laptop also takes each app's quota from the main, now and whenever it changes there. A server that other servers are linked to cannot be linked to another main itself.
@@ -205,7 +204,7 @@ Your data, settings and pairings are kept, and devices do not need to pair again
 
 ## Removing it
 
-Run `delete`, or press **Delete the server and all data** on the web page, or, on Windows, uninstall "workspace-server" in Settings → Apps.
+Run `delete`, or press **Delete everything** on the web page, or, on Windows, uninstall "workspace-server" in Settings → Apps.
 
 - It shows what goes, including the path of the program file, and asks `Delete all of this? [y/N]`. Only `y` deletes; Enter keeps everything.
 - It stops the server, stops it starting at login, and deletes the server's folder, the apps' data, and the program file.
@@ -248,7 +247,7 @@ WSS-Data/apps/<id>/.wss/            the server's own records for the app, not th
 ```
 
 - **Leave `WSS-Data` as it is.** Do not change, move, rename or delete it or anything in it, or the apps' data can be lost; its `README.txt` says the same. To move the data, change the data folder on the page.
-- **Choosing the data folder:** on the web page, under Server → Data folder, type or paste the path of a folder and press Change.
+- **Choosing the data folder:** on the web page, under Server, press Change beside Data folder, type or paste the path of a folder and press Save.
   - The server makes a `WSS-Data` folder inside the folder you choose. If you choose a `WSS-Data` folder itself, it is used as it is, with no second `WSS-Data` inside it.
   - The page shows the path of the `WSS-Data` folder.
   - A folder that does not exist yet is created.

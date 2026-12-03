@@ -38,7 +38,8 @@ test('every section opens from the header, and the CSP blocks nothing', async ({
 
 	await expect(page.getByRole('heading', { level: 1, name: 'Server' })).toBeVisible();
 	await expect(page.getByText('Server ID')).toBeVisible();
-	await expect(page.getByLabel('UDP port')).not.toHaveValue('');
+	await expect(page.getByText('Devices can connect')).toBeVisible();
+	await expect(page.getByText(/^\d+ · after a change, every device pairs again$/)).toBeVisible();
 
 	await expect(nav(page).getByRole('link')).toHaveText(['Server', 'Devices', 'Apps']);
 	for (const [link, heading] of [
@@ -54,17 +55,60 @@ test('every section opens from the header, and the CSP blocks nothing', async ({
 		);
 	}
 
-	// A dialog, opened and cancelled: the server keeps running.
-	await page.getByRole('button', { name: 'Stop the server' }).click();
+	// A setting's dialog, opened and cancelled: the focus goes back to its button.
+	const changeName = page.getByRole('button', { name: 'Change the server name' });
+	await changeName.click();
+	const setting = page.getByRole('dialog', { name: 'Change the server name' });
+	await expect(setting.getByLabel('Server name')).toBeFocused();
+	await expect(setting.getByLabel('Server name')).not.toHaveValue('');
+	await setting.getByRole('button', { name: 'Cancel' }).click();
+	await expect(setting).toBeHidden();
+	await expect(changeName).toBeFocused();
+
+	// The danger zone's question, opened and cancelled: the server keeps running.
+	const danger = page.getByRole('region', { name: 'Stopping and deleting' });
+	await expect(danger).toContainText('Each action asks for confirmation.');
+	const stop = danger.getByRole('button', { name: 'Stop', exact: true });
+	await stop.click();
 	const dialog = page.getByRole('dialog', { name: 'Stop the server?' });
 	await expect(dialog).toBeVisible();
 	await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeFocused();
 	await dialog.getByRole('button', { name: 'Cancel' }).click();
 	await expect(dialog).toBeHidden();
-	await expect(page.getByRole('button', { name: 'Stop the server' })).toBeFocused();
+	await expect(stop).toBeFocused();
 
 	await expectNoCspViolations(page);
 	await page.context().close();
+});
+
+test('the Server page: the card, the settings and the danger zone, light, dark and on a phone', async ({
+	browser,
+}) => {
+	// Screenshots for a look at the page, gitignored.
+	const shots = join(SCRATCH, 'reports', 'server-page');
+	mkdirSync(shots, { recursive: true });
+	const looks: [string, BrowserContextOptions][] = [
+		['server-light', { colorScheme: 'light', viewport: { width: 1280, height: 1400 } }],
+		['server-dark', { colorScheme: 'dark', viewport: { width: 1280, height: 1400 } }],
+		['server-phone', { colorScheme: 'light', viewport: { width: 390, height: 2000 } }],
+	];
+	for (const [name, options] of looks) {
+		const page = await openPage(browser, '#server', options);
+		await expect(page.getByText('Devices can connect')).toBeVisible();
+		await expect(page.getByRole('heading', { level: 2 })).toHaveText([
+			/\S/,
+			'Settings',
+			'Stopping and deleting',
+		]);
+		await expect(page.getByRole('heading', { level: 3 })).toHaveText([
+			'Stop the server',
+			'Delete data',
+			'Delete the server and all data',
+		]);
+		await page.screenshot({ path: join(shots, `${name}.png`) });
+		await expectNoCspViolations(page);
+		await page.context().close();
+	}
 });
 
 test('an app is added and deleted', async ({ browser }) => {
@@ -317,7 +361,10 @@ test('the theme follows the system and then the choice, which a reload keeps', a
 test('stopping the server replaces the page with the stopped panel', async ({ browser }) => {
 	const page = await openPage(browser);
 
-	await page.getByRole('button', { name: 'Stop the server' }).click();
+	await page
+		.getByRole('region', { name: 'Stopping and deleting' })
+		.getByRole('button', { name: 'Stop', exact: true })
+		.click();
 	await page
 		.getByRole('dialog', { name: 'Stop the server?' })
 		.getByRole('button', { name: 'Stop', exact: true })

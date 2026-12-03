@@ -6,22 +6,23 @@ import { nextTick, watch, type Ref } from 'vue';
  * heading: never the document body, where a keyboard or screen reader user
  * would have to start the page over.
  */
-function restore(anchor: HTMLElement | null): void {
+function restore(anchor: HTMLElement | null, fallback?: () => HTMLElement | null): void {
 	if (anchor === null) return;
 	if (anchor.isConnected) {
 		anchor.focus();
 		return;
 	}
-	document.querySelector<HTMLElement>('main h1')?.focus();
+	(fallback?.() ?? document.querySelector<HTMLElement>('main h1'))?.focus();
 }
 
 /**
  * Hands the focus back to whatever had it when the dialog opened. Vuetify does
  * that only for a dialog opened through its activator slot, and every dialog
  * here opens through v-model. The list behind it may change in the meantime:
- * the dialog's action reloads it.
+ * the dialog's action reloads it. When what had the focus is gone, `fallback`
+ * names where it goes instead of the section's heading: what took its place.
  */
-export function useReturnFocus(open: Ref<boolean>): void {
+export function useReturnFocus(open: Ref<boolean>, fallback?: () => HTMLElement | null): void {
 	let anchor: HTMLElement | null = null;
 
 	watch(open, (isOpen) => {
@@ -34,7 +35,7 @@ export function useReturnFocus(open: Ref<boolean>): void {
 		const saved = anchor;
 		anchor = null;
 		// The list reloads after the dialog's action: wait for it to render.
-		void nextTick(() => setTimeout(() => restore(saved)));
+		void nextTick(() => setTimeout(() => restore(saved, fallback)));
 	});
 }
 

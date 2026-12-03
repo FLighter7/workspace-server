@@ -47,10 +47,14 @@ function servers(): { main: Server; sub: Server } {
 	return { main, sub };
 }
 
+/** The link's section, on a subordinate. */
 const upstream = (page: Page) => page.getByRole('region', { name: 'Upstream server' });
 
-/** The section's own status line: the last, after the camera's while that is on. */
-const said = (page: Page) => upstream(page).getByRole('status').last();
+/** The link's row in a main's settings, with Link… to make one. */
+const linkRow = (page: Page) => page.getByRole('listitem').filter({ hasText: 'Upstream server' });
+
+/** The page's notification centre, a snackbar, for what an action came to. */
+const notice = (page: Page) => page.locator('.v-snackbar').getByRole('status');
 
 /** The value of the fact labelled `label` in the Upstream server section. */
 const fact = (page: Page, label: string) =>
@@ -61,15 +65,25 @@ test('a server links to its main by a pasted code, and shows the link', async ({
 	const mainStatus = await main.api<Status>('GET', '/api/status');
 	const page = await openPage(browser, sub.base, '#server');
 	const section = upstream(page);
-	await expect(section.getByText('This server is a main: devices pair with it.')).toBeVisible();
+	await expect(linkRow(page)).toContainText(
+		'None: this server is a main, and devices pair with it.',
+	);
+	await expect(section).toHaveCount(0);
 
+	await linkRow(page).getByRole('button', { name: 'Link…' }).click();
+	const dialog = page.getByRole('dialog', { name: 'Link to a main server' });
+	const field = dialog.getByLabel("The main server's pairing code");
+	await expect(field).toBeFocused();
 	// The main's code with 127.0.0.1 as its host, so that the first link
 	// does not depend on the LAN; the main's welcome brings its own hosts.
 	const code = onLoopback((await main.pairing()).code);
-	await section.getByLabel("The main server's pairing code").fill(code);
-	await section.getByRole('button', { name: 'Link', exact: true }).click();
-	await expect(said(page)).toHaveText('Linked to Desk.', { timeout: 30_000 });
+	await field.fill(code);
+	await dialog.getByRole('button', { name: 'Link', exact: true }).click();
+	await expect(notice(page)).toHaveText('Linked to Desk.', { timeout: 30_000 });
+	await expect(dialog).toBeHidden();
 	await expect(section.getByRole('heading', { level: 2, name: 'Upstream server' })).toBeFocused();
+	await expect(linkRow(page)).toHaveCount(0);
+	await expect(page.getByText('Subordinate server', { exact: true })).toBeVisible();
 
 	await expect(fact(page, 'Main server')).toHaveText(`Desk ${mainStatus.serverId}`);
 	await expect(fact(page, 'State')).toHaveText('Connected');
@@ -121,8 +135,8 @@ test("the main's Devices shows the linked server as a server, and the main offer
 	await expect(dialog).toBeHidden();
 
 	await nav(page).getByRole('link', { name: 'Server' }).click();
-	await expect(upstream(page)).toContainText('Other servers are linked to this one');
-	await expect(upstream(page).getByRole('button', { name: 'Link', exact: true })).toHaveCount(0);
+	await expect(linkRow(page)).toContainText('Other servers are linked to this one');
+	await expect(linkRow(page).getByRole('button', { name: 'Link…' })).toHaveCount(0);
 
 	await expectNoCspViolations(page);
 	await page.context().close();
@@ -170,8 +184,10 @@ test('unlinking asks first, says the data stays, and makes the server a main aga
 	await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeFocused();
 	await dialog.getByRole('button', { name: 'Unlink' }).click();
 
-	await expect(said(page)).toHaveText('Unlinked. This server is a main again.');
-	await expect(section.getByLabel("The main server's pairing code")).toBeVisible();
+	await expect(notice(page)).toHaveText('Unlinked. This server is a main again.');
+	await expect(section).toHaveCount(0);
+	await expect(page.getByRole('heading', { level: 1, name: 'Server' })).toBeFocused();
+	await expect(linkRow(page).getByRole('button', { name: 'Link…' })).toBeVisible();
 	expect(sub.document('todo')).toEqual({ v: 1 });
 	const devices = await main.api<{ kind?: string }[]>('GET', '/api/devices');
 	expect(devices.filter((device) => device.kind === 'server')).toEqual([]);
@@ -244,8 +260,12 @@ test("a server links by the main's QR code, read by the camera; the main's remov
 		await page.goto(`${sub.base}/#server`);
 		const section = upstream(page);
 
-		await section.getByRole('button', { name: 'Scan with the camera' }).click();
-		await expect(said(page)).toHaveText('Linked to Desk.', { timeout: 45_000 });
+		await linkRow(page).getByRole('button', { name: 'Link…' }).click();
+		await page
+			.getByRole('dialog', { name: 'Link to a main server' })
+			.getByRole('button', { name: 'Scan with the camera' })
+			.click();
+		await expect(notice(page)).toHaveText('Linked to Desk.', { timeout: 45_000 });
 		await expect(fact(page, 'State')).toHaveText('Connected');
 		await expectNoCspViolations(page);
 		// Without a native detector, qr-scanner decodes in its worker: a file

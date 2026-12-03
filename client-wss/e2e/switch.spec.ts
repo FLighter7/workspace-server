@@ -61,8 +61,12 @@ function servers(): { desk: Server; laptop: Server } {
 	return { desk, laptop };
 }
 
+/** The link's section, on a subordinate. */
 const upstream = (page: Page) => page.getByRole('region', { name: 'Upstream server' });
-const said = (page: Page) => upstream(page).getByRole('status').last();
+/** The link's row in a main's settings. */
+const linkRow = (page: Page) => page.getByRole('listitem').filter({ hasText: 'Upstream server' });
+/** The page's notification centre, a snackbar, for what an action came to. */
+const notice = (page: Page) => page.locator('.v-snackbar').getByRole('status');
 const fact = (page: Page, label: string) =>
 	upstream(page).locator(`div:has(> dt:text-is("${label}")) > dd`);
 
@@ -96,11 +100,14 @@ test('the laptop becomes the main from its page, after a question; the desk foll
 
 	await make.click();
 	await dialog.getByRole('button', { name: 'Make it the main' }).click();
-	await expect(said(page)).toHaveText('This server is the main now, and Desk syncs through it.', {
+	await expect(notice(page)).toHaveText('This server is the main now, and Desk syncs through it.', {
 		timeout: 45_000,
 	});
-	await expect(section.getByRole('heading', { level: 2, name: 'Upstream server' })).toBeFocused();
-	await expect(section).toContainText('This server is a main');
+	// The link ended, and its section with it: the section's heading has the focus.
+	await expect(section).toHaveCount(0);
+	await expect(page.getByRole('heading', { level: 1, name: 'Server' })).toBeFocused();
+	await expect(linkRow(page)).toBeVisible();
+	await expect(page.getByText('Main server', { exact: true })).toBeVisible();
 	await expect.poll(() => follows(desk, laptop, 1), { timeout: 20_000 }).toBe(true);
 	expect(desk.document('todo')).toEqual({ v: 1 });
 
@@ -167,12 +174,12 @@ test('with the desk switched off, the laptop is made the main by force, behind a
 	await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeFocused();
 	await dialog.getByRole('button', { name: 'Make it the main anyway' }).click();
 
-	await expect(said(page)).toHaveText(
+	await expect(notice(page)).toHaveText(
 		'This server is the main now. The old main steps down when the two meet; the other servers follow when this server reaches them.',
 		{ timeout: 30_000 },
 	);
-	await expect(section).toContainText('This server took over as the main.');
-	await expect(section.getByRole('listitem').filter({ hasText: 'Desk' })).toBeVisible();
+	await expect(linkRow(page)).toContainText('This server took over as the main.');
+	await expect(linkRow(page).getByRole('listitem').filter({ hasText: 'Desk' })).toBeVisible();
 	const st = await laptop.api<Upstream>('GET', '/api/upstream');
 	expect(st).toMatchObject({ linked: false, term: 3 });
 

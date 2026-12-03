@@ -1,233 +1,296 @@
 <style lang="scss" module>
-// The UDP port's hint warns: every device has to pair again after a change.
-.warning :global(.v-messages) {
-	color: rgb(var(--v-theme-warning));
-	opacity: 1;
+// Each setting on a row of its own: its name and value at the left, Change at
+// the right, every button the same width.
+.settings {
+	padding: 0;
+	margin: 0;
+	list-style: none;
+
+	> li + li {
+		border-block-start: thin solid rgba(var(--v-border-color), var(--v-border-opacity));
+	}
 }
 
-// The danger zone, set apart by the theme's error colour.
-.danger {
-	min-width: 0;
-	margin: 2rem 0 0;
-	padding: 0.5rem 1rem 1rem;
-	border: 1px solid rgb(var(--v-theme-error));
-	border-radius: 0.5rem;
-}
+.setting {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 0.5rem 1rem;
+	padding: 0.875rem 1rem 0.875rem 1.25rem;
 
-.legend {
-	padding-inline: 0.5rem;
-
-	h2 {
+	p {
 		margin: 0;
 	}
+}
+
+.what {
+	flex: 1 1 16rem;
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
+
+.change {
+	min-width: 7.5rem;
+}
+
+// The servers this one waits for, after it took the role of main over.
+.waiting {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.25rem 0.75rem;
+	padding: 0;
+	margin: 0.25rem 0;
+	list-style: none;
 }
 </style>
 
 <template>
 	<section aria-labelledby="server-h">
-		<h1 id="server-h" tabindex="-1" :class="['text-headline-small', s.title]">
-			{{ t('tabServer') }}
-		</h1>
-		<StatusLine :message="serverMessage" />
+		<!-- Not drawn: the header's link names the page, and the card names the server. It stays
+		     for a screen reader, and as the focus's fallback when a button leaves with its row. -->
+		<h1 id="server-h" tabindex="-1" class="d-sr-only">{{ t('tabServer') }}</h1>
+		<StatusLine :message="message" />
+		<StatusLine :message="upstreamMessage" />
 
-		<FactList v-if="status">
-			<FactItem :label="t('serverId')">
-				<code>{{ status.serverId }}</code>
-			</FactItem>
-			<FactItem :label="t('addresses')">
-				<ul v-if="status.addresses.length" :class="s.plain">
-					<li v-for="address in status.addresses" :key="address">
-						<code>{{ address }}</code>
+		<template v-if="status">
+			<ThisServerCard :status="status" :role="role" />
+
+			<h2 id="settings-h" :class="['text-title-large', s.subtitle]">{{ t('settingsTitle') }}</h2>
+			<VCard variant="flat">
+				<ul :class="$style.settings" aria-labelledby="settings-h">
+					<li :class="$style.setting">
+						<div :class="$style.what">
+							<p>{{ t('serverName') }}</p>
+							<I18nT
+								keypath="serverNameRow"
+								tag="p"
+								scope="global"
+								class="text-body-medium text-medium-emphasis"
+							>
+								<template #name>
+									<bdi>{{ status.name }}</bdi>
+								</template>
+							</I18nT>
+						</div>
+						<VBtn :class="$style.change" :aria-label="t('changeServerName')" @click="edit('name')">
+							{{ t('change') }}
+						</VBtn>
+					</li>
+					<li :class="$style.setting">
+						<div :class="$style.what">
+							<p>{{ t('udpPort') }}</p>
+							<p class="text-body-medium text-medium-emphasis">
+								{{ t('udpPortRow', { port: String(status.udpPort) }) }}
+							</p>
+						</div>
+						<VBtn :class="$style.change" :aria-label="t('changeUdpPort')" @click="edit('udp')">
+							{{ t('change') }}
+						</VBtn>
+					</li>
+					<li :class="$style.setting">
+						<div :class="$style.what">
+							<p>{{ t('httpPort') }}</p>
+							<p class="text-body-medium text-medium-emphasis">{{ status.httpPort }}</p>
+						</div>
+						<VBtn :class="$style.change" :aria-label="t('changeHttpPort')" @click="edit('http')">
+							{{ t('change') }}
+						</VBtn>
+					</li>
+					<li :class="$style.setting">
+						<div :class="$style.what">
+							<p>{{ t('dataDirLabel') }}</p>
+							<p class="text-body-medium text-medium-emphasis">
+								<code>{{ status.dataDir }}</code>
+								<template v-if="status.dataFree !== null">
+									· {{ t('dataFreeRow', { size: format.bytes(status.dataFree) }) }}
+								</template>
+							</p>
+						</div>
+						<VBtn :class="$style.change" :aria-label="t('changeDataDir')" @click="edit('dataDir')">
+							{{ t('change') }}
+						</VBtn>
+					</li>
+					<!-- A main's link: none, and a way to make one. A subordinate's has a section below. -->
+					<li v-if="upstream && !upstream.linked" :class="$style.setting">
+						<div :class="$style.what">
+							<p>{{ t('upstreamTitle') }}</p>
+							<p class="text-body-medium text-medium-emphasis">
+								{{ t(upstream.subordinates > 0 ? 'upstreamHasSubordinates' : 'upstreamNone') }}
+							</p>
+							<template v-if="waiting.length">
+								<p class="text-body-medium text-medium-emphasis mt-2">{{ t('waitingText') }}</p>
+								<ul :class="['text-body-medium', $style.waiting]">
+									<li v-for="server in waiting" :key="server.serverId">
+										<bdi>{{ server.name }}</bdi>
+									</li>
+								</ul>
+								<p class="text-body-medium text-medium-emphasis">{{ t('waitingRemoveText') }}</p>
+							</template>
+						</div>
+						<VBtn
+							v-if="upstream.subordinates === 0"
+							:class="$style.change"
+							@click="linkOpen = true"
+						>
+							{{ t('linkOpen') }}
+						</VBtn>
 					</li>
 				</ul>
-				<template v-else>{{ t('noAddresses') }}</template>
-				<template v-if="!status.listening">
-					<br />
-					<StateBadge tone="error">{{ t('notListening') }}</StateBadge>
-				</template>
-			</FactItem>
-			<FactItem :label="t('mdnsName')">
-				<code>{{ status.mdnsName }}</code>
-				<br />
-				<StateBadge :tone="status.mdnsRunning ? 'on' : 'off'">
-					{{ status.mdnsRunning ? t('mdnsUp') : t('mdnsDown') }}
-				</StateBadge>
-			</FactItem>
-		</FactList>
+			</VCard>
 
-		<VForm ref="serverForm" :class="s.form" @submit.prevent="saveServer">
-			<VTextField
-				v-model="name"
-				:label="t('serverName')"
-				:hint="t('serverNameHint')"
-				persistent-hint
-				:rules="[rules.required]"
-				autocomplete="off"
-			/>
-			<VTextField
-				v-model="udpPort"
-				:class="$style.warning"
-				type="number"
-				inputmode="numeric"
-				:label="t('udpPort')"
-				:hint="t('udpWarning')"
-				persistent-hint
-				:rules="[portRule]"
-			/>
-			<VTextField
-				v-model="httpPort"
-				type="number"
-				inputmode="numeric"
-				:label="t('httpPort')"
-				:hint="t('httpHint')"
-				persistent-hint
-				:rules="[portRule]"
-			/>
-			<div :class="s.actions">
-				<VBtn type="submit" color="primary" variant="flat">{{ t('save') }}</VBtn>
-			</div>
-		</VForm>
+			<UpstreamPanel v-if="upstream?.linked" v-model:upstream="upstream" :reload="loadUpstream" />
 
-		<VForm ref="dataForm" :class="[s.form, s.wide]" @submit.prevent="changeDataDir">
-			<VTextField
-				v-model="dataDir"
-				:label="t('dataDirLabel')"
-				:hint="t('dataDirHint')"
-				persistent-hint
-				:rules="[rules.required]"
-				autocomplete="off"
-				autocapitalize="none"
-				spellcheck="false"
-				@focus="dataDirFocused = true"
-				@blur="dataDirFocused = false"
-			/>
-			<div :class="s.actions">
-				<VBtn type="submit">{{ t('dataDirChange') }}</VBtn>
-			</div>
-			<StatusLine :message="dataMessage" />
-		</VForm>
+			<ManagePanel />
+		</template>
 
-		<!-- The link to a main server: what this server is to the others. -->
-		<UpstreamPanel />
-
-		<!-- The danger zone: every button here stops or wipes the server. -->
-		<fieldset :class="$style.danger">
-			<legend :class="$style.legend">
-				<h2 class="text-title-large">{{ t('manageTitle') }}</h2>
-			</legend>
-			<p class="text-medium-emphasis mb-4">{{ t('manageIntro') }}</p>
-			<div :class="s.actions">
-				<VBtn @click="stopServer">{{ t('stopButton') }}</VBtn>
-				<VBtn color="error" @click="resetData">{{ t('resetButton') }}</VBtn>
-				<VBtn color="error" @click="deleteServer">{{ t('deleteServerButton') }}</VBtn>
-			</div>
-			<StatusLine :message="manageMessage" />
-		</fieldset>
-
+		<SettingDialog v-model="fieldOpen" :field="field" />
+		<LinkDialog v-model="linkOpen" @linked="upstream = $event" />
 		<WipeDialog v-model="wipeOpen" :wipe="wipe" />
 	</section>
 </template>
 
 <script setup lang="ts">
-import { onMounted, ref, useTemplateRef } from 'vue';
-import { useI18n } from 'vue-i18n';
-import type { VForm } from 'vuetify/components';
+import { computed, onMounted, ref, watch } from 'vue';
+import { I18nT, useI18n } from 'vue-i18n';
 import { ApiError, serverApi } from '@/api/client';
-import type { DataDirCheck, Status } from '@/api/types';
-import FactItem from '@/components/FactItem.vue';
-import FactList from '@/components/FactList.vue';
-import StateBadge from '@/components/StateBadge.vue';
+import type { ConfigChange, DataDirCheck, Role, Status, UpstreamStatus } from '@/api/types';
+import SettingDialog from '@/components/SettingDialog.vue';
+import type { SettingField } from '@/components/settingField';
 import StatusLine from '@/components/StatusLine.vue';
+import ThisServerCard from '@/components/ThisServerCard.vue';
 import WipeDialog from '@/components/WipeDialog.vue';
 import type { Wipe, WipeFact } from '@/components/wipe';
 import { errorMessage, info, type Message } from '@/composables/messages';
-import { ask } from '@/composables/useConfirm';
-import { ownCode } from '@/composables/usePairingCode';
-import { waitRestart } from '@/composables/useRestart';
 import { useRules } from '@/composables/rules';
-import { showStopped } from '@/composables/useSection';
+import { ask } from '@/composables/useConfirm';
+import { useFormat } from '@/composables/useFormat';
+import { notify } from '@/composables/useNotify';
+import { ownCode } from '@/composables/usePairingCode';
+import { usePolling } from '@/composables/usePolling';
+import { waitRestart } from '@/composables/useRestart';
 import s from '@/styles/section.module.scss';
+import LinkDialog from './LinkDialog.vue';
+import ManagePanel from './ManagePanel.vue';
 import UpstreamPanel from './UpstreamPanel.vue';
 
+/**
+ * The server: its card (name, role, whether devices can connect, its ID,
+ * .local name and addresses), its settings, each changed in a dialog of its
+ * own, the link to a main (a row on a main, a section on a subordinate), and
+ * the danger zone.
+ */
 const { t } = useI18n();
+const format = useFormat();
 const rules = useRules();
 const portRule = rules.wholeNumber(1, 65535);
 
 const status = ref<Status | null>(null);
-const name = ref('');
-const udpPort = ref('');
-const httpPort = ref('');
-const dataDir = ref('');
-const dataDirFocused = ref(false);
+const upstream = ref<UpstreamStatus | null>(null);
+/** What the status read came to: an error, or a restart that did not finish. */
+const message = ref<Message | null>(null);
+/** An error the link's poll met; it goes once the server answers again. */
+const upstreamMessage = ref<Message | null>(null);
 
-const serverMessage = ref<Message | null>(null);
-const dataMessage = ref<Message | null>(null);
-const manageMessage = ref<Message | null>(null);
-
-const serverForm = useTemplateRef<VForm>('serverForm');
-const dataForm = useTemplateRef<VForm>('dataForm');
-
+const field = ref<SettingField | null>(null);
+const fieldOpen = ref(false);
+const linkOpen = ref(false);
 const wipeOpen = ref(false);
 const wipe = ref<Wipe | null>(null);
 
-function confirmWipe(question: Wipe): void {
-	wipe.value = question;
-	wipeOpen.value = true;
-}
+/** The link, which is polled, says it before the status, which is read once. */
+const role = computed((): Role => {
+	if (upstream.value) return upstream.value.linked ? 'subordinate' : 'main';
+	return status.value?.role ?? 'main';
+});
+const waiting = computed(() => upstream.value?.waiting ?? []);
 
 async function loadStatus(): Promise<void> {
 	let loaded: Status;
 	try {
 		loaded = await serverApi.status();
 	} catch (error) {
-		serverMessage.value = errorMessage(error);
+		message.value = errorMessage(error);
 		return;
 	}
 
 	status.value = loaded;
-	name.value = loaded.name;
-	udpPort.value = String(loaded.udpPort);
-	httpPort.value = String(loaded.httpPort);
-	if (!dataDirFocused.value) dataDir.value = loaded.dataDir;
-	if (loaded.lastError) {
-		serverMessage.value = { key: 'restartError', values: { error: loaded.lastError }, error: true };
+	message.value = loaded.lastError
+		? { key: 'restartError', values: { error: loaded.lastError }, error: true }
+		: null;
+}
+
+async function loadUpstream(): Promise<void> {
+	try {
+		upstream.value = await serverApi.upstream();
+	} catch (error) {
+		upstreamMessage.value = errorMessage(error);
+		return;
 	}
+	upstreamMessage.value = null;
 }
 
 onMounted(loadStatus);
+usePolling(loadUpstream);
 
 // ---- Name and ports --------------------------------------------------------
 
-async function saveServer(): Promise<void> {
-	const current = status.value;
-	if (!current || !(await serverForm.value?.validate())?.valid) return;
+function edit(which: 'name' | 'udp' | 'http' | 'dataDir'): void {
+	const st = status.value;
+	if (!st) return;
+	const fields: Record<typeof which, () => SettingField> = {
+		name: () => ({
+			title: 'changeServerName',
+			label: 'serverName',
+			hint: 'serverNameHint',
+			value: st.name,
+			rules: [rules.required],
+			save: (value) => saveConfig({ name: value }),
+		}),
+		udp: () => ({
+			title: 'changeUdpPort',
+			label: 'udpPort',
+			hint: 'udpWarning',
+			warning: true,
+			numeric: true,
+			value: String(st.udpPort),
+			rules: [portRule],
+			save: (value) => saveConfig({ udpPort: Number(value) }),
+		}),
+		http: () => ({
+			title: 'changeHttpPort',
+			label: 'httpPort',
+			hint: 'httpHint',
+			numeric: true,
+			value: String(st.httpPort),
+			rules: [portRule],
+			save: (value, say) => saveConfig({ httpPort: Number(value) }, say),
+		}),
+		dataDir: () => ({
+			title: 'changeDataDir',
+			label: 'dataDirLabel',
+			hint: 'dataDirHint',
+			value: st.dataDir,
+			rules: [rules.required],
+			save: changeDataDir,
+		}),
+	};
+	field.value = fields[which]();
+	fieldOpen.value = true;
+}
 
-	const change: { name?: string; udpPort?: number; httpPort?: number } = {};
-	const newName = name.value.trim();
-	const udp = Number(udpPort.value);
-	const http = Number(httpPort.value);
-	if (newName !== current.name) change.name = newName;
-	if (udp !== current.udpPort) change.udpPort = udp;
-	if (http !== current.httpPort) change.httpPort = http;
-
-	if (Object.keys(change).length === 0) {
-		serverMessage.value = info('saved');
-		return;
-	}
-
+/** Saves a name or a port; a new UDP port, which every device pays for, after a question. */
+async function saveConfig(
+	change: ConfigChange,
+	say: (message: Message) => void = () => {},
+): Promise<boolean> {
 	if (
 		change.udpPort !== undefined &&
 		!(await ask({ title: 'confirmUdpTitle', text: 'confirmUdpText', ok: 'confirmUdpButton' }))
 	) {
-		return;
+		return false;
 	}
 
-	try {
-		await serverApi.setConfig(change);
-	} catch (error) {
-		serverMessage.value = errorMessage(error);
-		return;
-	}
+	await serverApi.setConfig(change);
 
 	// A code on screen carries the old port and name; the pairing dialog
 	// issues a new one the next time it opens.
@@ -236,177 +299,117 @@ async function saveServer(): Promise<void> {
 	if (change.httpPort !== undefined) {
 		// The server now answers on the new port only; the browser follows.
 		const url = `http://${location.hostname}:${change.httpPort}/#server`;
-		serverMessage.value = { key: 'movedTo', links: { url } };
-		setTimeout(() => location.assign(url), 1500);
-		return;
+		say({ key: 'movedTo', links: { url } });
+		await new Promise((resolve) => setTimeout(resolve, 1500));
+		location.assign(url);
+		return false;
 	}
 
-	serverMessage.value = info('saved');
+	notify(info('saved'));
 	await loadStatus();
+	return true;
 }
 
 // ---- The data folder -------------------------------------------------------
 
-async function changeDataDir(): Promise<void> {
-	if (!status.value || !(await dataForm.value?.validate())?.valid) return;
+/** What the wipe dialog was answered: true once its action ran, false when it was closed. */
+let wipeAnswer: ((done: boolean) => void) | null = null;
 
+/** Asks the wipe dialog's question over the data folder's dialog. */
+function confirmWipe(question: Wipe): Promise<boolean> {
+	return new Promise((resolve) => {
+		wipeAnswer = resolve;
+		wipe.value = {
+			...question,
+			action: async () => {
+				await question.action();
+				wipeAnswer = null;
+				resolve(true);
+			},
+		};
+		wipeOpen.value = true;
+	});
+}
+
+watch(wipeOpen, (isOpen) => {
+	if (isOpen || wipeAnswer === null) return;
+	wipeAnswer(false);
+	wipeAnswer = null;
+});
+
+/**
+ * A new data folder: checked first, then moved to, adopted or created, after
+ * a question when there is data to move or to take over. The dialog stays
+ * open, and says so, until the server is back with it.
+ */
+async function changeDataDir(path: string, say: (message: Message) => void): Promise<boolean> {
+	const before = status.value?.dataDir;
 	let check: DataDirCheck;
 	try {
-		check = await serverApi.checkDataDir(dataDir.value.trim());
+		check = await serverApi.checkDataDir(path);
 	} catch (error) {
-		dataMessage.value = errorMessage(error);
-		return;
+		say(errorMessage(error));
+		return false;
 	}
 
 	const target = check.path;
-	// The status names the WSS-Data folder the server keeps in the chosen
-	// one; once the server is back, it is another folder.
-	const before = status.value.dataDir;
-	const say = (message: Message): void => {
-		dataMessage.value = message;
-	};
+	/** True when the server restarts with the folder, false when it is the current one. */
+	let restarts = false;
 	const apply = async (): Promise<void> => {
-		const done = await serverApi.setDataDir(target, check.verdict);
-		if (done === null) {
-			say(info('saved')); // the current folder
-			return;
-		}
-		void waitRestart(say, (st) => st.dataDir !== before || st.lastError !== '');
-	};
-	const run = async (): Promise<void> => {
-		try {
-			await apply();
-		} catch (error) {
-			say(
-				error instanceof ApiError && error.code === 'invalid'
-					? { key: 'errDataInvalid', detail: error.message, error: true }
-					: errorMessage(error),
-			);
-		}
+		restarts = (await serverApi.setDataDir(target, check.verdict)) !== null;
 	};
 	const folder: WipeFact = { kind: 'path', label: 'dataDirFact', path: target };
 
 	switch (check.verdict) {
 		case 'same':
-			say(info('saved'));
-			return;
+			notify(info('saved'));
+			return true;
 		case 'conflict':
 			say({ key: 'errDataExists', error: true });
-			return;
+			return false;
 		case 'unavailable':
 			say({ key: 'errDataInvalid', detail: check.message, error: true });
-			return;
-		case 'adopt':
-			confirmWipe({
-				title: 'adoptTitle',
-				text: 'adoptText',
-				ok: 'adoptOk',
-				danger: false,
-				facts: [folder, { kind: 'apps', apps: check.target, open: false }],
-				action: apply,
-			});
-			return;
+			return false;
+		case 'adopt': {
+			const facts: WipeFact[] = [folder, { kind: 'apps', apps: check.target, open: false }];
+			const question = { title: 'adoptTitle', text: 'adoptText', ok: 'adoptOk' } as const;
+			if (!(await confirmWipe({ ...question, danger: false, facts, action: apply }))) {
+				return false;
+			}
+			break;
+		}
 		case 'move':
 		case 'create':
 			if (check.current.length > 0) {
-				confirmWipe({
-					title: 'moveTitle',
-					text: 'moveText',
-					ok: 'moveOk',
-					danger: false,
-					facts: [folder, { kind: 'apps', apps: check.current, open: false }],
-					action: apply,
-				});
-				return;
+				const facts: WipeFact[] = [folder, { kind: 'apps', apps: check.current, open: false }];
+				const question = { title: 'moveTitle', text: 'moveText', ok: 'moveOk' } as const;
+				if (!(await confirmWipe({ ...question, danger: false, facts, action: apply }))) {
+					return false;
+				}
+				break;
+			}
+			// Create, or move with nothing to move: no question.
+			try {
+				await apply();
+			} catch (error) {
+				say(
+					error instanceof ApiError && error.code === 'invalid'
+						? { key: 'errDataInvalid', detail: error.message, error: true }
+						: errorMessage(error),
+				);
+				return false;
 			}
 			break;
 	}
 
-	await run(); // switch, or create with nothing to move: no question
-}
-
-// ---- Managing the server ---------------------------------------------------
-
-async function stopServer(): Promise<void> {
-	if (!(await ask({ title: 'stopTitle', text: 'stopText', ok: 'stopOk' }))) return;
-	try {
-		await serverApi.stop();
-	} catch (error) {
-		manageMessage.value = errorMessage(error);
-		return;
+	if (!restarts) {
+		notify(info('saved'));
+		return true;
 	}
-	showStopped('stoppedText');
-}
-
-/** What a reset or a deletion removes, and the status it was read with. */
-async function wipeFacts(withFolders: boolean): Promise<{ status: Status; facts: WipeFact[] }> {
-	const [st, apps, devices] = await Promise.all([
-		serverApi.status(),
-		serverApi.apps(),
-		serverApi.devices(),
-	]);
-	const facts: WipeFact[] = [
-		{ kind: 'apps', apps, open: true },
-		{ kind: 'count', label: 'devicesFact', value: devices.length },
-	];
-	if (withFolders) {
-		facts.push({ kind: 'path', label: 'serverDirFact', path: st.serverDir });
-		facts.push({ kind: 'path', label: 'dataDirFact', path: st.dataDir });
-		if (st.mainServer && st.program) {
-			facts.push({ kind: 'path', label: 'programFact', path: st.program });
-		}
-	}
-
-	return { status: st, facts };
-}
-
-async function resetData(): Promise<void> {
-	let gathered: Awaited<ReturnType<typeof wipeFacts>>;
-	try {
-		gathered = await wipeFacts(false);
-	} catch (error) {
-		manageMessage.value = errorMessage(error);
-		return;
-	}
-
-	confirmWipe({
-		title: 'resetTitle',
-		text: 'resetText',
-		ok: 'resetOk',
-		danger: true,
-		facts: gathered.facts,
-		action: async () => {
-			await serverApi.reset();
-			ownCode.drop();
-			void waitRestart(
-				(message) => {
-					manageMessage.value = message;
-				},
-				(st) => st.serverId !== gathered.status.serverId || st.lastError !== '',
-			);
-		},
-	});
-}
-
-async function deleteServer(): Promise<void> {
-	let gathered: Awaited<ReturnType<typeof wipeFacts>>;
-	try {
-		gathered = await wipeFacts(true);
-	} catch (error) {
-		manageMessage.value = errorMessage(error);
-		return;
-	}
-
-	confirmWipe({
-		title: 'deleteServerTitle',
-		text: 'deleteServerText',
-		ok: 'deleteServerOk',
-		danger: true,
-		facts: gathered.facts,
-		action: async () => {
-			await serverApi.deleteServer();
-			showStopped('stoppedDeletedText');
-		},
-	});
+	// The status names the WSS-Data folder the server keeps in the chosen one;
+	// once the server is back, it is another folder. waitRestart reloads the
+	// page then, and comes back only when the server did not.
+	await waitRestart(say, (st) => st.dataDir !== before || st.lastError !== '');
+	return false;
 }
 </script>

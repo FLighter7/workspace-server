@@ -2,10 +2,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { defineComponent, h } from 'vue';
 import { ApiError, serverApi } from '@/api/client';
-import type { UpstreamStatus } from '@/api/types';
+import type { Status, UpstreamStatus } from '@/api/types';
 import ConfirmDialog from '@/components/ConfirmDialog.vue';
+import NotificationCenter from '@/components/NotificationCenter.vue';
+import { resetNotices } from '@/composables/useNotify';
 import { mountPage, settle } from '@/testing/mountPage';
-import UpstreamPanel from '../UpstreamPanel.vue';
+import ServerSection from '../ServerSection.vue';
 
 // The camera: a stand-in that hands the test the function it calls with
 // every code it reads.
@@ -27,8 +29,33 @@ vi.mock('qr-scanner', () => ({
 	},
 }));
 
-/** The panel with the page's one confirmation dialog, as App.vue holds it. */
-const Page = defineComponent({ render: () => h('div', [h(UpstreamPanel), h(ConfirmDialog)]) });
+/**
+ * The Server section, which polls the link and shows it (a row on a main, the
+ * panel on a subordinate), with the page's one question and notification
+ * centre, as App.vue holds them.
+ */
+const Page = defineComponent({
+	render: () => h('main', [h(ServerSection), h(ConfirmDialog), h(NotificationCenter)]),
+});
+
+const status: Status = {
+	name: 'Laptop',
+	serverId: 'LaptopServer',
+	mdnsName: 'abc.local',
+	mdnsRunning: true,
+	listening: true,
+	addresses: ['192.168.1.3'],
+	udpPort: 47800,
+	httpPort: 47801,
+	program: '',
+	serverDir: 'C:\\ws',
+	dataDir: 'C:\\ws\\WSS-Data',
+	dataFree: null,
+	mainServer: true,
+	lastError: '',
+	role: 'main',
+	term: 0,
+};
 
 const asMain: UpstreamStatus = {
 	linked: false,
@@ -56,6 +83,10 @@ const linked: UpstreamStatus = {
 
 const text = (): string => document.body.textContent ?? '';
 
+/** The link's section, on a subordinate. */
+const panel = (): HTMLElement | null =>
+	document.getElementById('upstream-h')?.closest('section') ?? null;
+
 /** The Resume button of a stopped app, found by its accessible name. */
 const resumeButton = (app: string): HTMLButtonElement | null =>
 	document.querySelector(`button[aria-label="Resume ${app}"]`);
@@ -65,12 +96,26 @@ const button = (label: string, within: ParentNode = document): HTMLButtonElement
 		(b) => b.textContent?.trim() === label,
 	) as HTMLButtonElement;
 
+/** The dialog on top: the last one open. */
+const dialog = (): HTMLElement =>
+	[...document.querySelectorAll<HTMLElement>('[role="dialog"].v-overlay--active')].at(
+		-1,
+	) as HTMLElement;
+
+/** Opens the link's dialog from its row, as a keyboard user would, the button focused. */
+async function openLink(): Promise<void> {
+	button('Link…').focus();
+	button('Link…').click();
+	await settle();
+}
+
 async function paste(code: string): Promise<void> {
 	const field = document.querySelector('textarea') as HTMLTextAreaElement;
 	field.value = code;
 	field.dispatchEvent(new Event('input'));
 	await settle();
 	field.closest('form')?.dispatchEvent(new Event('submit'));
+	await settle();
 	await settle();
 }
 
@@ -79,29 +124,41 @@ let upstream: ReturnType<typeof vi.spyOn>;
 beforeEach(() => {
 	camera.decode = null;
 	camera.destroyed = 0;
+	vi.spyOn(serverApi, 'status').mockResolvedValue(status);
 	upstream = vi.spyOn(serverApi, 'upstream').mockResolvedValue(asMain);
 });
 
 afterEach(() => {
 	vi.restoreAllMocks();
+	resetNotices();
 	document.body.innerHTML = '';
 });
 
-describe('UpstreamPanel on a main', () => {
-	it('links by a pasted code and shows the link', async () => {
+describe('The link on a main', () => {
+	it('links by a pasted code in a dialog, then shows the link in its section', async () => {
 		const link = vi.spyOn(serverApi, 'link').mockResolvedValue(linked);
 		mountPage(Page);
 		await settle();
-		expect(text()).toContain('This server is a main');
-		expect(text()).toContain('Nothing is deleted.');
+		expect(text()).toContain('None: this server is a main, and devices pair with it.');
+		expect(panel()).toBeNull();
 
+		await openLink();
+		expect(dialog().textContent).toContain('Link to a main server');
+		expect(dialog().textContent).toContain('Nothing is deleted.');
+
+		upstream.mockResolvedValue(linked);
 		await paste('  wsrv1.code  ');
 		expect(link).toHaveBeenCalledWith('wsrv1.code');
 		expect(text()).toContain('Linked to Desk.');
-		expect(text()).toContain('MainServer01');
-		expect(text()).toContain('Connected');
-		expect([...document.querySelectorAll('code')].map((c) => c.textContent)).toContain('todo');
-		expect(document.querySelector('textarea')).toBeNull();
+		expect(document.querySelector('.v-overlay--active textarea')).toBeNull();
+		expect(panel()?.textContent).toContain('MainServer01');
+		expect(panel()?.textContent).toContain('Connected');
+		expect([...(panel()?.querySelectorAll('code') ?? [])].map((c) => c.textContent)).toContain(
+			'todo',
+		);
+		expect(text()).toContain('Subordinate server');
+		expect(button('Link…')).toBeUndefined();
+		// The row that opened the dialog went with the link: its section has the focus.
 		expect(document.activeElement?.id).toBe('upstream-h');
 	});
 
@@ -111,8 +168,9 @@ describe('UpstreamPanel on a main', () => {
 		);
 		mountPage(Page);
 		await settle();
+		await openLink();
 		await paste('wsrv1.code');
-		expect(text()).toContain(
+		expect(dialog().textContent).toContain(
 			'The code is used or has expired. Get a new code from the main. (used (badSecret))',
 		);
 		expect(document.querySelector('textarea')).not.toBeNull();
@@ -122,13 +180,16 @@ describe('UpstreamPanel on a main', () => {
 		const link = vi.spyOn(serverApi, 'link').mockResolvedValue(linked);
 		mountPage(Page);
 		await settle();
-		button('Scan with the camera').click();
+		await openLink();
+		button('Scan with the camera', dialog()).click();
 		await settle();
-		expect(button('Stop the camera').getAttribute('aria-pressed')).toBe('true');
-		expect(text()).toContain("Hold the main's QR code in front of the camera.");
+		expect(button('Stop the camera', dialog()).getAttribute('aria-pressed')).toBe('true');
+		expect(dialog().textContent).toContain("Hold the main's QR code in front of the camera.");
 
+		upstream.mockResolvedValue(linked);
 		camera.decode?.({ data: 'wsrv1.scanned' });
 		camera.decode?.({ data: 'wsrv1.scanned' }); // the next frame, while linking
+		await settle();
 		await settle();
 		expect(link).toHaveBeenCalledTimes(1);
 		expect(link).toHaveBeenCalledWith('wsrv1.scanned');
@@ -136,13 +197,23 @@ describe('UpstreamPanel on a main', () => {
 		expect(text()).toContain('Linked to Desk.');
 	});
 
+	it('stops the camera when the dialog closes', async () => {
+		mountPage(Page);
+		await settle();
+		await openLink();
+		button('Scan with the camera', dialog()).click();
+		await settle();
+		button('Cancel', dialog()).click();
+		await settle();
+		expect(camera.destroyed).toBe(1);
+	});
+
 	it('offers no link while other servers are linked to this one', async () => {
 		upstream.mockResolvedValue({ ...asMain, subordinates: 1 });
 		mountPage(Page);
 		await settle();
 		expect(text()).toContain('Other servers are linked to this one');
-		expect(document.querySelector('textarea')).toBeNull();
-		expect(button('Link')).toBeUndefined();
+		expect(button('Link…')).toBeUndefined();
 	});
 
 	it('names the servers it waits for after it took the role of main over', async () => {
@@ -160,9 +231,7 @@ describe('UpstreamPanel on a main', () => {
 	});
 });
 
-describe('UpstreamPanel making this server the main', () => {
-	const dialog = (): HTMLElement => document.querySelector('[role="dialog"]') as HTMLElement;
-
+describe('Making this server the main', () => {
 	it('asks, then switches while the main is reachable', async () => {
 		upstream.mockResolvedValue(linked);
 		const promote = vi.spyOn(serverApi, 'promote').mockResolvedValue({ followed: true });
@@ -184,7 +253,10 @@ describe('UpstreamPanel making this server the main', () => {
 		await settle();
 		expect(promote).toHaveBeenCalledWith(false);
 		expect(text()).toContain('This server is the main now, and Desk syncs through it.');
-		expect(document.activeElement?.id).toBe('upstream-h');
+		// The link ended with it, and its section: the section's heading has the focus.
+		expect(panel()).toBeNull();
+		expect(text()).toContain('Main server');
+		expect(document.activeElement?.id).toBe('server-h');
 	});
 
 	it('asks again, saying what happens next, when the main turns out to be away', async () => {
@@ -236,7 +308,9 @@ describe('UpstreamPanel making this server the main', () => {
 		await settle();
 		button('Make it the main', dialog()).click();
 		await settle();
-		expect(text()).toContain('The files are not yet the same on this server and the main.');
+		expect(panel()?.textContent).toContain(
+			'The files are not yet the same on this server and the main.',
+		);
 	});
 
 	it('says when an app diverged from the main', async () => {
@@ -248,7 +322,9 @@ describe('UpstreamPanel making this server the main', () => {
 		await settle();
 		button('Make it the main', dialog()).click();
 		await settle();
-		expect(text()).toContain('Choose on a device which copy to keep, then try again.');
+		expect(panel()?.textContent).toContain(
+			'Choose on a device which copy to keep, then try again.',
+		);
 	});
 
 	it('says that it looks for the new main when its main stepped down', async () => {
@@ -260,7 +336,7 @@ describe('UpstreamPanel making this server the main', () => {
 	});
 });
 
-describe('UpstreamPanel on a subordinate', () => {
+describe('The link on a subordinate', () => {
 	it('shows a halted link, the stopped apps and that a restart resumes them, and offers no code', async () => {
 		upstream.mockResolvedValue({
 			...linked,
@@ -302,7 +378,7 @@ describe('UpstreamPanel on a subordinate', () => {
 		resumeButton('todo')?.click();
 		await settle();
 		expect(resume).toHaveBeenCalledWith('todo');
-		expect(document.querySelector('[role="dialog"]')).toBeNull();
+		expect(document.querySelector('[role="dialog"].v-overlay--active')).toBeNull();
 		expect(text()).toContain('todo syncs with the main again.');
 		expect(resumeButton('todo')).toBeNull();
 		expect(resumeButton('work')).not.toBeNull();
@@ -329,6 +405,7 @@ describe('UpstreamPanel on a subordinate', () => {
 		mountPage(Page);
 		await settle();
 		upstream.mockResolvedValue(linked); // resumed meanwhile, by a restart
+		resumeButton('todo')?.focus();
 		resumeButton('todo')?.click();
 		await settle();
 		expect(text()).toContain(
@@ -363,7 +440,7 @@ describe('UpstreamPanel on a subordinate', () => {
 		expect(text()).toContain('until you choose on a device which copy to keep');
 		expect(text()).toContain('Held by the quota');
 		expect(text()).toContain("Raise the quota on the main's page");
-		const listed = [...document.querySelectorAll('dd code')].map((c) => c.textContent);
+		const listed = [...(panel()?.querySelectorAll('dd code') ?? [])].map((c) => c.textContent);
 		// The main's id, then the apps synced, waiting and held.
 		expect(listed).toEqual(['MainServer01', 'notes', 'todo', 'photos']);
 	});
@@ -385,21 +462,22 @@ describe('UpstreamPanel on a subordinate', () => {
 
 		button('Unlink').click();
 		await settle();
-		const dialog = document.querySelector('[role="dialog"]') as HTMLElement;
-		expect(dialog.textContent).toContain('Unlink from Desk?');
-		expect(dialog.textContent).toContain('No data is deleted');
-		button('Cancel', dialog).click();
+		expect(dialog().textContent).toContain('Unlink from Desk?');
+		expect(dialog().textContent).toContain('No data is deleted');
+		button('Cancel', dialog()).click();
 		await settle();
 		expect(unlink).not.toHaveBeenCalled();
 
 		button('Unlink').click();
 		await settle();
 		upstream.mockResolvedValue(asMain);
-		button('Unlink', document.querySelector('[role="dialog"]') as HTMLElement).click();
+		button('Unlink', dialog()).click();
 		await settle();
 		expect(unlink).toHaveBeenCalledTimes(1);
 		expect(text()).toContain('Unlinked. This server is a main again.');
-		expect(document.querySelector('textarea')).not.toBeNull();
+		expect(panel()).toBeNull();
+		expect(button('Link…')).toBeDefined();
+		expect(document.activeElement?.id).toBe('server-h');
 	});
 
 	it('says when the main could not be told', async () => {
@@ -409,7 +487,8 @@ describe('UpstreamPanel on a subordinate', () => {
 		await settle();
 		button('Unlink').click();
 		await settle();
-		button('Unlink', document.querySelector('[role="dialog"]') as HTMLElement).click();
+		upstream.mockResolvedValue(asMain);
+		button('Unlink', dialog()).click();
 		await settle();
 		expect(text()).toContain("remove it on the main's page, under Devices.");
 	});
