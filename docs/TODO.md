@@ -2,10 +2,6 @@
 
 Open work, and what is left to check. Remove an item when it is done; add what you leave undone or unverified. How things work and why: [architecture.md](architecture.md).
 
-## The family plan
-
-- **Apps and devices on every server of the family, and "only on this server" or "everywhere" when deleting** (the user's request and decisions, 2026-12-03): [plans/2026-12-03-family.md](plans/2026-12-03-family.md). Stages 1–6 (the family's registry on every server, presence across the family, pairing on any server, the family's app list, deleting only here or everywhere, the pages and docs; L43–L51) are done, and stage 7 as far as it goes without the user: `client/package.json` names `1.0.0-rc.3`, and todo's code, tests and docs for it are committed there, checked through an uncommitted `link:`. Left: the user publishes `1.0.0-rc.3` and tags `v1.0.0-rc.3` ("Waiting for the user"), todo moves to it, and the installed servers and todo are updated together.
-
 ## The files plan
 
 - **A divergence does not end by itself** when both servers come to hold the same set while it waits (a device that syncs with both writing the same merge to each): a device still has to choose, and nothing is then written. Comparing the two sets while waiting would need the app's session to the main kept open; left out for now.
@@ -14,9 +10,8 @@ Open work, and what is left to check. Remove an item when it is done; add what y
 
 ## Waiting for the user
 
-- **Release `@flighter/wss-client` 1.0.0 once a release candidate is checked,** by hand ([architecture.md](architecture.md#packaging-ci-release), "Publishing the package"; the user's decision, 2026-11-13). Done: `1.0.0-rc.1` (2026-11-13) and `1.0.0-rc.2` (2026-11-14) are on npm with their tags `v1.0.0-rc.1` and `v1.0.0-rc.2`, and todo depends on exactly `1.0.0-rc.2` (2026-11-15, pushed). In this order:
-  - publish `1.0.0-rc.3`, the family plan, which `client/package.json` names since 2026-12-03: from `client/`, `pnpm publish --access public --tag next`, and tag the server `v1.0.0-rc.3`. todo then moves to exactly `1.0.0-rc.3` (`pnpm add @flighter/wss-client@1.0.0-rc.3 --save-exact`) and commits its manifest and lockfile; its code, tests and docs for rc.3 are committed already, and it is not pushed before. A server built from `main` lists the family's servers in `welcome.servers`, which `1.0.0-rc.2` does not read, so a device on rc.2 learns no fallback servers from it (it keeps those it had): the installed servers and todo are updated together;
-  - see todo's CI pass on GitHub's runner, its server e2e tests included, and GitHub Pages serve the new build;
+- **Release `@flighter/wss-client` 1.0.0 once a release candidate is checked,** by hand ([architecture.md](architecture.md#packaging-ci-release), "Publishing the package"; the user's decision, 2026-11-13). Done: `1.0.0-rc.1` (2026-11-13), `1.0.0-rc.2` (2026-11-14) and `1.0.0-rc.3` (2026-12-03, the family plan) are on npm with their tags, and todo depends on exactly `1.0.0-rc.3` (2026-12-03, its CI checking the server out at `v1.0.0-rc.3`). In this order:
+  - push todo, and see its CI pass on GitHub's runner, its server e2e tests included, and GitHub Pages serve the new build; the installed servers are updated with it, since a device on `1.0.0-rc.2` learns no fallback servers from a server of the family plan;
   - the user checks the release candidate by hand (below). A bug found meanwhile goes out the same way, as the next candidate;
   - publish `1.0.0` from `client/` without `--tag next` (`pnpm publish --access public`), which moves `latest` to it; tag the server `v1.0.0` (C6), and todo moves to `^1.0.0`.
 
@@ -46,7 +41,6 @@ Everything about the local hub (a subordinate, handing it out, switching the mai
 - **An `apps` answer can arrive after a newer `apps` push** on a link session, so a subordinate may sync an older app list until the next change or reconnect. Rare; answering under the same lock as the pushes, as the registry does, would close it.
 - **The Upstream server row on a promoted main is wordy** (Server → Settings): tighten its text.
 - **Older servers** (moot until releases differ, since none of these versions was released): a subordinate from before the switch of the main would halt on `takeOver`, and a server from before the family plan (2026-12-03) does not link with a newer one, since `announce` and `apps` now carry the registry and the app list.
-- **todo on `1.0.0-rc.2` learns no fallback servers from a server built from `main`:** since the family plan (2026-12-03) the `welcome` lists the family's servers as `servers`, not `subordinates`, which rc.2 does not read; it keeps the fallbacks it had, and syncs with the server it paired with as before. todo's code and tests are on `1.0.0-rc.3` already, its manifest moves once the user publishes it ("Waiting for the user").
 - **The installed server ignores data in the old layout:** a server updated from before 2026-11-13 finds no data in `<data folder>/apps/` (nothing migrates, D12); move it into `WSS-Data/apps/` by hand, or start over.
 - **The main's Apps tab drops a divergence's mark once a device of the main chose,** while the choice still waits to reach the subordinate (`Hub.Divergences` lists only those waiting for a choice); the subordinate's page keeps the mark until the choice arrives there.
 - **An installed server updated past 2026-11-13** keeps an old `history/` folder in each app's folder, unused (delete it by hand), and logs `history` and `maxBytes` in `apps.json` as unknown keys, giving each app the default quota.

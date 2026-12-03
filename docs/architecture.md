@@ -1050,7 +1050,7 @@ The engine moved from one document, `data.json`, to the app's whole set, with tr
 
 ### The family plan (the user's decisions, 2026-12-03)
 
-The user asked for apps and devices to reach every server of the family, wherever they are added or removed, and for a delete that asks "only on this server" or "everywhere". The plan is in stages; these are the decisions so far.
+The user asked for apps and devices to reach every server of the family, wherever they are added or removed, and for a delete that asks "only on this server" or "everywhere". The plan, its stages and its progress are in [plans/2026-12-03-family.md](plans/2026-12-03-family.md); it is done, and the client package went out with it as `1.0.0-rc.3`. Its decisions:
 
 - **L43, every server holds the family's registry whole,** in its own `devices.json`, instead of a main's registry and a subordinate's replica of it: a subordinate's page shows, renames, moves and removes the family's devices, and a change there reaches the main with its next announce. Every `announce` carries the subordinate's registry; the main merges it and pushes the result, and the subordinate merges that back (`Hub.MergeFamily`), announcing again while it holds something the main lacks. The handover of a main that stepped down, the replica, `Hub.Replicate`, `Hub.Adopt` and `upstream.json`'s `devices`, `removed` and `handover` went with it. `proto` stays 1: nothing was released (the user's rule: no compatibility).
   - Cost: every change to the registry is a whole-registry announce and push, which the one frame of at most 256 KiB bounds (about 700 devices).
