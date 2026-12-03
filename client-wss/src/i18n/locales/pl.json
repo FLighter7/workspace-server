@@ -19,7 +19,7 @@
 	"settingsTitle": "Ustawienia",
 	"serverNameRow": "{name} — widoczna na urządzeniach",
 	"udpPortRow": "{port} · po zmianie urządzenia parują się ponownie",
-	"dataFreeRow": "wolne: {size}",
+	"dataFreeRow": "Wolne: {size}",
 	"change": "Zmień",
 	"changeServerName": "Zmień nazwę serwera",
 	"changeUdpPort": "Zmień port UDP",

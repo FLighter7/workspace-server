@@ -19,7 +19,7 @@
 	"settingsTitle": "Настройки",
 	"serverNameRow": "{name} — показывается на устройствах",
 	"udpPortRow": "{port} · после смены устройства подключаются заново",
-	"dataFreeRow": "свободно {size}",
+	"dataFreeRow": "Свободно {size}",
 	"change": "Изменить",
 	"changeServerName": "Изменить имя сервера",
 	"changeUdpPort": "Изменить UDP-порт",
