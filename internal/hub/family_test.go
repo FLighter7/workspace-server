@@ -73,9 +73,9 @@ func TestTermGoesToFollow(t *testing.T) {
 	}
 }
 
-// A server-kind device of the replica, another server of the family, opens
-// a link session on a subordinate to tell a term, and nothing else: no app
-// session, no app list, no announce, no code.
+// On a subordinate, a server-kind device of the family's registry (another
+// server of the family) opens a link session to tell a term, and nothing
+// else: no app session, no app list, no announce, no code.
 func TestAFamilyServerMayOnlyTellATerm(t *testing.T) {
 	e := newEnv(t)
 	e.hub.d.Role = func() string { return protocol.RoleSubordinate }
@@ -85,7 +85,10 @@ func TestAFamilyServerMayOnlyTellATerm(t *testing.T) {
 		return protocol.TermAnswer{Term: 1, Main: "Lp7tOp0123ab"}, nil
 	}
 	token := "family-token"
-	e.hub.Replicate([]devices.Entry{{ID: "Laptop00000001", Kind: devices.KindServer, TokenHash: hashOf(token)}})
+	family := []devices.Entry{{ID: "Laptop00000001", Kind: devices.KindServer, TokenHash: hashOf(token)}}
+	if _, err := e.hub.MergeFamily(family, nil, devices.Self{ServerID: "srv-1"}, "Desk00000001"); err != nil {
+		t.Fatal(err)
+	}
 
 	s, fc := e.connect(t, "192.168.1.9:5000")
 	s.HandleText(helloFrame("todo", "Laptop00000001", token))
@@ -103,15 +106,17 @@ func TestAFamilyServerMayOnlyTellATerm(t *testing.T) {
 		t.Errorf("Follow called %d times", followed)
 	}
 
-	// A registry without it closes its sessions.
-	e.hub.Replicate(nil)
+	// Removed in the family, it is no longer admitted, and its session
+	// closes.
+	if _, err := e.hub.MergeFamily(nil, []devices.Tombstone{{ID: "Laptop00000001", At: e.clock.Now()}}, devices.Self{ServerID: "srv-1"}, "Desk00000001"); err != nil {
+		t.Fatal(err)
+	}
 	waitFor(t, "the family session to close", linkFc.isClosed)
 }
 
-// A subordinate that was a main hands its registry over in its announce:
-// the main merges it, less what it removed, and answers with the result.
-// Only a main takes a registry over.
-func TestAnnounceHandsARegistryOver(t *testing.T) {
+// A subordinate's announce carries its registry: the main merges it, less
+// what it removed, and answers with the result. Only a main takes one.
+func TestAnnounceMergesTheSubordinatesRegistry(t *testing.T) {
 	e := newEnv(t)
 	kept, _ := e.device(t, "todo")
 	removed, _ := e.device(t, "todo")
@@ -131,10 +136,10 @@ func TestAnnounceHandsARegistryOver(t *testing.T) {
 	last := got[len(got)-1]
 	wantApps := []any{entryOf(e, t, "Handed00000001"), entryOf(e, t, kept)}
 	if apps := appDevices(last); len(apps) != 2 || !reflect.DeepEqual(apps[0], wantApps[0]) && !reflect.DeepEqual(apps[1], wantApps[0]) {
-		t.Errorf("the registry after the handover %v, want the handed device and the one kept", last)
+		t.Errorf("the registry after the announce %v, want the subordinate's device and the one kept", last)
 	}
 	if _, ok := e.devices.Get(removed); ok {
-		t.Error("a device removed here came back with the handover")
+		t.Error("a device removed here came back with the subordinate's registry")
 	}
 	if d, ok := e.devices.Get("Handed00000001"); !ok || d.Name != "Tablet" {
 		t.Errorf("the handed device %+v", d)

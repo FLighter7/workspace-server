@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
 
 func laptop() Server {
@@ -177,8 +178,8 @@ func TestRenameServer(t *testing.T) {
 	if err := r.RenameServer(srv.ID, "Laptop 2"); err != nil {
 		t.Fatal(err)
 	}
-	if e := r.Entries(); e[0].ServerName != "" || strings.Contains(string(readFile(t, path)), "serverNames") {
-		t.Errorf("under its own name again it has the user's: %+v", e[0])
+	if e := r.Entries(); e[0].ServerName != "" || e[0].ServerNameAt.IsZero() || strings.Contains(string(readFile(t, path)), "Work laptop") {
+		t.Errorf("under its own name again it has the user's, or the family does not learn when: %+v", e[0])
 	}
 
 	if err := r.RenameServer(srv.ID, "Work"); err != nil {
@@ -192,43 +193,39 @@ func TestRenameServer(t *testing.T) {
 }
 
 // The role of main goes to the server the user named and comes back, and the
-// name is still there; the new main's word on the others' names holds.
+// name is still there; a later name given on the new main holds.
 func TestServerNamesThroughASwitch(t *testing.T) {
 	desk, path, _ := openFresh(t)
 	lap := linkedLaptop(t, desk)
 	if err := desk.RenameServer(lap.ID, "Work laptop"); err != nil {
 		t.Fatal(err)
 	}
-	nas := Entry{ID: "Srv0000000000nas", Kind: KindServer, Name: "NAS", TokenHash: strings.Repeat("a", 64), ServerName: "Cellar"}
+	nas := Entry{ID: "Srv0000000000nas", Kind: KindServer, Name: "NAS", TokenHash: strings.Repeat("a", 64), ServerName: "Cellar", ServerNameAt: newClock().now()}
 	nasServer := laptop()
 	nasServer.ServerID, nasServer.Name = "Nas0Nas0Nas0", "NAS"
 	nas.Server = &nasServer
-	if _, err := desk.Merge([]Entry{nas}, nil, Self{}); err != nil {
+	if _, err := desk.Merge([]Entry{nas}, nil, MergeOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	if got := shownName(t, desk, nas.ID); got != "Cellar" {
 		t.Errorf("a server merged in is %q, want the name it came with", got)
 	}
 
-	// The laptop takes the role over: the desk's registry becomes its own.
-	taken, _, _ := openFresh(t)
-	taken.SetReplica(desk.Entries())
-	if _, err := taken.Merge(taken.Replica(), nil, Self{ServerID: laptop().ServerID}); err != nil {
+	// The laptop, which holds the family's registry, takes the role over.
+	taken, _, takenClock := openFresh(t)
+	if _, err := taken.Merge(desk.Entries(), desk.Removed(), MergeOptions{Self: Self{ServerID: laptop().ServerID}, TheirsWinTies: true}); err != nil {
 		t.Fatal(err)
 	}
 	if got := shownName(t, taken, nas.ID); got != "Cellar" {
 		t.Errorf("on the new main it is %q, want Cellar", got)
 	}
+	takenClock.advance(time.Minute)
 	if err := taken.RenameServer(nas.ID, "Attic"); err != nil {
 		t.Fatal(err)
 	}
 
-	// The desk follows it, and then is the main again.
-	if err := desk.Clear(); err != nil {
-		t.Fatal(err)
-	}
-	desk.SetReplica(taken.Entries())
-	if _, err := desk.Merge(desk.Replica(), nil, Self{}); err != nil {
+	// The desk steps down and follows it, and then is the main again.
+	if _, err := desk.Merge(taken.Entries(), taken.Removed(), MergeOptions{Peer: laptop().ServerID, TheirsWinTies: true}); err != nil {
 		t.Fatal(err)
 	}
 	back, _, err := desk.MintServer(laptop())
@@ -249,7 +246,7 @@ func TestServerNamesThroughASwitch(t *testing.T) {
 	}
 
 	// Removed by the family, the server takes its name with it.
-	if _, err := desk.Merge(nil, []Tombstone{{ID: nas.ID, At: newClock().now()}}, Self{}); err != nil {
+	if _, err := desk.Merge(nil, []Tombstone{{ID: nas.ID, At: newClock().now()}}, MergeOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	if strings.Contains(string(readFile(t, path)), "Attic") {
@@ -269,7 +266,7 @@ func TestServerNameValidate(t *testing.T) {
 		t.Error("a server's name over 64 characters was valid")
 	}
 	path := filepath.Join(t.TempDir(), "devices.json")
-	if err := os.WriteFile(path, []byte(`{"devices":[],"serverNames":{"not an id":"x"}}`), 0o600); err != nil {
+	if err := os.WriteFile(path, []byte(`{"devices":[],"serverNames":{"not an id":{"name":"x","at":"2026-12-03T00:00:00Z"}}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := Open(path, newClock().now); err == nil {
@@ -298,8 +295,8 @@ func serverJSON(t *testing.T, s Server) string {
 		`","fingerprint":"` + s.Fingerprint + `","port":47801,"hosts":["a.local"]}`
 }
 
-// Entries is the own devices, server-kind ones first, then sorted by app and
-// id, with their hashes and labels: never the replica.
+// Entries is the family's devices, server-kind ones first, then sorted by
+// app and id, with their hashes, their labels and when each changed.
 func TestEntries(t *testing.T) {
 	r, _, _ := openFresh(t)
 	todo, _, _ := r.Pair("todo", "Phone")
@@ -308,53 +305,31 @@ func TestEntries(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r.SetReplica([]Entry{{ID: "Dev0123456789ab", App: "todo", TokenHash: strings.Repeat("a", 64)}})
+	at := todo.PairedAt
 	want := []Entry{
 		{ID: laptop.ID, App: "", Kind: KindServer, Name: "Laptop", TokenHash: laptop.TokenHash, PairedAt: laptop.PairedAt},
-		{ID: notes.ID, App: "notes", Name: "Phone", TokenHash: notes.TokenHash, PairedAt: notes.PairedAt, Machine: notes.Machine, MachineName: "Phone"},
-		{ID: todo.ID, App: "todo", Name: "Phone", TokenHash: todo.TokenHash, PairedAt: todo.PairedAt, Machine: todo.Machine, MachineName: "Phone"},
+		{ID: notes.ID, App: "notes", Name: "Phone", TokenHash: notes.TokenHash, PairedAt: at, Machine: notes.Machine, MachineAt: at, MachineName: "Phone", MachineNameAt: at},
+		{ID: todo.ID, App: "todo", Name: "Phone", TokenHash: todo.TokenHash, PairedAt: at, Machine: todo.Machine, MachineAt: at, MachineName: "Phone", MachineNameAt: at},
 	}
 	if got := r.Entries(); !reflect.DeepEqual(got, want) {
 		t.Errorf("Entries = %+v, want %+v", got, want)
 	}
 }
 
-// The replica is admitted by its hashes, never listed or written, and an
-// own device wins an id the two share.
-func TestReplica(t *testing.T) {
-	r, path, _ := openFresh(t)
-	own, ownToken, _ := r.Pair("todo", "Phone")
-	r.SetReplica([]Entry{
-		{ID: "Dev0123456789ab", App: "todo", TokenHash: hashToken("tok")},
-		{ID: own.ID, App: "todo", TokenHash: hashToken("other")},
-		{ID: "x", App: "Bad App", TokenHash: hashToken("tok")},
-	})
-	if d, ok := r.Authenticate("todo", "Dev0123456789ab", "tok"); !ok || !d.Replica {
-		t.Errorf("Authenticate the main's device = %+v, %v", d, ok)
+// A device of the family is admitted by the hash its registry holds,
+// whichever server it paired on, and to its own app only.
+func TestAMergedDeviceIsAdmitted(t *testing.T) {
+	r, _, _ := openFresh(t)
+	if _, err := r.Merge([]Entry{{ID: "Dev0123456789ab", App: "todo", TokenHash: hashToken("tok")}}, nil, MergeOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := r.Authenticate("todo", "Dev0123456789ab", "tok"); !ok {
+		t.Error("a device merged in is not admitted")
 	}
 	if _, ok := r.Authenticate("notes", "Dev0123456789ab", "tok"); ok {
-		t.Error("the main's device was admitted to another app")
+		t.Error("a device merged in was admitted to another app")
 	}
-	if _, ok := r.Authenticate("todo", own.ID, "other"); ok {
-		t.Error("the replica's hash won over an own device's")
-	}
-	if _, ok := r.Authenticate("todo", own.ID, ownToken); !ok {
-		t.Error("the own device lost its id to the replica")
-	}
-	if n := len(r.Replica()); n != 2 {
-		t.Errorf("replica holds %d, want the 2 valid entries", n)
-	}
-	if list := r.List(); len(list) != 1 {
-		t.Errorf("List = %+v, want the own device only", list)
-	}
-	if r.Remove("Dev0123456789ab") {
-		t.Error("Remove removed a device of the replica")
-	}
-	if strings.Contains(string(readFile(t, path)), "Dev0123456789ab") {
-		t.Error("the replica was written to devices.json")
-	}
-	r.SetReplica(nil)
-	if _, ok := r.Get("Dev0123456789ab"); ok {
-		t.Error("the replica kept a device after SetReplica(nil)")
+	if !r.Remove("Dev0123456789ab") {
+		t.Error("a device merged in cannot be removed")
 	}
 }

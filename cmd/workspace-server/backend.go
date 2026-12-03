@@ -450,8 +450,12 @@ func (s *server) Devices() []web.DeviceInfo {
 	return out
 }
 
-// RenameServer names a linked server, and tells the subordinates.
+// RenameServer names a linked server, and tells the family. A subordinate
+// shows the family's servers only: they are named on the main's page.
 func (s *server) RenameServer(id, name string) error {
+	if s.link.Role() == upstream.RoleSubordinate {
+		return web.ErrFamilyServer
+	}
 	if err := s.devices.RenameServer(id, name); err != nil {
 		return err
 	}
@@ -459,27 +463,28 @@ func (s *server) RenameServer(id, name string) error {
 	return nil
 }
 
-func (s *server) RemoveDevice(id string) bool {
-	return s.hub.RemoveDevice(id)
+// RemoveDevice removes a device from the family. A subordinate removes no
+// server of the family: that would unlink it from the main.
+func (s *server) RemoveDevice(id string) error {
+	if d, ok := s.devices.Get(id); ok && d.IsServer() && s.link.Role() == upstream.RoleSubordinate {
+		return web.ErrFamilyServer
+	}
+	if !s.hub.RemoveDevice(id) {
+		return devices.ErrNoDevice
+	}
+	return nil
 }
 
-// Machines lists this server's machines, then those of its main's registry
-// it does not hold itself.
+// Machines lists the machines of the family's devices.
 func (s *server) Machines() []web.MachineInfo {
 	out := []web.MachineInfo{}
-	seen := map[string]bool{}
-	for _, list := range [][]devices.Machine{s.devices.Machines(), s.devices.ReplicaMachines()} {
-		for _, m := range list {
-			if !seen[m.ID] {
-				seen[m.ID] = true
-				out = append(out, web.MachineInfo{ID: m.ID, Name: m.Name})
-			}
-		}
+	for _, m := range s.devices.Machines() {
+		out = append(out, web.MachineInfo{ID: m.ID, Name: m.Name})
 	}
 	return out
 }
 
-// RenameMachine names a machine, and tells the subordinates.
+// RenameMachine names a machine, and tells the family.
 func (s *server) RenameMachine(id, name string) error {
 	if err := s.devices.RenameMachine(id, name); err != nil {
 		return err
@@ -488,7 +493,7 @@ func (s *server) RenameMachine(id, name string) error {
 	return nil
 }
 
-// MoveDevice puts a device on another machine, and tells the subordinates.
+// MoveDevice puts a device on another machine, and tells the family.
 func (s *server) MoveDevice(id, machine string) (string, error) {
 	got, err := s.devices.MoveDevice(id, machine)
 	if err != nil {

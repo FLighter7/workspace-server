@@ -35,7 +35,8 @@ func TestPairToAMachine(t *testing.T) {
 	if lost.Machine == "" || lost.Machine == phone.Machine || lost.Machine == "NoSuchMachine" {
 		t.Errorf("a device paired to a machine that is gone is on %q", lost.Machine)
 	}
-	want := []Machine{{ID: phone.Machine, Name: "iPhone"}, {ID: lost.Machine, Name: "Windows"}}
+	// Named when the device first paired on it.
+	want := []Machine{{ID: phone.Machine, Name: "iPhone", NameAt: phone.PairedAt}, {ID: lost.Machine, Name: "Windows", NameAt: lost.PairedAt}}
 	if got := r.Machines(); !reflect.DeepEqual(got, want) {
 		t.Errorf("Machines = %+v, want %+v", got, want)
 	}
@@ -202,7 +203,7 @@ func TestOpenRejectsInvalidMachines(t *testing.T) {
 }
 
 // A registry merged in brings its machines along; a machine this server
-// already has keeps its own name.
+// already has keeps the name it was given later.
 func TestMergeKeepsMachines(t *testing.T) {
 	r, _, _ := openFresh(t)
 	own, _ := mustPair(t, r, "todo", "iPhone Safari")
@@ -215,7 +216,7 @@ func TestMergeKeepsMachines(t *testing.T) {
 		{ID: "Dev0000000000bb", App: "todo", Name: "Mac Safari", TokenHash: hash, Machine: "Mac0000000000ab", MachineName: "Desk"},
 		{ID: "Dev0000000000cc", App: "todo", Name: "Android Chrome", TokenHash: hash},
 	}
-	if _, err := r.Merge(list, nil, Self{}); err != nil {
+	if _, err := r.Merge(list, nil, MergeOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	names := map[string]string{}
@@ -227,24 +228,6 @@ func TestMergeKeepsMachines(t *testing.T) {
 	}
 	if d, _ := r.Get("Dev0000000000aa"); d.Machine != own.Machine {
 		t.Errorf("the merged device is on %q, want %q", d.Machine, own.Machine)
-	}
-}
-
-// A subordinate keeps the machines its main's registry names, for its page.
-func TestReplicaMachines(t *testing.T) {
-	r, _, _ := openFresh(t)
-	hash := strings.Repeat("c", 64)
-	r.SetReplica([]Entry{
-		{ID: "Dev0000000000aa", App: "todo", Name: "iPhone Safari", TokenHash: hash, Machine: "Mac0000000000aa", MachineName: "Phone"},
-		{ID: "Dev0000000000bb", App: "notes", Name: "iPhone Safari", TokenHash: hash, Machine: "Mac0000000000aa", MachineName: "Phone"},
-		{ID: "Dev0000000000cc", App: "todo", Name: "Windows Edge", TokenHash: hash, Machine: "Mac0000000000bb"},
-	})
-	want := []Machine{{ID: "Mac0000000000aa", Name: "Phone"}, {ID: "Mac0000000000bb", Name: "Windows"}}
-	if got := r.ReplicaMachines(); !reflect.DeepEqual(got, want) {
-		t.Errorf("ReplicaMachines = %+v, want %+v", got, want)
-	}
-	if got := r.Machines(); len(got) != 0 {
-		t.Errorf("the main's machines were taken as this server's own: %+v", got)
 	}
 }
 

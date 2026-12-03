@@ -683,6 +683,9 @@ func newServer(opts serverOptions, logger *log.Logger) (*server, error) {
 		ChooseOwn:   func(app, keep string) bool { return s.link.ChooseOwn(app, keep) },
 		// An app removed here stops its sync with the main first.
 		RemovingApp: func(app string) func() { return s.link.AppRemoving(app) },
+		// A change this server makes to the family's registry goes to the
+		// main when this server is a subordinate.
+		RegistryChanged: func() { s.link.RegistryChanged() },
 	})
 	s.link, err = upstream.Open(upstream.Deps{
 		Path:       filepath.Join(dir, upstreamFile),
@@ -695,10 +698,9 @@ func newServer(opts serverOptions, logger *log.Logger) (*server, error) {
 		Writer:     s.hub,
 		Dial:       s.dialUpstream,
 		// What the link announces to the main, which hands it out to its
-		// devices, and the main's devices, which this server then admits.
-		Self:  s.self,
-		Admit: s.hub.Replicate,
-		Logf:  func(format string, args ...any) { s.logf("upstream: "+format, args...) },
+		// devices, with the family's registry.
+		Self: s.self,
+		Logf: func(format string, args ...any) { s.logf("upstream: "+format, args...) },
 	})
 	if err != nil {
 		return nil, err

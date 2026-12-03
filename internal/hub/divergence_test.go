@@ -211,8 +211,12 @@ func TestDivergedRefusals(t *testing.T) {
 		t.Error("a divergence from a server that never announced was taken, or closed the session")
 	}
 
+	// Another server of the family, on a subordinate.
+	e.hub.d.Role = func() string { return protocol.RoleSubordinate }
 	fam := devices.Entry{ID: "Fam0123456789ab", Kind: devices.KindServer, Name: "Tablet", TokenHash: hashOf("tok-fam")}
-	e.hub.Replicate([]devices.Entry{fam})
+	if _, err := e.hub.MergeFamily([]devices.Entry{fam}, nil, devices.Self{ServerID: "srv-1"}, "Desk00000001"); err != nil {
+		t.Fatal(err)
+	}
 	famS, famFc := e.linkSession(t, "192.168.1.40:5000", fam.ID, "tok-fam")
 	famS.HandleText(divergedFrame("todo", since1))
 	expectClosedWithError(t, famFc, protocol.CodeProtocol)

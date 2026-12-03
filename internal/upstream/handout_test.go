@@ -3,6 +3,7 @@ package upstream
 import (
 	"context"
 	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -11,9 +12,10 @@ import (
 )
 
 // Handing subordinates out to devices, on real servers linked over WebRTC:
-// the subordinate announces itself, the main lists it in every welcome and
-// sends it its device registry, and the subordinate admits the main's
-// devices, also while the main is away and after a restart.
+// the subordinate announces itself with its registry of the family, the
+// main lists it in every welcome and sends it the merged registry, and the
+// subordinate admits the family's devices, also while the main is away and
+// after a restart.
 
 // The subordinate announces itself at every link session, and again when
 // how devices reach it changes; the main lists it in every welcome, and a
@@ -68,10 +70,11 @@ func TestAnnounceAndWelcomeList(t *testing.T) {
 	}
 }
 
-// The main's registry reaches the subordinate at every link session and on
-// every change: a device paired on the main is admitted on the subordinate,
-// and one removed on the main is refused there, its session closed.
-// upstream.json keeps the hashes, never a token.
+// The family's registry travels both ways: a device paired on the main is
+// admitted on the subordinate, which keeps it in its devices.json (the
+// token's hash, never the token); a machine renamed on the subordinate is
+// renamed on the main; and a device removed on either is refused on both,
+// its sessions closed.
 func TestRegistryReplication(t *testing.T) {
 	main := startNode(t, "Desk")
 	sub := startNode(t, "Laptop")
@@ -84,13 +87,39 @@ func TestRegistryReplication(t *testing.T) {
 	if st := sub.link.Status(); st.Devices != 1 {
 		t.Errorf("status %+v, want 1 device admitted", st)
 	}
-	raw, err := os.ReadFile(sub.linkDeps.Path)
+	raw, err := os.ReadFile(filepath.Join(sub.dir, "devices.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	d, _ := main.devices.Get(id)
 	if !strings.Contains(string(raw), d.TokenHash) || strings.Contains(string(raw), token) {
-		t.Errorf("upstream.json %s: want the token's hash and never the token", raw)
+		t.Errorf("devices.json %s: want the token's hash and never the token", raw)
+	}
+
+	// Renamed on the subordinate, later than on the main: the main takes it.
+	if err := sub.devices.RenameMachine(d.Machine, "Laptop's name"); err != nil {
+		t.Fatal(err)
+	}
+	sub.hub.DevicesChanged()
+	waitFor(t, "the main to take the name given on the subordinate", func() bool {
+		for _, m := range main.devices.Machines() {
+			if m.ID == d.Machine {
+				return m.Name == "Laptop's name"
+			}
+		}
+		return false
+	})
+
+	// Removed on the subordinate: the main removes it too.
+	other, otherToken := main.pair("todo")
+	waitFor(t, "the subordinate to admit the second device", func() bool { _, ok := sub.devices.Get(other); return ok })
+	onMain := main.connect("todo", other, otherToken)
+	sub.hub.RemoveDevice(other)
+	waitFor(t, "the main to drop the device removed on the subordinate", func() bool { _, ok := main.devices.Get(other); return !ok })
+	select {
+	case <-onMain.cl.Done():
+	case <-ctx(t).Done():
+		t.Fatal("the removed device's session on the main stayed open")
 	}
 
 	main.hub.RemoveDevice(id)
@@ -152,8 +181,8 @@ func TestReplicaWhileTheMainIsAway(t *testing.T) {
 	sub.connect("todo", kept, keptToken)
 }
 
-// A subordinate the main removed forgets the main's registry along with
-// the link: the main's devices are no longer admitted there.
+// A subordinate the main removed is no longer of the family: it forgets the
+// family's registry, and the family's devices are no longer admitted there.
 func TestRemovedSubordinateForgetsTheRegistry(t *testing.T) {
 	main := startNode(t, "Desk")
 	sub := startNode(t, "Laptop")
@@ -170,12 +199,8 @@ func TestRemovedSubordinateForgetsTheRegistry(t *testing.T) {
 	if _, ok := sub.devices.Get(id); ok {
 		t.Error("the main's device is still admitted")
 	}
-	saved, err := load(sub.linkDeps.Path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(saved.Devices) != 0 {
-		t.Errorf("upstream.json still holds %+v", saved.Devices)
+	if list := sub.devices.List(); len(list) != 0 {
+		t.Errorf("the registry still holds %+v", list)
 	}
 }
 

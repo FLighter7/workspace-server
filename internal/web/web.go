@@ -82,6 +82,9 @@ var (
 	// ErrNotMain: a subordinate issues no pairing codes; devices pair with
 	// its main.
 	ErrNotMain = errors.New("this server is linked to a main server, and devices pair with the main")
+	// ErrFamilyServer: on a subordinate, the family's servers are shown
+	// only; they are renamed and removed on the main's page.
+	ErrFamilyServer = errors.New("the servers of the family are renamed and removed on the main server's page")
 	// ErrHasSubordinates: other servers are linked to this one, so it does
 	// not link to another main.
 	ErrHasSubordinates = errors.New("other servers are linked to this one; remove them before linking it to another main")
@@ -193,16 +196,16 @@ type Backend interface {
 	OpenFolder(id string) error
 	Devices() []DeviceInfo
 	// RenameServer gives the server of the server-kind device id a name of
-	// the user's. Its errors wrap devices.ErrNoDevice or
-	// devices.ErrInvalidName, or are internal.
+	// the user's. Its errors wrap devices.ErrNoDevice,
+	// devices.ErrInvalidName or ErrFamilyServer (on a subordinate), or are
+	// internal.
 	RenameServer(id, name string) error
-	// RemoveDevice removes the device and closes its session. It reports
-	// false when there is no such device.
-	RemoveDevice(id string) bool
-	// Machines returns the machines devices of apps are paired on: this
-	// server's own, and on a subordinate also its main's, as the main's
-	// registry names them, which the page offers when it asks the main for a
-	// pairing code (InviteUpstream).
+	// RemoveDevice removes the device from the family and closes its
+	// sessions. Its errors wrap devices.ErrNoDevice or ErrFamilyServer (a
+	// server-kind device, on a subordinate), or are internal.
+	RemoveDevice(id string) error
+	// Machines returns the machines the family's devices of apps are paired
+	// on.
 	Machines() []MachineInfo
 	// RenameMachine names a machine. Its errors wrap devices.ErrNoMachine or
 	// devices.ErrInvalidName, or are internal.

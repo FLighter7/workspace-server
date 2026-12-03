@@ -75,6 +75,9 @@ const (
 const (
 	defaultMinBackoff = time.Second
 	defaultMaxBackoff = 30 * time.Second
+	// announceGap is the least time between two announces on one link
+	// session.
+	announceGap = time.Second
 	// blockedWait is how long the link waits after the main blocked its
 	// address, which lasts 10 minutes at most.
 	blockedWait = time.Minute
@@ -121,17 +124,20 @@ func (e *RefusedError) Unwrap() error { return e.Err }
 
 // Writer is what the link writes through: the hub, which takes the main's
 // documents in as one transaction (LinkTx) and tells this server's sessions,
-// tells link sessions of this server when its app list changes, and changes
-// this server's own devices and sessions when it becomes the main or steps
-// down.
+// tells link sessions of this server when its app list changes, merges the
+// main's registry of the family into this one, and changes this server's
+// devices and sessions when it becomes the main, steps down or leaves the
+// family.
 type Writer interface {
 	// BeginLink opens the link's transaction tx on app here, or returns to
 	// it with what it staged.
 	BeginLink(app, tx string) (*hub.LinkTx, []store.Staged, error)
 	AppsChanged()
-	// Adopt merges a registry of the family into this server's own devices.
-	Adopt(list []devices.Entry, removed []devices.Tombstone, self devices.Self) (bool, error)
-	// ClearDevices forgets this server's own devices, handed over to its main.
+	// MergeFamily merges the main's registry into this one, and reports
+	// whether this one is ahead of it.
+	MergeFamily(list []devices.Entry, removed []devices.Tombstone, self devices.Self, main string) (bool, error)
+	// ClearDevices forgets the family's registry: this server left the
+	// family.
 	ClearDevices() error
 	// MintServer gives a server a server-kind device here, and its token.
 	MintServer(s devices.Server) (device, token string, err error)
@@ -155,8 +161,9 @@ type Writer interface {
 type Deps struct {
 	Path       string // upstream.json
 	FamilyPath string // family.json: a main's term, and whom it waits for
-	// Devices is this server's device registry, which the link reads when it
-	// switches the main; its changes go through Writer.
+	// Devices is the family's device registry as this server holds it, which
+	// the link announces to the main and reads when it switches the main;
+	// its changes go through Writer.
 	Devices  *devices.Registry
 	ServerID string        // this server's own, to refuse its own code
 	Name     func() string // this server's name, which the main shows
@@ -166,14 +173,11 @@ type Deps struct {
 	// Dial opens a session to the main for app ("" for the link session).
 	Dial func(ctx context.Context, t wsclient.Target, app string) (*wsclient.Client, error)
 	// Self, if set, is how devices reach this server, read at every
-	// announce: the link announces it to a main that takes announce.
+	// announce: the link announces it to a main that takes announce, with
+	// the family's registry as this server holds it.
 	Self func() wsclient.Server
-	// Admit, if set, is given the main's device registry whenever it
-	// changes, and the one upstream.json kept when the link opens: the
-	// devices this server admits on the main's word (devices.SetReplica).
-	Admit func(list []devices.Entry)
-	Now   func() time.Time
-	Logf  func(format string, args ...any)
+	Now  func() time.Time
+	Logf func(format string, args ...any)
 	// MinBackoff and MaxBackoff bound the wait before reconnecting; 0 means
 	// 1 s and 30 s.
 	MinBackoff, MaxBackoff time.Duration
@@ -207,8 +211,8 @@ type Status struct {
 	// is tried again after each wait, until it succeeds: "quota" when the
 	// documents would take this server or the main past the app's quota.
 	Failing map[string]string `json:"failing,omitempty"`
-	// Devices counts the main's devices of apps this server admits: the
-	// registry the main last sent, without the other servers.
+	// Devices counts the family's devices of apps this server admits,
+	// without the other servers.
 	Devices int `json:"devices,omitempty"`
 	// Term is the family's term as this server knows it.
 	Term int `json:"term"`
@@ -318,11 +322,6 @@ func Open(d Deps) (*Link, error) {
 		if fam, err = loadFamily(d.FamilyPath); err != nil {
 			return nil, err
 		}
-	}
-	if st != nil && d.Admit != nil {
-		// Admitted at once, before the main is reached: that is what lets
-		// its devices sync here while it is away.
-		d.Admit(slices.Clone(st.Devices))
 	}
 	return &Link{
 		d: d, st: st, fam: fam, kick: make(chan struct{}, 1), watchKick: make(chan struct{}, 1),
@@ -460,9 +459,11 @@ func (l *Link) status() Status {
 	}
 	at := l.st.LinkedAt
 	st.ServerID, st.Name, st.Hosts, st.LinkedAt = l.st.ServerID, l.st.Name, append([]string(nil), l.st.Hosts...), &at
-	for _, d := range l.st.Devices {
-		if !d.IsServer() {
-			st.Devices++
+	if l.d.Devices != nil {
+		for _, d := range l.d.Devices.List() {
+			if !d.IsServer() {
+				st.Devices++
+			}
 		}
 	}
 	st.Connected, st.Halted, st.Reason, st.LastError, st.LastSync = l.connected, l.halted, l.reason, l.lastErr, l.lastSync
@@ -580,8 +581,9 @@ func (l *Link) pair(ctx context.Context, c wsclient.PairingCode) (*state, error)
 
 // Unlink ends the link: this server becomes a main again. Its data stays:
 // the apps it took from the main stay listed here, with their documents,
-// and the main keeps its own; the bases agreed with the main go. The main's devices are no longer
-// admitted here (Deps.Admit gets nil), and upstream.json is deleted. When
+// and the main keeps its own; the bases agreed with the main go. The
+// family's devices are no longer admitted here (Writer.ClearDevices: they
+// pair again to use this server alone), and upstream.json is deleted. When
 // the link is connected, the main is then asked to forget this server, so
 // that it stops handing it out to its devices; forgotten reports whether the
 // main no longer knows this server, because it forgot it now or had removed
@@ -634,9 +636,7 @@ func (l *Link) Unlink(ctx context.Context) (forgotten bool, err error) {
 	l.forgetLinks()
 	l.clearDivergences()
 	l.d.Writer.DivergencesChanged()
-	if l.d.Admit != nil {
-		l.d.Admit(nil)
-	}
+	l.leaveFamily()
 
 	if connected && !forgotten {
 		forgotten = l.forget(ctx, st)
@@ -908,18 +908,25 @@ func (l *Link) halt(err error) {
 	l.mu.Lock()
 	l.halted, l.reason, l.lastErr = true, re.Reason, err.Error()
 	l.d.Logf("the link to the main stopped: %v", err)
-	// badToken: the main removed this server, so its registry is no longer
-	// this server's to admit by.
-	forget := re.Reason == "badToken" && len(l.st.Devices) > 0
-	if forget {
-		l.st.Devices = nil
-		l.saveLocked()
-		l.d.Logf("the main's devices are no longer admitted here")
-	}
 	l.mu.Unlock()
-	if forget && l.d.Admit != nil {
-		l.d.Admit(nil)
+	// badToken: the main removed this server, which is no longer of the
+	// family, so it admits none of the family's devices.
+	if re.Reason == "badToken" {
+		l.leaveFamily()
 	}
+}
+
+// leaveFamily forgets the family's registry: this server unlinked, or its
+// main removed it, and it admits none of the family's devices any more.
+func (l *Link) leaveFamily() {
+	if l.d.Devices == nil || len(l.d.Devices.List()) == 0 && len(l.d.Devices.Removed()) == 0 {
+		return
+	}
+	if err := l.d.Writer.ClearDevices(); err != nil {
+		l.d.Logf("forget the family's devices: %v", err)
+		return
+	}
+	l.d.Logf("this server left the family: the family's devices are no longer admitted here")
 }
 
 // setReason records why the link is not connected while it is not halted:
@@ -985,35 +992,27 @@ func (l *Link) session(ctx context.Context) error {
 		return refused(err)
 	}
 	// A main that lists subordinates takes announce; one from before does
-	// not, and this server then stays unknown to its devices.
-	announces := w.Subordinates != nil && l.d.Self != nil
-	if announces {
+	// not, and this server then stays unknown to its devices. Every announce
+	// carries the family's registry as this server holds it, which the main
+	// merges, and answers with the result, merged here in turn.
+	announces := w.Subordinates != nil && l.d.Self != nil && l.d.Devices != nil
+	var lastAnnounce time.Time
+	announce := func() error {
 		select { // this announce carries the change
 		case <-l.announce:
 		default:
 		}
-		// A server that stepped down hands its own registry over, once.
-		var handover *wsclient.Registry
-		if st.Handover && l.d.Devices != nil {
-			handover = l.ownRegistry()
-		}
-		reg, err := cl.Announce(ctx, l.d.Self(), handover)
+		lastAnnounce = l.d.Now()
+		reg, err := cl.Announce(ctx, l.d.Self(), l.ownRegistry())
 		if err != nil {
 			return refused(err)
 		}
-		if handover != nil {
-			l.replicate(reg)
-			if err := l.d.Writer.ClearDevices(); err != nil {
-				l.d.Logf("forget this server's own devices, handed over to the main: %v", err)
-			} else {
-				l.mu.Lock()
-				if l.st != nil {
-					l.st.Handover = false
-					l.saveLocked()
-				}
-				l.mu.Unlock()
-				l.d.Logf("this server's own devices are the main's now (%d devices, %d removed)", len(handover.Devices), len(handover.Removed))
-			}
+		l.replicate(reg)
+		return nil
+	}
+	if announces {
+		if err := announce(); err != nil {
+			return err
 		}
 	}
 	l.setConnected(true)
@@ -1116,8 +1115,15 @@ func (l *Link) session(ctx context.Context) error {
 			if !announces {
 				continue
 			}
-			if _, err := cl.Announce(ctx, l.d.Self(), nil); err != nil {
-				return refused(err)
+			// At most one announce a second: a registry that kept finding
+			// itself ahead of the main's (a bug) would otherwise announce
+			// at the network's pace.
+			if wait := announceGap - l.d.Now().Sub(lastAnnounce); wait > 0 {
+				time.AfterFunc(wait, func() { poke(l.announce) })
+				continue
+			}
+			if err := announce(); err != nil {
+				return err
 			}
 		case req := <-l.invites:
 			// Beside the loop: the main's answer is awaited without holding
@@ -1150,25 +1156,34 @@ func latest[T any](ch chan T, v T) {
 	}
 }
 
-// replicate keeps the main's device registry: in upstream.json, so that a
-// restart still admits the main's devices while the main is out of reach,
-// and should this server become the main, and with Admit. An entry that is
-// not valid is left out.
+// replicate merges the main's registry of the family into this server's
+// (Writer.MergeFamily), which then admits the devices paired anywhere in the
+// family, while the main is out of reach and across a restart too, and
+// refuses those removed anywhere. When this server's registry holds
+// something the main's lacks, it announces again. An entry that is not valid
+// is left out.
 func (l *Link) replicate(reg wsclient.Registry) {
 	entries, removed := l.toEntries(reg)
 	l.mu.Lock()
-	if l.st == nil || (devices.Same(l.st.Devices, entries) && slices.Equal(l.st.Removed, removed)) {
+	if l.st == nil {
 		l.mu.Unlock()
 		return
 	}
-	l.st.Devices, l.st.Removed = entries, removed
-	l.saveLocked()
-	l.d.Logf("the main's device registry: %d devices admitted here", len(entries))
+	self, main := devices.Self{ServerID: l.d.ServerID, Device: l.st.Device}, l.st.ServerID
 	l.mu.Unlock()
-	if l.d.Admit != nil {
-		l.d.Admit(slices.Clone(entries))
+	ahead, err := l.d.Writer.MergeFamily(entries, removed, self, main)
+	if err != nil {
+		l.d.Logf("merge the main's device registry: %v", err)
+		return
+	}
+	if ahead {
+		poke(l.announce)
 	}
 }
+
+// RegistryChanged tells the link that this server changed the family's
+// registry itself, so that it announces it to the main. It never blocks.
+func (l *Link) RegistryChanged() { poke(l.announce) }
 
 // adopt takes the main's app list: it adds the apps this server does not
 // serve yet to apps.json, gives every app the main's quota, and returns the

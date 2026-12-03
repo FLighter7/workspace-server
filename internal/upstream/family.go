@@ -7,8 +7,8 @@ package upstream
 // main that meets a higher one steps down and links to it.
 //
 // Every server of a family can reach the others: a subordinate with its own
-// server-kind device on the main, which the main's registry (handed to
-// every subordinate, server-kind devices included) lets the others admit to
+// server-kind device on the main, which the family's registry (held whole
+// by every server, server-kind devices included) lets the others admit to
 // a link session; a subordinate that becomes the main keeps that credential
 // (family.json), so that it can tell the others it is the main now; and it
 // mints one for its former main, which never had one, to hand over when it
@@ -26,6 +26,7 @@ import (
 
 	"github.com/FLighter7/workspace-server/internal/devices"
 	"github.com/FLighter7/workspace-server/internal/fsutil"
+	"github.com/FLighter7/workspace-server/internal/hub"
 	"github.com/FLighter7/workspace-server/internal/store"
 	"github.com/FLighter7/workspace-server/internal/wsclient"
 )
@@ -317,11 +318,9 @@ func (l *Link) Promote(ctx context.Context, force bool) (followed bool, err erro
 		l.mu.Unlock()
 	}
 
-	// The main's registry becomes this server's own, less this server.
-	if _, err := l.d.Writer.Adopt(st.Devices, st.Removed, devices.Self{ServerID: l.d.ServerID, Device: st.Device}); err != nil {
-		restart()
-		return false, fmt.Errorf("adopt the main's devices: %w", err)
-	}
+	// The family's registry is this server's already: every device the main
+	// admitted is admitted here, and none pairs again. The former main has
+	// no credential anywhere, so it gets one here.
 	former := devices.Server{ServerID: st.ServerID, Name: st.Name, Password: st.Password, Fingerprint: st.Fingerprint, Port: st.Port, Hosts: append([]string(nil), st.Hosts...)}
 	device, token, err := l.d.Writer.MintServer(former)
 	if err != nil {
@@ -364,9 +363,6 @@ func (l *Link) Promote(ctx context.Context, force bool) (followed bool, err erro
 	l.forgetLinks()
 	l.clearDivergences()
 	l.d.Writer.DivergencesChanged()
-	if l.d.Admit != nil {
-		l.d.Admit(nil) // the main's devices are this server's own now
-	}
 	how := "a planned switch"
 	if force {
 		how = "a forced switch: the former main, if it still runs, steps down when the two meet"
@@ -448,10 +444,11 @@ func (l *Link) relinkLocked(m wsclient.Server, term int) {
 }
 
 // stepDown makes this server, a main, a subordinate of the main m of term,
-// with the credential device and token there: it saves upstream.json (with
-// its own registry to hand over), forgets family.json, closes the sessions
-// of its own subordinates but sender's (they reconnect, find it a
-// subordinate, and look for the main), and starts the link.
+// with the credential device and token there: it saves upstream.json,
+// forgets family.json, closes the sessions of its own subordinates but
+// sender's (they reconnect, find it a subordinate, and look for the main),
+// and starts the link, whose first announce gives the new main this
+// server's registry, as every announce does.
 func (l *Link) stepDown(m wsclient.Server, device, token string, term int, sender string) error {
 	l.mu.Lock()
 	if l.st != nil || l.closed || l.pairing || l.unlinking || l.promoting {
@@ -462,7 +459,7 @@ func (l *Link) stepDown(m wsclient.Server, device, token string, term int, sende
 		ServerID: m.ServerID, Name: m.Name, Password: m.Password, Fingerprint: m.Fingerprint, Port: m.Port,
 		Hosts:  append([]string(nil), m.Hosts...),
 		Device: device, Token: token, LinkedAt: l.d.Now().UTC(),
-		Term: term, Handover: true,
+		Term: term,
 	}
 	if err := st.validate(); err != nil {
 		l.mu.Unlock()
@@ -490,7 +487,7 @@ func (l *Link) stepDown(m wsclient.Server, device, token string, term int, sende
 	// another main now.
 	l.d.Writer.ForgetDivergences()
 	l.d.Writer.DivergencesChanged()
-	l.d.Logf("stepped down: %q (%s) is the main now, at term %d; this server links to it and hands its devices over", m.Name, m.ServerID, term)
+	l.d.Logf("stepped down: %q (%s) is the main now, at term %d; this server links to it and tells it the family's registry", m.Name, m.ServerID, term)
 	return nil
 }
 
@@ -671,7 +668,7 @@ func (l *Link) findMain(ctx context.Context) bool {
 		best *found
 		wg   sync.WaitGroup
 	)
-	for _, e := range st.Devices {
+	for _, e := range l.d.Devices.List() {
 		if !e.IsServer() || e.Server == nil || e.Server.ServerID == l.d.ServerID || e.Server.ServerID == st.ServerID {
 			continue
 		}
@@ -752,24 +749,47 @@ func (l *Link) toEntries(reg wsclient.Registry) ([]devices.Entry, []devices.Tomb
 	entries := make([]devices.Entry, 0, len(reg.Devices))
 	for _, d := range reg.Devices {
 		e := devices.Entry{ID: d.ID, App: d.App, Kind: d.Kind, Name: d.Name, TokenHash: d.TokenHash, Machine: d.Machine, MachineName: d.MachineName, ServerName: d.ServerName}
-		if d.PairedAt != "" {
-			if at, err := time.Parse(time.RFC3339, d.PairedAt); err == nil {
-				e.PairedAt = at.UTC()
+		var bad error
+		for _, f := range []struct {
+			name, value string
+			into        *time.Time
+		}{
+			{"pairedAt", d.PairedAt, &e.PairedAt},
+			{"serverAt", d.ServerAt, &e.ServerAt},
+			{"machineAt", d.MachineAt, &e.MachineAt},
+			{"machineNameAt", d.MachineNameAt, &e.MachineNameAt},
+			{"serverNameAt", d.ServerNameAt, &e.ServerNameAt},
+		} {
+			if f.value == "" {
+				continue
 			}
+			at, err := time.Parse(time.RFC3339Nano, f.value)
+			if err != nil {
+				bad = fmt.Errorf("%s: %v", f.name, err)
+				break
+			}
+			*f.into = at.UTC()
 		}
 		if d.Server != nil {
 			s := devices.Server(*d.Server)
 			e.Server = &s
 		}
-		if err := e.Validate(); err != nil {
-			l.d.Logf("the main's device %q is left out: %v", d.ID, err)
+		if bad == nil {
+			bad = e.Validate()
+		}
+		if bad != nil {
+			l.d.Logf("the main's device %q is left out: %v", d.ID, bad)
 			continue
 		}
 		entries = append(entries, e)
 	}
 	removed := make([]devices.Tombstone, 0, len(reg.Removed))
 	for _, t := range reg.Removed {
-		at, err := time.Parse(time.RFC3339, t.At)
+		var at time.Time
+		var err error
+		if t.At != "" { // a removal of no known time still removes
+			at, err = time.Parse(time.RFC3339Nano, t.At)
+		}
 		tomb := devices.Tombstone{ID: t.ID, At: at.UTC()}
 		if err != nil || tomb.Validate() != nil {
 			continue
@@ -779,23 +799,24 @@ func (l *Link) toEntries(reg wsclient.Registry) ([]devices.Entry, []devices.Tomb
 	return entries, removed
 }
 
-// ownRegistry is this server's own registry as it travels, for the
-// handover after it stepped down.
-func (l *Link) ownRegistry() *wsclient.Registry {
-	reg := &wsclient.Registry{Devices: []wsclient.Device{}}
-	for _, e := range l.d.Devices.Entries() {
-		d := wsclient.Device{ID: e.ID, App: e.App, Kind: e.Kind, Name: e.Name, TokenHash: e.TokenHash, Machine: e.Machine, MachineName: e.MachineName, ServerName: e.ServerName}
-		if !e.PairedAt.IsZero() {
-			d.PairedAt = e.PairedAt.UTC().Format(time.RFC3339)
+// ownRegistry is the family's registry as this server holds it, as it
+// travels in an announce.
+func (l *Link) ownRegistry() wsclient.Registry {
+	reg := wsclient.Registry{Devices: []wsclient.Device{}}
+	for _, d := range hub.ToWire(l.d.Devices.Entries(), l.d.Devices.Removed()).Devices {
+		dev := wsclient.Device{
+			ID: d.ID, App: d.App, Kind: d.Kind, Name: d.Name, TokenHash: d.TokenHash, PairedAt: d.PairedAt,
+			ServerAt: d.ServerAt, Machine: d.Machine, MachineAt: d.MachineAt, MachineName: d.MachineName,
+			MachineNameAt: d.MachineNameAt, ServerName: d.ServerName, ServerNameAt: d.ServerNameAt,
 		}
-		if e.Server != nil {
-			s := wsclient.Server(*e.Server)
-			d.Server = &s
+		if d.Server != nil {
+			s := wsclient.Server(*d.Server)
+			dev.Server = &s
 		}
-		reg.Devices = append(reg.Devices, d)
+		reg.Devices = append(reg.Devices, dev)
 	}
-	for _, t := range l.d.Devices.Removed() {
-		reg.Removed = append(reg.Removed, wsclient.Tombstone{ID: t.ID, At: t.At.UTC().Format(time.RFC3339)})
+	for _, t := range hub.ToWire(nil, l.d.Devices.Removed()).Removed {
+		reg.Removed = append(reg.Removed, wsclient.Tombstone{ID: t.ID, At: t.At})
 	}
 	return reg
 }

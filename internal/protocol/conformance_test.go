@@ -513,12 +513,9 @@ func checkCall(t *testing.T, b *fakeBackend, ex exchange) {
 		if len(b.announces) != 1 || !reflect.DeepEqual(b.announces[0], *si) {
 			t.Errorf("backend Announce got %+v, want %+v", b.announces, *si)
 		}
-		handover := b.handovers[0]
-		switch {
-		case c.Devices == nil && handover != nil:
-			t.Errorf("backend Announce got a handover %+v, want none", *handover)
-		case c.Devices != nil && (handover == nil || !reflect.DeepEqual(handover.Devices, *c.Devices) || !reflect.DeepEqual(handover.Removed, c.Removed)):
-			t.Errorf("backend Announce got handover %+v, want devices %+v removed %+v", handover, *c.Devices, c.Removed)
+		reg := b.registries[0]
+		if c.Devices == nil || !reflect.DeepEqual(reg.Devices, *c.Devices) || !reflect.DeepEqual(reg.Removed, c.Removed) {
+			t.Errorf("backend Announce got registry %+v, want devices %+v removed %+v", reg, c.Devices, c.Removed)
 		}
 	case "term":
 		si := c.serverInfo(t)

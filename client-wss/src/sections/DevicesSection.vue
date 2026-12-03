@@ -88,6 +88,7 @@
 					:key="device.id"
 					:device="device"
 					:handing-over="handingOver === device.id"
+					:readonly="mainName !== null"
 					@hand-over="handOver(device)"
 					@rename="openRename('server', device.id)"
 					@delete="deleteServer(device)"

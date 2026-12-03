@@ -39,26 +39,28 @@ const (
 // admitted to its App only.
 const KindServer = "server"
 
-// Device is one paired device. TokenHash is the lowercase hex SHA-256 of the
-// device's token. A server-kind device (Kind KindServer) has no App; Server
-// is what it announced about itself, once it has. Replica marks a device of
-// this server's main, which this server admits on the main's word (see
-// SetReplica); it is never written to the file. Machine is the physical
-// device a device of an app is paired on (see Machine); a server-kind
-// device has none. ServerName is what the user calls a server-kind device's
-// server, "" while it goes by the name it announced (see RenameServer); it
-// is kept by server id, beside the devices, and filled in by List and Get.
+// Device is one paired device of the family. TokenHash is the lowercase hex
+// SHA-256 of the device's token. A server-kind device (Kind KindServer) has
+// no App; Server is what it announced about itself, once it has, and
+// ServerAt when its main heard that. Machine is the physical device a device
+// of an app is paired on (see Machine), and MachineAt when it was put there;
+// a server-kind device has none. ServerName is what the user calls a
+// server-kind device's server, "" while it goes by the name it announced
+// (see RenameServer); it is kept by server id, beside the devices, and
+// filled in by List and Get. LastSeen is this server's own: when the device
+// last connected here.
 type Device struct {
 	ID        string    `json:"id"`
 	App       string    `json:"app"`
 	Kind      string    `json:"kind,omitempty"`
 	Name      string    `json:"name"`
 	Machine   string    `json:"machine,omitempty"`
+	MachineAt time.Time `json:"machineAt,omitzero"`
 	TokenHash string    `json:"tokenHash"`
 	PairedAt  time.Time `json:"pairedAt"`
 	LastSeen  time.Time `json:"lastSeen"`
 	Server    *Server   `json:"server,omitempty"`
-	Replica   bool      `json:"-"`
+	ServerAt  time.Time `json:"serverAt,omitzero"`
 
 	ServerName string `json:"-"`
 }
@@ -86,10 +88,19 @@ type file struct {
 	Machines []Machine   `json:"machines,omitempty"`
 	Removed  []Tombstone `json:"removed,omitempty"`
 	// ServerNames are the names the user gave servers, by server id.
-	ServerNames map[string]string `json:"serverNames,omitempty"`
+	ServerNames map[string]ServerName `json:"serverNames,omitempty"`
 }
 
-// Registry is the set of paired devices. It is safe for concurrent use.
+// ServerName is the name the user gave a server of the family, and when: ""
+// when the user gave it its own name back. Like every label the family
+// shares, the later one wins (see Merge).
+type ServerName struct {
+	Name string    `json:"name"`
+	At   time.Time `json:"at"`
+}
+
+// Registry is the family's registry of paired devices, which every server of
+// a family holds whole (see Merge). It is safe for concurrent use.
 type Registry struct {
 	path string
 	now  func() time.Time
@@ -97,13 +108,10 @@ type Registry struct {
 	mu       sync.Mutex
 	devices  []Device
 	machines []Machine   // the machines of devices, each holding at least one
-	removed  []Tombstone // the devices removed here or on the family's main; see Merge
-	replica  []Device    // the main's devices, on a subordinate; see SetReplica
-	// replicaMachines are the machines the main's registry names.
-	replicaMachines []Machine
+	removed  []Tombstone // the devices removed anywhere in the family; see Merge
 	// serverNames are the names the user gave the servers of the family, by
 	// server id; see RenameServer.
-	serverNames map[string]string
+	serverNames map[string]ServerName
 	// touched records when Touch last wrote the file for a device. Writes made
 	// by other operations are not recorded here.
 	touched map[string]time.Time
@@ -158,6 +166,7 @@ func Open(path string, now func() time.Time) (*Registry, error) {
 		}
 		seen[d.ID] = true
 		d.PairedAt, d.LastSeen = d.PairedAt.UTC(), d.LastSeen.UTC()
+		d.MachineAt, d.ServerAt = d.MachineAt.UTC(), d.ServerAt.UTC()
 	}
 	for i := range f.Removed {
 		t := &f.Removed[i]
@@ -176,17 +185,19 @@ func Open(path string, now func() time.Time) (*Registry, error) {
 			return nil, fmt.Errorf("%s: machines[%d]: id %q is used twice", path, i, m.ID)
 		}
 		machines[m.ID] = true
-		m.Name = cleanName(m.Name)
+		m.Name, m.NameAt = cleanName(m.Name), m.NameAt.UTC()
 	}
-	for id, name := range f.ServerNames {
+	for id, n := range f.ServerNames {
 		if !serverIDPattern.MatchString(id) {
 			return nil, fmt.Errorf("%s: serverNames: server id %q is not valid", path, id)
 		}
-		if strings.TrimSpace(name) == "" {
-			delete(f.ServerNames, id)
-			continue
+		if strings.TrimSpace(n.Name) != "" {
+			n.Name = cleanName(n.Name)
+		} else {
+			n.Name = ""
 		}
-		f.ServerNames[id] = cleanName(name)
+		n.At = n.At.UTC()
+		f.ServerNames[id] = n
 	}
 	r.devices, r.machines, r.removed, r.serverNames = f.Devices, f.Machines, f.Removed, f.ServerNames
 	if r.tidyMachinesLocked() {
@@ -239,9 +250,9 @@ func (r *Registry) pair(kind, app, name, machine string) (Device, string, error)
 	prevMachines := r.machines
 	if kind != KindServer {
 		if machine == "" || r.machineIndex(machine) < 0 {
-			machine = r.newMachineLocked(d.Name)
+			machine = r.newMachineLocked(d.Name, at)
 		}
-		d.Machine = machine
+		d.Machine, d.MachineAt = machine, at
 	}
 	r.devices = append(r.devices, d)
 	if err := r.write(); err != nil {
@@ -255,20 +266,19 @@ func (r *Registry) pair(kind, app, name, machine string) (Device, string, error)
 }
 
 // Authenticate reports whether token belongs to device id of app. A
-// server-kind device matches any app, and app "" too: it is admitted to
-// every app. A device of the replica (SetReplica) is checked the same way,
-// against the hash its main sent: the token is 32 random bytes, so its
-// SHA-256 alone proves it, with no salt. A server-kind device of the replica
-// (another server of the family) matches app "" only: it may reach this
-// server's link sessions, to tell it of a new main, and nothing else. It
-// does not update LastSeen; call Touch for that.
+// server-kind device matches any app, and app "" too. The token is 32 random
+// bytes, so its SHA-256 alone proves it, with no salt: every server of the
+// family admits a device by the hash the family's registry holds, whichever
+// server it paired on. Which sessions a server-kind device may open depends
+// on this server's role, which the hub checks. It does not update LastSeen;
+// call Touch for that.
 func (r *Registry) Authenticate(app, id, token string) (Device, bool) {
 	got := hashToken(token)
 
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	d, ok := r.getLocked(id)
-	if !ok || (d.App != app && !d.IsServer()) || (d.Replica && d.IsServer() && app != "") {
+	if !ok || (d.App != app && !d.IsServer()) {
 		return Device{}, false
 	}
 	if subtle.ConstantTimeCompare([]byte(d.TokenHash), []byte(got)) != 1 {
@@ -303,9 +313,8 @@ func (r *Registry) Touch(id string) {
 
 // Remove deletes device id and reports whether it existed. The device's token
 // stops working at once even if the file cannot be written. The id is kept
-// as removed (see Merge), so that a registry merged in later does not bring
-// the device back. A device of the replica is not this server's to remove:
-// it goes when the main's registry drops it.
+// as removed (see Merge), so that the removal reaches the whole family and a
+// registry merged in later does not bring the device back.
 func (r *Registry) Remove(id string) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -351,25 +360,23 @@ func (r *Registry) RemoveApp(app string) []Device {
 	return removed
 }
 
-// Get returns device id: this server's own, or else one of the replica.
+// Get returns device id.
 func (r *Registry) Get(id string) (Device, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.getLocked(id)
 }
 
-// getLocked returns device id: this server's own first, then the replica's.
-// The caller holds r.mu.
+// getLocked returns device id. The caller holds r.mu.
 func (r *Registry) getLocked(id string) (Device, bool) {
 	if i := r.indexOf(id); i >= 0 {
 		return r.namedLocked(r.devices[i]), true
 	}
-	return r.replicaLocked(id)
+	return Device{}, false
 }
 
-// List returns a copy of this server's own devices, sorted by app, then
-// name, then id. Server-kind devices, which have no app, come first. The
-// replica is not listed.
+// List returns a copy of the family's devices, sorted by app, then name,
+// then id. Server-kind devices, which have no app, come first.
 func (r *Registry) List() []Device {
 	r.mu.Lock()
 	out := append([]Device(nil), r.devices...)

@@ -8,6 +8,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/FLighter7/workspace-server/internal/apps"
 	"github.com/FLighter7/workspace-server/internal/devices"
@@ -301,9 +302,9 @@ func TestStoreMovesAreAnnounced(t *testing.T) {
 	}
 }
 
-// A device the main's registry drops (Replicate), one a merged registry
-// drops (Adopt), and an own device handed over that the main does not admit
-// (ClearDevices) lose their open transactions with their sessions.
+// A device the main's registry removes (MergeFamily), one a subordinate's
+// registry removes (Announce), and every device once the server leaves its
+// family (ClearDevices) lose their open transactions with their sessions.
 func TestDroppedDevicesLoseTheirTransactions(t *testing.T) {
 	staging := func(e *env) int {
 		entries, _ := os.ReadDir(filepath.Join(e.dir, "apps", "todo", ".wss", "staging"))
@@ -319,25 +320,31 @@ func TestDroppedDevicesLoseTheirTransactions(t *testing.T) {
 			t.Fatalf("staging holds %d, want the transaction", staging(e))
 		}
 	}
-	t.Run("Replicate", func(t *testing.T) {
+	t.Run("MergeFamily", func(t *testing.T) {
 		e := newEnv(t)
 		e.hub.d.Role = func() string { return protocol.RoleSubordinate }
-		e.hub.Replicate([]devices.Entry{{ID: "Dev0123456789ab", App: "todo", TokenHash: hashOf("tok-main")}})
-		open(t, e, "Dev0123456789ab", "tok-main")
-		e.hub.Replicate(nil)
-		if staging(e) != 0 {
-			t.Errorf("staging holds %d after the main dropped the device", staging(e))
+		list := []devices.Entry{{ID: "Dev0123456789ab", App: "todo", TokenHash: hashOf("tok-main")}}
+		if _, err := e.hub.MergeFamily(list, nil, devices.Self{ServerID: "srv-1"}, "Desk00000001"); err != nil {
+			t.Fatal(err)
 		}
-	})
-	t.Run("Adopt", func(t *testing.T) {
-		e := newEnv(t)
-		id, token := e.device(t, "todo")
-		open(t, e, id, token)
-		if _, err := e.hub.Adopt(nil, []devices.Tombstone{{ID: id, At: e.clock.Now()}}, devices.Self{ServerID: "srv-1"}); err != nil {
+		open(t, e, "Dev0123456789ab", "tok-main")
+		if _, err := e.hub.MergeFamily(nil, []devices.Tombstone{{ID: "Dev0123456789ab", At: e.clock.Now()}}, devices.Self{ServerID: "srv-1"}, "Desk00000001"); err != nil {
 			t.Fatal(err)
 		}
 		if staging(e) != 0 {
-			t.Errorf("staging holds %d after the merged registry removed the device", staging(e))
+			t.Errorf("staging holds %d after the main removed the device", staging(e))
+		}
+	})
+	t.Run("Announce", func(t *testing.T) {
+		e := newEnv(t)
+		id, token := e.device(t, "todo")
+		open(t, e, id, token)
+		srv, srvToken := e.serverDevice(t)
+		link, linkFc := e.linkSession(t, "192.168.1.30:5000", srv, srvToken)
+		link.HandleText(frame(obj{"t": "announce", "server": laptopInfo(), "devices": []any{}, "removed": []any{obj{"id": id, "at": e.clock.Now().Format(time.RFC3339Nano)}}}))
+		waitFrames(t, linkFc, "devices", 1)
+		if staging(e) != 0 {
+			t.Errorf("staging holds %d after the subordinate's registry removed the device", staging(e))
 		}
 	})
 	t.Run("ClearDevices", func(t *testing.T) {
@@ -348,7 +355,7 @@ func TestDroppedDevicesLoseTheirTransactions(t *testing.T) {
 			t.Fatal(err)
 		}
 		if staging(e) != 0 {
-			t.Errorf("staging holds %d after the device was handed over and not admitted", staging(e))
+			t.Errorf("staging holds %d after the server left its family", staging(e))
 		}
 	})
 }

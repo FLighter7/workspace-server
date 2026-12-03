@@ -531,6 +531,19 @@ describe('DevicesSection on a subordinate', () => {
 		expect(dialog.textContent).toContain('If another app on this device is paired already');
 	});
 
+	it("shows the family's devices, and the other servers with no way to change them", async () => {
+		vi.spyOn(serverApi, 'devices').mockResolvedValue([laptop, phone]);
+		mountPage(Page);
+		await settle();
+		expect(headings('h3')).toContain("Alex's phone");
+		const card = document.querySelector('h3')?.closest('li') as HTMLElement;
+		expect(card.textContent).toContain('Laptop');
+		expect(labelled('Rename Laptop', card)).toBeNull();
+		expect(labelled('Delete Laptop', card)).toBeNull();
+		expect(button('Make it the main', card)).toBeUndefined();
+		expect(button('Details', card)).toBeDefined();
+	});
+
 	it('says that only a reachable main issues a code', async () => {
 		vi.spyOn(serverApi, 'invite').mockRejectedValue(
 			new ApiError('upstream', 'away', 'unreachable'),

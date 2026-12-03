@@ -9,15 +9,14 @@ import (
 	"time"
 
 	"github.com/FLighter7/workspace-server/internal/apps"
-	"github.com/FLighter7/workspace-server/internal/devices"
 	"github.com/FLighter7/workspace-server/internal/fsutil"
 	"github.com/FLighter7/workspace-server/internal/wsclient"
 )
 
-// state is upstream.json: the main this server is linked to, the
-// server-kind device it is there, and the main's device registry as it last
-// came. What each app agreed on with the main is in the app's link.json
-// (sync.go).
+// state is upstream.json: the main this server is linked to and the
+// server-kind device it is there. The family's device registry is this
+// server's own devices.json, which the link merges the main's into. What
+// each app agreed on with the main is in the app's link.json (sync.go).
 type state struct {
 	ServerID    string    `json:"serverId"`
 	Name        string    `json:"name"`
@@ -28,17 +27,8 @@ type state struct {
 	Device      string    `json:"device"`
 	Token       string    `json:"token"`
 	LinkedAt    time.Time `json:"linkedAt"`
-	// Devices is the main's device registry, which this server admits by
-	// (hashes only, as the main sent them), and Removed the devices removed
-	// in the family, which this server needs should it become the main.
-	Devices []devices.Entry     `json:"devices,omitempty"`
-	Removed []devices.Tombstone `json:"removed,omitempty"`
 	// Term is the family's term, as the main last named it.
 	Term int `json:"term,omitempty"`
-	// Handover: this server was a main and stepped down to this one; it
-	// hands its own registry over at its next announce, and forgets it once
-	// the main has it.
-	Handover bool `json:"handover,omitempty"`
 	// Apps lists, sorted, the apps the main last listed, which this server
 	// follows: their quota is the main's (Link.Follows). Kept here, so that
 	// it holds while the main is out of reach and across a restart.
@@ -59,8 +49,6 @@ func (s *state) target() wsclient.Target {
 func (s *state) clone() *state {
 	c := *s
 	c.Hosts = append([]string(nil), s.Hosts...)
-	c.Devices = append([]devices.Entry(nil), s.Devices...)
-	c.Removed = append([]devices.Tombstone(nil), s.Removed...)
 	c.Apps = append([]string(nil), s.Apps...)
 	return &c
 }
@@ -101,16 +89,6 @@ func (s *state) validate() error {
 		return errors.New("hosts is empty")
 	case s.Device == "" || s.Token == "":
 		return errors.New("device and token must be set")
-	}
-	for i, d := range s.Devices {
-		if err := d.Validate(); err != nil {
-			return fmt.Errorf("devices[%d]: %w", i, err)
-		}
-	}
-	for i, t := range s.Removed {
-		if err := t.Validate(); err != nil {
-			return fmt.Errorf("removed[%d]: %w", i, err)
-		}
 	}
 	if s.Term < 0 {
 		return errors.New("term must be 0 or more")

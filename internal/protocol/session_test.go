@@ -1055,6 +1055,19 @@ func TestServerKindPairOpensALinkSession(t *testing.T) {
 	}
 }
 
+// An announce carries the subordinate's registry: one without it is a
+// protocol error, and the backend is not asked.
+func TestAnnounceNeedsARegistry(t *testing.T) {
+	b := newFakeBackend()
+	s, fc := newSession(t, b, Options{})
+	s.HandleText(linkHello)
+	s.HandleText(`{"t":"announce","server":{"serverId":"Lp7tOp0123ab","name":"Laptop","password":"Zx9yW8vU7tS6rQ5pO4nM3lK2","fingerprint":"10:11:12:13:14:15:16:17:18:19:1A:1B:1C:1D:1E:1F:20:21:22:23:24:25:26:27:28:29:2A:2B:2C:2D:2E:2F","port":47801,"hosts":["a.local"]}}`)
+	expectClosedWithError(t, fc, CodeProtocol)
+	if b.count("announce") != 0 {
+		t.Errorf("the backend was asked: %v", b.callLog())
+	}
+}
+
 // An app list pushed before the welcome is held, only the latest kept, and
 // sent right after it; one pushed to a closed session goes nowhere.
 func TestAppsPushedDuringHelloFollowWelcome(t *testing.T) {

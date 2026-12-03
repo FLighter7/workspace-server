@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/FLighter7/workspace-server/internal/identity"
 )
@@ -21,10 +22,12 @@ import (
 // machine (MoveDevice).
 //
 // Every device of an app belongs to exactly one machine, and a machine left
-// with no devices is dropped. A server-kind device has none.
+// with no devices is dropped. A server-kind device has none. NameAt is when
+// the machine got its name, which the family's servers compare (see Merge).
 type Machine struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
+	ID     string    `json:"id"`
+	Name   string    `json:"name"`
+	NameAt time.Time `json:"nameAt,omitzero"`
 }
 
 var (
@@ -54,13 +57,13 @@ func machineName(device string) string {
 	return cleanName(device)
 }
 
-// entryMachineName is the name of the machine entry e names: the one its
-// server gave it, or else one taken from the device.
-func entryMachineName(e Entry) string {
+// entryMachine is the machine entry e names: its id, with the name its
+// server gave it and when, or else one taken from the device.
+func entryMachine(e Entry) Machine {
 	if strings.TrimSpace(e.MachineName) != "" {
-		return cleanName(e.MachineName)
+		return Machine{ID: e.Machine, Name: cleanName(e.MachineName), NameAt: e.MachineNameAt}
 	}
-	return machineName(e.Name)
+	return Machine{ID: e.Machine, Name: machineName(e.Name)}
 }
 
 // machineIndex returns the index of machine id, or -1. The caller holds r.mu.
@@ -68,13 +71,13 @@ func (r *Registry) machineIndex(id string) int {
 	return slices.IndexFunc(r.machines, func(m Machine) bool { return m.ID == id })
 }
 
-// newMachineLocked adds a machine named after the device name and returns
-// its id. The caller holds r.mu.
-func (r *Registry) newMachineLocked(device string) string {
+// newMachineLocked adds a machine named after the device name at at and
+// returns its id. The caller holds r.mu.
+func (r *Registry) newMachineLocked(device string, at time.Time) string {
 	for {
 		id := identity.RandomString(idLen)
 		if r.machineIndex(id) < 0 {
-			r.machines = append(slices.Clip(r.machines), Machine{ID: id, Name: machineName(device)})
+			r.machines = append(slices.Clip(r.machines), Machine{ID: id, Name: machineName(device), NameAt: at})
 			return id
 		}
 	}
@@ -89,11 +92,11 @@ func (r *Registry) tidyMachinesLocked() bool {
 		d := &r.devices[i]
 		switch {
 		case d.IsServer():
-			if d.Machine != "" {
-				d.Machine, changed = "", true
+			if d.Machine != "" || !d.MachineAt.IsZero() {
+				d.Machine, d.MachineAt, changed = "", time.Time{}, true
 			}
 		case d.Machine == "":
-			d.Machine, changed = r.newMachineLocked(d.Name), true
+			d.Machine, d.MachineAt, changed = r.newMachineLocked(d.Name, d.PairedAt), d.PairedAt, true
 		case r.machineIndex(d.Machine) < 0:
 			r.machines = append(slices.Clip(r.machines), Machine{ID: d.Machine, Name: machineName(d.Name)})
 			changed = true
@@ -153,7 +156,7 @@ func (r *Registry) RenameMachine(id, name string) error {
 	}
 	prev := r.machines
 	r.machines = slices.Clone(r.machines)
-	r.machines[i].Name = name
+	r.machines[i].Name, r.machines[i].NameAt = name, r.now().UTC()
 	if err := r.write(); err != nil {
 		r.machines = prev
 		return fmt.Errorf("write %s: %w", r.path, err)
@@ -161,13 +164,13 @@ func (r *Registry) RenameMachine(id, name string) error {
 	return nil
 }
 
-// MoveDevice puts device id, this server's own device of an app, on machine,
-// or on a new machine named after it when machine is "", and returns the
-// machine it is on now. Moving every device of one machine onto another
-// merges the two; moving one to a new machine splits it off. A machine left
-// with no devices is dropped. An unknown device, a server-kind one or one of
-// the main is ErrNoDevice; an unknown machine ErrNoMachine. A device alone on
-// its machine that moves to a new one stays where it is.
+// MoveDevice puts device id, a device of an app, on machine, or on a new
+// machine named after it when machine is "", and returns the machine it is
+// on now. Moving every device of one machine onto another merges the two;
+// moving one to a new machine splits it off. A machine left with no devices
+// is dropped. An unknown device or a server-kind one is ErrNoDevice; an
+// unknown machine ErrNoMachine. A device alone on its machine that moves to
+// a new one stays where it is.
 func (r *Registry) MoveDevice(id, machine string) (string, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -187,10 +190,11 @@ func (r *Registry) MoveDevice(id, machine string) (string, error) {
 	}
 	prevDevices, prevMachines := r.devices, r.machines
 	r.devices = slices.Clone(r.devices)
+	at := r.now().UTC()
 	if machine == "" {
-		machine = r.newMachineLocked(r.devices[i].Name)
+		machine = r.newMachineLocked(r.devices[i].Name, at)
 	}
-	r.devices[i].Machine = machine
+	r.devices[i].Machine, r.devices[i].MachineAt = machine, at
 	if err := r.write(); err != nil {
 		r.devices, r.machines = prevDevices, prevMachines
 		return "", fmt.Errorf("write %s: %w", r.path, err)
@@ -198,22 +202,12 @@ func (r *Registry) MoveDevice(id, machine string) (string, error) {
 	return machine, nil
 }
 
-// ReplicaMachines returns the machines of the main's devices, as its last
-// registry named them (SetReplica), sorted by name, then id: a subordinate's
-// page offers them when it asks the main for a pairing code.
-func (r *Registry) ReplicaMachines() []Machine {
-	r.mu.Lock()
-	out := slices.Clone(r.replicaMachines)
-	r.mu.Unlock()
-	sortMachines(out)
-	return out
-}
-
-// machineOf returns the machine a device of this server's own is on, and
-// its name, both "" for a server-kind device. The caller holds r.mu.
-func (r *Registry) machineOf(d Device) (string, string) {
+// machineOf returns the machine a device is on, the zero Machine for a
+// server-kind device, and one with only its id for a machine the registry
+// does not hold. The caller holds r.mu.
+func (r *Registry) machineOf(d Device) Machine {
 	if i := r.machineIndex(d.Machine); d.Machine != "" && i >= 0 {
-		return d.Machine, r.machines[i].Name
+		return r.machines[i]
 	}
-	return d.Machine, ""
+	return Machine{ID: d.Machine}
 }

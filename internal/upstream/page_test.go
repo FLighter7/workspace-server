@@ -41,7 +41,7 @@ func TestInviteIssuesAWorkingCode(t *testing.T) {
 	}
 	main.hub.DevicesChanged()
 	waitFor(t, "the subordinate to learn the main's machine", func() bool {
-		list := sub.devices.ReplicaMachines()
+		list := sub.devices.Machines()
 		return len(list) == 1 && list[0].ID == notes.Machine && list[0].Name == "Laptop itself"
 	})
 
@@ -124,8 +124,8 @@ func TestUnlink(t *testing.T) {
 	if st := sub.link.Status(); st.Linked || st.Connected || st.Halted || st.Devices != 0 || len(st.Apps) != 0 {
 		t.Errorf("the status after unlinking %+v", st)
 	}
-	if list := sub.devices.Replica(); len(list) != 0 {
-		t.Errorf("the replica after unlinking %+v", list)
+	if list := sub.devices.List(); len(list) != 0 {
+		t.Errorf("the family's registry after unlinking %+v", list)
 	}
 	select {
 	case <-tab.cl.Done():

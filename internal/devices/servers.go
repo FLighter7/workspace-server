@@ -67,27 +67,33 @@ func (s Server) equal(o Server) bool {
 		s.Fingerprint == o.Fingerprint && s.Port == o.Port && slices.Equal(s.Hosts, o.Hosts)
 }
 
-// Entry is a device as a main tells its subordinates, and as a server that
-// steps down hands its own over to the main it then follows: never its
-// token, only the token's hash, with which a subordinate admits the device.
-// A server-kind entry (another server of the family) has no app, and its
-// Server once it announced itself. Name and PairedAt label the device on a
-// server that adopts the entry as its own (see Merge), and so do Machine and
-// MachineName, the machine a device of an app is paired on, so that the
-// family shows one phone the same way whichever server is its main.
-// ServerName, for the same reason, is the name the user gave a server-kind
-// entry's server, "" while it goes by the one it announced.
+// Entry is a device as the servers of a family tell one another their
+// registries: never its token, only the token's hash, with which every
+// server admits the device. A server-kind entry (another server of the
+// family) has no app, and its Server once it announced itself. Name and
+// PairedAt label the device and never change. The labels that do change
+// travel with when they last changed, and the later one wins (see Merge):
+// Server (ServerAt), what a server-kind device announced; Machine
+// (MachineAt), the machine a device of an app is paired on; MachineName
+// (MachineNameAt), the name of that machine, so that the family shows one
+// phone the same way on every server; and ServerName (ServerNameAt), the
+// name the user gave a server-kind entry's server, "" while it goes by the
+// one it announced.
 type Entry struct {
-	ID          string    `json:"id"`
-	App         string    `json:"app"`
-	Kind        string    `json:"kind,omitempty"`
-	Name        string    `json:"name,omitempty"`
-	TokenHash   string    `json:"tokenHash"`
-	PairedAt    time.Time `json:"pairedAt,omitzero"`
-	Server      *Server   `json:"server,omitempty"`
-	Machine     string    `json:"machine,omitempty"`
-	MachineName string    `json:"machineName,omitempty"`
-	ServerName  string    `json:"serverName,omitempty"`
+	ID            string    `json:"id"`
+	App           string    `json:"app"`
+	Kind          string    `json:"kind,omitempty"`
+	Name          string    `json:"name,omitempty"`
+	TokenHash     string    `json:"tokenHash"`
+	PairedAt      time.Time `json:"pairedAt,omitzero"`
+	Server        *Server   `json:"server,omitempty"`
+	ServerAt      time.Time `json:"serverAt,omitzero"`
+	Machine       string    `json:"machine,omitempty"`
+	MachineAt     time.Time `json:"machineAt,omitzero"`
+	MachineName   string    `json:"machineName,omitempty"`
+	MachineNameAt time.Time `json:"machineNameAt,omitzero"`
+	ServerName    string    `json:"serverName,omitempty"`
+	ServerNameAt  time.Time `json:"serverNameAt,omitzero"`
 }
 
 // IsServer reports whether e is a server-kind device.
@@ -124,32 +130,18 @@ func (e Entry) Validate() error {
 	return nil
 }
 
-// key is what tells two entries of one device apart: a new token or another
-// kind is another admission; the labels are not.
-func (e Entry) key() [4]string { return [4]string{e.ID, e.App, e.Kind, e.TokenHash} }
-
-// SameAdmission reports whether a and b admit the same devices the same
-// way: the same ids, apps, kinds and token hashes, in the same order.
-func SameAdmission(a, b []Entry) bool {
-	return slices.EqualFunc(a, b, func(x, y Entry) bool { return x.key() == y.key() })
-}
-
-// Same reports whether a and b are the same entries, labels and all.
-func Same(a, b []Entry) bool {
-	return slices.EqualFunc(a, b, func(x, y Entry) bool {
-		return x.key() == y.key() && x.Name == y.Name && x.PairedAt.Equal(y.PairedAt) &&
-			x.Machine == y.Machine && x.MachineName == y.MachineName && x.ServerName == y.ServerName &&
-			((x.Server == nil && y.Server == nil) || (x.Server != nil && y.Server != nil && x.Server.equal(*y.Server)))
-	})
-}
-
-// entryOf is device d as it travels, on machine, named machineName.
-func entryOf(d Device, machine, machineName string) Entry {
-	e := Entry{ID: d.ID, App: d.App, Kind: d.Kind, Name: d.Name, TokenHash: d.TokenHash, PairedAt: d.PairedAt, Machine: machine, MachineName: machineName, ServerName: d.ServerName}
+// entryOf is device d as it travels, on machine m, with the name the user
+// gave its server, if any.
+func entryOf(d Device, m Machine, name ServerName) Entry {
+	e := Entry{
+		ID: d.ID, App: d.App, Kind: d.Kind, Name: d.Name, TokenHash: d.TokenHash, PairedAt: d.PairedAt,
+		Machine: m.ID, MachineAt: d.MachineAt, MachineName: m.Name, MachineNameAt: m.NameAt,
+		ServerName: name.Name, ServerNameAt: name.At,
+	}
 	if d.Server != nil {
 		s := *d.Server
 		s.Hosts = slices.Clone(s.Hosts)
-		e.Server = &s
+		e.Server, e.ServerAt = &s, d.ServerAt
 	}
 	return e
 }
@@ -157,16 +149,15 @@ func entryOf(d Device, machine, machineName string) Entry {
 // RenameServer gives the server of the server-kind device id a name of the
 // user's, shown in place of the one it announced: to this server's page, to
 // the devices that learn of it (Subordinates) and to the rest of the family
-// (Entries). The server itself keeps its own. The name is trimmed and cut to
-// 64 runes; an empty one is ErrInvalidName, and the name it announced takes
-// the user's away, so that it goes by its own again. A device that is
-// unknown, not a server-kind one of this server's own, or not announced yet
-// is ErrNoDevice.
+// (Entries), where the later name wins. The server itself keeps its own. The
+// name is trimmed and cut to 64 runes; an empty one is ErrInvalidName, and
+// the name it announced takes the user's away, so that it goes by its own
+// again. A device that is unknown, not a server-kind one, or not announced
+// yet is ErrNoDevice.
 //
-// The name is kept by server id, not with the device: the registry of a
-// main that steps down is cleared (Clear), and the server that takes the
-// role over gets a new device here when this one is the main again
-// (MintServer), under the name the user gave it. It goes when the user
+// The name is kept by server id, not with the device: a server that takes
+// the role of main over gets a new device here when this one is the main
+// again (MintServer), under the name the user gave it. It goes when the user
 // removes the server.
 func (r *Registry) RenameServer(id, name string) error {
 	name = strings.TrimSpace(name)
@@ -185,11 +176,11 @@ func (r *Registry) RenameServer(id, name string) error {
 	if name == s.Name {
 		name = ""
 	}
-	if r.serverNames[s.ServerID] == name {
+	if r.serverNames[s.ServerID].Name == name {
 		return nil
 	}
 	prev := r.serverNames
-	r.nameServerLocked(s.ServerID, name)
+	r.nameServerLocked(s.ServerID, ServerName{Name: name, At: r.now().UTC()})
 	if err := r.write(); err != nil {
 		r.serverNames = prev
 		return fmt.Errorf("write %s: %w", r.path, err)
@@ -197,15 +188,12 @@ func (r *Registry) RenameServer(id, name string) error {
 	return nil
 }
 
-// nameServerLocked keeps name for the server id, or none for "", in a new
-// map, so that the caller can put the one before back. The caller holds r.mu.
-func (r *Registry) nameServerLocked(id, name string) {
-	names := map[string]string{}
+// nameServerLocked keeps n for the server id in a new map, so that the
+// caller can put the one before back. The caller holds r.mu.
+func (r *Registry) nameServerLocked(id string, n ServerName) {
+	names := map[string]ServerName{}
 	maps.Copy(names, r.serverNames)
-	names[id] = name
-	if name == "" {
-		delete(names, id)
-	}
+	names[id] = n
 	r.serverNames = names
 }
 
@@ -218,14 +206,19 @@ func (r *Registry) forgetServerNameLocked(gone Device) {
 	}) {
 		return
 	}
-	r.nameServerLocked(gone.Server.ServerID, "")
+	if _, ok := r.serverNames[gone.Server.ServerID]; !ok {
+		return
+	}
+	names := maps.Clone(r.serverNames)
+	delete(names, gone.Server.ServerID)
+	r.serverNames = names
 }
 
 // namedLocked is d with the name the user gave its server. The caller holds
 // r.mu.
 func (r *Registry) namedLocked(d Device) Device {
 	if d.IsServer() && d.Server != nil {
-		d.ServerName = r.serverNames[d.Server.ServerID]
+		d.ServerName = r.serverNames[d.Server.ServerID].Name
 	}
 	return d
 }
@@ -273,16 +266,19 @@ func capTombstones(list []Tombstone) []Tombstone {
 	return list
 }
 
-// Entries returns this server's own devices, the registry a main sends its
-// subordinates: devices of apps and server-kind devices alike, sorted by app
-// and id (server-kind devices, which have no app, first). Devices from a
-// main are left out.
+// Entries returns the family's registry as it travels between its servers:
+// devices of apps and server-kind devices alike, with their labels and when
+// each last changed, sorted by app and id (server-kind devices, which have
+// no app, first).
 func (r *Registry) Entries() []Entry {
 	r.mu.Lock()
 	out := make([]Entry, 0, len(r.devices))
 	for _, d := range r.devices {
-		machine, name := r.machineOf(d)
-		out = append(out, entryOf(r.namedLocked(d), machine, name))
+		var name ServerName
+		if d.Server != nil {
+			name = r.serverNames[d.Server.ServerID]
+		}
+		out = append(out, entryOf(d, r.machineOf(d), name))
 	}
 	r.mu.Unlock()
 	slices.SortFunc(out, func(a, b Entry) int {
@@ -294,8 +290,7 @@ func (r *Registry) Entries() []Entry {
 	return out
 }
 
-// Removed returns the devices removed here, or on a main whose registry was
-// merged in, oldest first.
+// Removed returns the devices removed in the family, oldest first.
 func (r *Registry) Removed() []Tombstone {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -303,7 +298,7 @@ func (r *Registry) Removed() []Tombstone {
 }
 
 // Self names this server when a registry is merged in: its server id and,
-// when it was a subordinate, its own server-kind device on its main. An
+// when it is a subordinate, its own server-kind device on its main. An
 // entry for either is not taken.
 type Self struct {
 	ServerID string
@@ -314,105 +309,267 @@ func (s Self) is(e Entry) bool {
 	return (s.Device != "" && e.ID == s.Device) || (e.IsServer() && e.Server != nil && e.Server.ServerID == s.ServerID)
 }
 
-// Merge takes list and removed, a registry of the family (a main's, which a
-// subordinate becoming the main adopts, or the own registry of a main that
-// steps down, which the new main takes over), into this server's own
-// devices: the union of both, less every device removed on either side.
-// Device ids are random and never reused, so a removal is final: an id
-// removed on either side stays removed, and one paired on either side is
-// kept. A device this server already has keeps its own entry, and so does a
-// server it already has under another id. A device taken keeps its machine,
-// under the name this server gives that machine when it has it already, or
-// else the entry's, and a server taken the name the user gave it likewise.
-// An entry for this server itself
-// (self) is not taken. It returns the devices of this server's own that
-// removed drops, whose sessions the caller closes. Entries that are not
-// valid are left out.
-func (r *Registry) Merge(list []Entry, removed []Tombstone, self Self) ([]Device, error) {
+// MergeOptions say how a registry of the family is merged into this one.
+type MergeOptions struct {
+	// Self is this server: an entry for it is not taken.
+	Self Self
+	// Peer is the server id of the server whose registry it is. It takes no
+	// entry for itself either, so an entry of this registry for Peer is no
+	// news to it, and does not make this registry Ahead.
+	Peer string
+	// TheirsWinTies: of two labels changed at the same moment, the one
+	// merged in wins. A subordinate merging its main's registry sets it, and
+	// the main merging a subordinate's does not: on equal times the main's
+	// value wins (the user's decision, 2026-12-03).
+	TheirsWinTies bool
+}
+
+// MergeResult is what Merge did.
+type MergeResult struct {
+	// Dropped are the devices of this registry that the removals merged in
+	// took away, whose sessions the caller closes.
+	Dropped []Device
+	// Changed reports whether this registry changed.
+	Changed bool
+	// Ahead reports whether this registry holds something the one merged in
+	// lacks: a device, a removal, or a label changed later. Its server
+	// should then tell Peer its registry, so that the two meet.
+	Ahead bool
+}
+
+// takeTheirs reports whether a label changed at theirs wins over one
+// changed at ours.
+func takeTheirs(theirs, ours time.Time, tiesTheirs bool) bool {
+	c := theirs.Compare(ours)
+	return c > 0 || (c == 0 && tiesTheirs)
+}
+
+// Merge takes list and removed, the registry of another server of the
+// family, into this one, so that every server of a family holds the same
+// registry once they have told one another theirs:
+//
+//   - a device paired on either side is kept, and one removed on either side
+//     stays removed: device ids are random and never reused, so a removal is
+//     final, with no clock;
+//   - a label (what a server announced, the machine a device is on, a
+//     machine's name, the name the user gave a server) takes the later of the
+//     two changes, and on equal times the main's (see MergeOptions);
+//   - a server this registry holds under another device id is taken once;
+//   - an entry for this server itself (Self) is not taken, and one that is
+//     not valid is left out.
+//
+// A device taken in starts with LastSeen at its pairing: it was never seen
+// here. Merge is commutative and idempotent on what it compares, so servers
+// that merge each other's registries in any order agree.
+func (r *Registry) Merge(list []Entry, removed []Tombstone, o MergeOptions) (MergeResult, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	var res MergeResult
+
+	// Removals: the union, the newest MaxTombstones of it.
 	gone := map[string]bool{}
-	all := slices.Clone(r.removed)
 	for _, t := range r.removed {
 		gone[t.ID] = true
 	}
-	changed := false
+	theirGone := map[string]bool{}
+	all := slices.Clone(r.removed)
 	for _, t := range removed {
-		if t.Validate() != nil || gone[t.ID] {
+		if t.Validate() != nil {
 			continue
 		}
-		gone[t.ID] = true
-		all = append(all, Tombstone{ID: t.ID, At: t.At.UTC()})
-		changed = true
+		theirGone[t.ID] = true
+		if !gone[t.ID] {
+			gone[t.ID] = true
+			all = append(all, Tombstone{ID: t.ID, At: t.At.UTC()})
+			res.Changed = true
+		}
 	}
-	var dropped []Device
-	kept := make([]Device, 0, len(r.devices)+len(list))
+	all = capTombstones(all)
+	for _, t := range all {
+		if !theirGone[t.ID] {
+			res.Ahead = true
+		}
+	}
+
+	theirs := map[string]Entry{}
+	theirServers := map[string]Entry{} // by server id
+	var incoming []Entry
+	for _, e := range list {
+		if e.Validate() != nil || o.Self.is(e) {
+			continue
+		}
+		theirs[e.ID] = e
+		if e.IsServer() && e.Server != nil {
+			theirServers[e.Server.ServerID] = e
+		}
+		incoming = append(incoming, e)
+	}
+
+	// The devices this registry holds: dropped, or their labels merged.
+	kept := make([]Device, 0, len(r.devices)+len(incoming))
 	for _, d := range r.devices {
 		if gone[d.ID] {
-			dropped = append(dropped, d)
+			res.Dropped = append(res.Dropped, d)
 			continue
+		}
+		e, ok := theirs[d.ID]
+		if !ok && d.Server != nil {
+			e, ok = theirServers[d.Server.ServerID]
+		}
+		switch {
+		case !ok:
+			if d.Server == nil || d.Server.ServerID != o.Peer {
+				res.Ahead = true
+			}
+		case d.IsServer():
+			switch {
+			case e.Server == nil:
+				if d.Server != nil {
+					res.Ahead = true
+				}
+			case d.Server == nil || takeTheirs(e.ServerAt, d.ServerAt, o.TheirsWinTies):
+				if d.Server == nil || !d.Server.equal(*e.Server) || !d.ServerAt.Equal(e.ServerAt) {
+					s := *e.Server
+					s.Hosts = slices.Clone(s.Hosts)
+					d.Server, d.ServerAt, res.Changed = &s, e.ServerAt.UTC(), true
+				}
+			case !d.Server.equal(*e.Server) || !d.ServerAt.Equal(e.ServerAt):
+				res.Ahead = true
+			}
+		case e.Machine != "":
+			if takeTheirs(e.MachineAt, d.MachineAt, o.TheirsWinTies) {
+				if d.Machine != e.Machine || !d.MachineAt.Equal(e.MachineAt) {
+					d.Machine, d.MachineAt, res.Changed = e.Machine, e.MachineAt.UTC(), true
+				}
+			} else if d.Machine != e.Machine || !d.MachineAt.Equal(e.MachineAt) {
+				res.Ahead = true
+			}
 		}
 		kept = append(kept, d)
 	}
+
+	// The devices only the registry merged in holds.
 	has := func(e Entry) bool {
 		return slices.ContainsFunc(kept, func(d Device) bool {
 			return d.ID == e.ID || (e.IsServer() && e.Server != nil && d.IsServer() && d.Server != nil && d.Server.ServerID == e.Server.ServerID)
 		})
 	}
-	prevMachines, prevNames := r.machines, r.serverNames
-	for _, e := range list {
-		if e.Validate() != nil || gone[e.ID] || self.is(e) || has(e) {
+	for _, e := range incoming {
+		if gone[e.ID] || has(e) {
 			continue
 		}
-		d := Device{ID: e.ID, App: e.App, Kind: e.Kind, Name: cleanName(e.Name), TokenHash: e.TokenHash, PairedAt: e.PairedAt.UTC(), LastSeen: e.PairedAt.UTC(), Machine: e.Machine}
-		if e.Machine != "" && r.machineIndex(e.Machine) < 0 {
-			r.machines = append(slices.Clip(r.machines), Machine{ID: e.Machine, Name: entryMachineName(e)})
+		d := Device{
+			ID: e.ID, App: e.App, Kind: e.Kind, Name: cleanName(e.Name), TokenHash: e.TokenHash,
+			PairedAt: e.PairedAt.UTC(), LastSeen: e.PairedAt.UTC(), Machine: e.Machine, MachineAt: e.MachineAt.UTC(),
 		}
 		if e.Server != nil {
 			s := *e.Server
 			s.Hosts = slices.Clone(s.Hosts)
-			d.Server = &s
-			if e.ServerName != "" && r.serverNames[s.ServerID] == "" {
-				r.nameServerLocked(s.ServerID, cleanName(e.ServerName))
-			}
+			d.Server, d.ServerAt = &s, e.ServerAt.UTC()
 		}
 		kept = append(kept, d)
-		changed = true
+		res.Changed = true
 	}
-	if !changed && len(dropped) == 0 {
-		r.machines = prevMachines
-		return nil, nil
+
+	// Machines: their names, as the entries merged in carry them.
+	prevMachines, prevNames := r.machines, r.serverNames
+	theirMachines := map[string]Machine{}
+	for _, e := range incoming {
+		if e.IsServer() || e.Machine == "" || gone[e.ID] {
+			continue
+		}
+		m := entryMachine(e)
+		if cur, ok := theirMachines[m.ID]; !ok || m.NameAt.After(cur.NameAt) {
+			theirMachines[m.ID] = m
+		}
+	}
+	machines := slices.Clone(r.machines)
+	for id, m := range theirMachines {
+		i := slices.IndexFunc(machines, func(x Machine) bool { return x.ID == id })
+		switch {
+		case i < 0:
+			machines = append(machines, m)
+			res.Changed = true
+		case takeTheirs(m.NameAt, machines[i].NameAt, o.TheirsWinTies):
+			if machines[i].Name != m.Name || !machines[i].NameAt.Equal(m.NameAt) {
+				machines[i], res.Changed = m, true
+			}
+		case machines[i].Name != m.Name || !machines[i].NameAt.Equal(m.NameAt):
+			res.Ahead = true
+		}
+	}
+
+	// The names the user gave servers.
+	names := maps.Clone(r.serverNames)
+	if names == nil {
+		names = map[string]ServerName{}
+	}
+	for id, e := range theirServers {
+		if e.ServerNameAt.IsZero() || !has(e) {
+			continue
+		}
+		cur, ok := names[id]
+		if !ok || takeTheirs(e.ServerNameAt, cur.At, o.TheirsWinTies) {
+			if !ok || cur.Name != e.ServerName || !cur.At.Equal(e.ServerNameAt) {
+				names[id] = ServerName{Name: cleanNameOrNone(e.ServerName), At: e.ServerNameAt.UTC()}
+				res.Changed = true
+			}
+		} else if cur.Name != e.ServerName || !cur.At.Equal(e.ServerNameAt) {
+			res.Ahead = true
+		}
+	}
+	for _, d := range kept {
+		if d.Server == nil || d.Server.ServerID == o.Peer {
+			continue
+		}
+		if n, ok := names[d.Server.ServerID]; ok && !n.At.IsZero() {
+			if e, theirsToo := theirServers[d.Server.ServerID]; !theirsToo || e.ServerNameAt.IsZero() {
+				res.Ahead = true
+			}
+		}
+	}
+
+	if !res.Changed && len(res.Dropped) == 0 {
+		return res, nil
 	}
 	prevDevices, prevRemoved := r.devices, r.removed
-	r.devices, r.removed = kept, capTombstones(all)
-	for _, d := range dropped {
+	r.devices, r.removed, r.machines, r.serverNames = kept, all, machines, names
+	for _, d := range res.Dropped {
 		r.forgetServerNameLocked(d)
 	}
 	if err := r.write(); err != nil {
 		r.devices, r.removed, r.machines, r.serverNames = prevDevices, prevRemoved, prevMachines, prevNames
-		return nil, fmt.Errorf("write %s: %w", r.path, err)
+		return MergeResult{}, fmt.Errorf("write %s: %w", r.path, err)
 	}
-	for _, d := range dropped {
+	res.Changed = true
+	for _, d := range res.Dropped {
 		delete(r.touched, d.ID)
 	}
-	return dropped, nil
+	return res, nil
 }
 
-// Clear forgets this server's own devices and removals, once they have been
-// handed over to the main it now follows, whose registry then holds them:
-// the server admits them on the main's word from then on (the replica). The
-// names the user gave servers stay: the new main's own is in no registry but
-// this one.
+// cleanNameOrNone is name trimmed and cut to 64 runes, "" for a name that is
+// only spaces: the user gave the server its own name back.
+func cleanNameOrNone(name string) string {
+	if strings.TrimSpace(name) == "" {
+		return ""
+	}
+	return cleanName(name)
+}
+
+// Clear forgets every device, removal, machine and server name: this server
+// left its family (its main removed it, or it unlinked), and admits none of
+// the family's devices any more.
 func (r *Registry) Clear() error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if len(r.devices) == 0 && len(r.removed) == 0 {
+	if len(r.devices) == 0 && len(r.removed) == 0 && len(r.serverNames) == 0 {
 		return nil
 	}
-	prevDevices, prevRemoved, prevMachines := r.devices, r.removed, r.machines
-	r.devices, r.removed, r.machines = nil, nil, nil
+	prevDevices, prevRemoved, prevMachines, prevNames := r.devices, r.removed, r.machines, r.serverNames
+	r.devices, r.removed, r.machines, r.serverNames = nil, nil, nil, nil
 	if err := r.write(); err != nil {
-		r.devices, r.removed, r.machines = prevDevices, prevRemoved, prevMachines
+		r.devices, r.removed, r.machines, r.serverNames = prevDevices, prevRemoved, prevMachines, prevNames
 		return fmt.Errorf("write %s: %w", r.path, err)
 	}
 	clear(r.touched)
@@ -449,7 +606,7 @@ func (r *Registry) MintServer(s Server) (Device, string, error) {
 	} else {
 		r.devices = slices.Clone(r.devices)
 	}
-	r.devices[i].TokenHash, r.devices[i].Server = hashToken(token), &s
+	r.devices[i].TokenHash, r.devices[i].Server, r.devices[i].ServerAt = hashToken(token), &s, at
 	if err := r.write(); err != nil {
 		r.devices = prevDevices
 		return Device{}, "", fmt.Errorf("write %s: %w", r.path, err)
@@ -477,18 +634,19 @@ func (r *Registry) SetServer(id string, s Server) (bool, error) {
 	case r.devices[i].Server != nil && r.devices[i].Server.equal(s):
 		return false, nil
 	}
-	prev := r.devices[i].Server
-	r.devices[i].Server = &s
+	prev, prevAt := r.devices[i].Server, r.devices[i].ServerAt
+	r.devices[i].Server, r.devices[i].ServerAt = &s, r.now().UTC()
 	if err := r.write(); err != nil {
-		r.devices[i].Server = prev
+		r.devices[i].Server, r.devices[i].ServerAt = prev, prevAt
 		return false, fmt.Errorf("write %s: %w", r.path, err)
 	}
 	return true, nil
 }
 
 // Subordinates returns what the server-kind devices announced, each under
-// the name the user gave it when they did, sorted by name and server id: the
-// servers a main lists in every welcome. A server-kind device that has not announced itself yet is left out.
+// the name the user gave it when they did, sorted by name and server id: on
+// a main, the servers it lists in every welcome. A server-kind device that
+// has not announced itself yet is left out.
 func (r *Registry) Subordinates() []Server {
 	r.mu.Lock()
 	out := []Server{}
@@ -508,65 +666,4 @@ func (r *Registry) Subordinates() []Server {
 		return strings.Compare(a.ServerID, b.ServerID)
 	})
 	return out
-}
-
-// SetReplica replaces the devices this server admits on its main's word:
-// the main's registry, as its link last received it. They are kept in
-// memory only (the link keeps them on disk), are never listed and never
-// written to devices.json, and a device of this server's own with the same
-// id wins. A server-kind device among them (another server of the family)
-// is admitted to link sessions only (see Authenticate). An entry that is not
-// valid is left out. The machines the entries name are kept too, for
-// ReplicaMachines, and so are the names the user gave the servers among
-// them, which the main has the last word on: this server shows them once it
-// is the main.
-func (r *Registry) SetReplica(entries []Entry) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.replica = r.replica[:0:0]
-	r.replicaMachines = r.replicaMachines[:0:0]
-	for _, e := range entries {
-		if e.Validate() != nil {
-			continue
-		}
-		d := Device{ID: e.ID, App: e.App, Kind: e.Kind, Name: e.Name, TokenHash: e.TokenHash, PairedAt: e.PairedAt, Machine: e.Machine, Replica: true, ServerName: e.ServerName}
-		if e.Machine != "" && !slices.ContainsFunc(r.replicaMachines, func(m Machine) bool { return m.ID == e.Machine }) {
-			r.replicaMachines = append(r.replicaMachines, Machine{ID: e.Machine, Name: entryMachineName(e)})
-		}
-		if e.Server != nil {
-			s := *e.Server
-			s.Hosts = slices.Clone(s.Hosts)
-			d.Server = &s
-			if r.serverNames[s.ServerID] != e.ServerName {
-				r.nameServerLocked(s.ServerID, e.ServerName)
-			}
-		}
-		r.replica = append(r.replica, d)
-	}
-}
-
-// Replica returns the devices SetReplica gave, in its order.
-func (r *Registry) Replica() []Entry {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	out := make([]Entry, 0, len(r.replica))
-	for _, d := range r.replica {
-		name := ""
-		if i := slices.IndexFunc(r.replicaMachines, func(m Machine) bool { return m.ID == d.Machine }); i >= 0 {
-			name = r.replicaMachines[i].Name
-		}
-		out = append(out, entryOf(d, d.Machine, name))
-	}
-	return out
-}
-
-// replicaLocked returns the device of the replica with id. The caller holds
-// r.mu.
-func (r *Registry) replicaLocked(id string) (Device, bool) {
-	for _, d := range r.replica {
-		if d.ID == id {
-			return d, true
-		}
-	}
-	return Device{}, false
 }

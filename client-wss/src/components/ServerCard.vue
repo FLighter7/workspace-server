@@ -80,7 +80,7 @@
 				{{ t('pairedAt') }} {{ format.time(device.pairedAt) }}
 			</p>
 		</template>
-		<template #actions>
+		<template v-if="!readonly" #actions>
 			<VBtn
 				v-if="server"
 				class="text-medium-emphasis"
@@ -119,6 +119,7 @@
 					</template>
 				</VBtn>
 				<VBtn
+					v-if="!readonly"
 					:class="[$style.text, $style.main]"
 					variant="plain"
 					:ripple="false"
@@ -167,12 +168,16 @@ import FactList from './FactList.vue';
  * line Details, which unfolds its ID and where it said it is reached, and
  * "Make it the main", only while it is connected. One that has not announced
  * itself yet has nothing to unfold, and can be neither renamed nor made the
- * main. What to do about any of it is the parent's: the card only asks.
+ * main. What to do about any of it is the parent's: the card only asks. On a
+ * subordinate the card is readonly: the family's servers are renamed,
+ * removed and made the main on the main's page.
  */
 const props = defineProps<{
 	device: DeviceInfo;
 	/** The role of main is being handed to it. */
 	handingOver: boolean;
+	/** Shown only: no Rename, Delete or "Make it the main". */
+	readonly?: boolean;
 }>();
 const emit = defineEmits<{ rename: []; delete: []; handOver: [] }>();
 

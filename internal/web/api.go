@@ -36,7 +36,8 @@ const (
 	// codeUpstream: the upstream server refused the link or could not be
 	// reached; the answer's reason says why.
 	codeUpstream = "upstream"
-	// codeNotMain: a subordinate issues no pairing codes.
+	// codeNotMain: a subordinate issues no pairing codes, and leaves the
+	// family's servers to the main's page.
 	codeNotMain = "notMain"
 	// codeNotLinked: there is no link to undo or to ask through.
 	codeNotLinked = "notLinked"
@@ -435,11 +436,16 @@ func (a *api) listDevices(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *api) removeDevice(w http.ResponseWriter, r *http.Request) {
-	if !a.b.RemoveDevice(r.PathValue("id")) {
+	switch err := a.b.RemoveDevice(r.PathValue("id")); {
+	case err == nil:
+		w.WriteHeader(http.StatusNoContent)
+	case errors.Is(err, devices.ErrNoDevice):
 		notFound(w, "device")
-		return
+	case errors.Is(err, ErrFamilyServer):
+		writeError(w, http.StatusConflict, codeNotMain, err.Error())
+	default:
+		writeError(w, http.StatusInternalServerError, codeInternal, err.Error())
 	}
-	w.WriteHeader(http.StatusNoContent)
 }
 
 // moveRequest is the body of POST /api/devices/{id}/move: the machine the
@@ -521,6 +527,8 @@ func rename(w http.ResponseWriter, r *http.Request, set func(id, name string) er
 		notFound(w, "device")
 	case errors.Is(err, devices.ErrInvalidName):
 		writeError(w, http.StatusBadRequest, codeInvalid, err.Error())
+	case errors.Is(err, ErrFamilyServer):
+		writeError(w, http.StatusConflict, codeNotMain, err.Error())
 	default:
 		writeError(w, http.StatusInternalServerError, codeInternal, err.Error())
 	}

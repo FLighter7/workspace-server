@@ -6,19 +6,22 @@
 // an upstream server writes through LinkTx, and hears of every new revision
 // through Deps.Changed.
 //
-// A server-kind device (a subordinate server linked to this one) is admitted
-// to every listed app, and also to a link session, which has no app: it is
-// told the app list on request and again whenever the list changes. Over its
-// link session a subordinate announces how devices reach it, which a main
-// lists in every welcome, and is told the device registry, again whenever it
-// changes. A subordinate pairs nothing: devices pair with its main.
+// Every server of a family holds the family's device registry whole, and
+// admits every device of it by its token's hash. On a main, a server-kind
+// device (a subordinate server linked to it) is admitted to every listed
+// app, and also to a link session, which has no app: it is told the app list
+// on request and again whenever the list changes. Over its link session a
+// subordinate announces how devices reach it, which a main lists in every
+// welcome, and its registry, which the main merges into its own (Announce)
+// and tells every subordinate again whenever it changes. A subordinate
+// merges the main's back (MergeFamily). A subordinate pairs nothing: devices
+// pair with its main.
 //
 // The servers of a family reach one another to settle which of them is the
 // main (docs/architecture.md, "Switching the main"): a link session may tell
 // a term, which the hub hands to Deps.Follow, and a main may ask one of its
-// subordinates to take its role over (TakeOver). A server-kind device of the
-// replica, another subordinate of the same main, is admitted to link
-// sessions for that alone.
+// subordinates to take its role over (TakeOver). On a subordinate, the
+// family's other servers are admitted to link sessions for that alone.
 package hub
 
 import (
@@ -96,6 +99,12 @@ type Deps struct {
 	// whether it was the first: false when none waits for a choice. It must
 	// not call back into the hub.
 	ChooseOwn func(app, keep string) bool
+	// RegistryChanged, if set, is told after every change this server makes
+	// to the family's registry itself (a pairing, a removal, a rename, a
+	// move), but not after a registry merged in from the main: a
+	// subordinate's link then tells its main its registry. It must not
+	// block.
+	RegistryChanged func()
 	// RemovingApp, if set, is told that the app is about to be removed,
 	// before anything is, and returns the function RemoveApp calls once the
 	// app is gone, or its removal failed. A subordinate's link stops the
@@ -120,9 +129,9 @@ type SessionInfo struct{ App, Device, Remote string }
 // registration and never reads it back from the session. app is empty on a
 // link session; server marks a session of a server-kind device; registry
 // marks a link session that announced itself, which is told the device
-// registry on every change; family marks the link session of a server-kind
-// device of the replica (another server of this server's family), which may
-// only tell a term.
+// registry on every change; family marks the link session of another server
+// of the family on a subordinate (a server-kind device of the registry that
+// is not this server's own subordinate), which may only tell a term.
 type member struct {
 	app, device string
 	server      bool
@@ -206,8 +215,9 @@ func (h *Hub) Hello(s *protocol.Session, app, device, token string) (protocol.We
 }
 
 // admitDevice checks the app and the device's token and registers s, all
-// under the app's lock. A server-kind device is admitted to every listed
-// app.
+// under the app's lock. On a main, a server-kind device (its subordinate) is
+// admitted to every listed app; on a subordinate, the family's other servers
+// reach its link sessions only.
 func (h *Hub) admitDevice(s *protocol.Session, app, device, token string) *protocol.Error {
 	_, unlock, ok := h.lockListed(app)
 	if !ok {
@@ -217,7 +227,7 @@ func (h *Hub) admitDevice(s *protocol.Session, app, device, token string) *proto
 	h.servers.RLock()
 	defer h.servers.RUnlock()
 	d, ok := h.d.Devices.Authenticate(app, device, token)
-	if !ok {
+	if !ok || (d.IsServer() && h.role() != protocol.RoleMain) {
 		return errBadToken()
 	}
 	h.register(s, member{app: app, device: device, server: d.IsServer()})
@@ -234,11 +244,10 @@ func (h *Hub) admitLink(s *protocol.Session, app, device, token string) *protoco
 	}
 	h.servers.RLock()
 	defer h.servers.RUnlock()
-	d, ok := h.d.Devices.Authenticate("", device, token)
-	if !ok {
+	if _, ok := h.d.Devices.Authenticate("", device, token); !ok {
 		return errBadToken()
 	}
-	h.register(s, member{device: device, server: true, family: d.Replica})
+	h.register(s, member{device: device, server: true, family: h.role() != protocol.RoleMain})
 	return nil
 }
 
@@ -411,14 +420,14 @@ func (h *Hub) AppsChanged() {
 }
 
 // Announce keeps how devices reach the subordinate whose link session s is,
-// and answers with the device registry, which s is told again on every
-// change from now on. handover, when not nil, is the subordinate's own
-// registry: it was a main and stepped down to this one, and this server
-// takes its devices and removals over (devices.Registry.Merge). Only a link
-// session of a server-kind device may announce; a server that is not valid,
-// or this server's own id, is a protocol error, which closes the session,
-// and so is a handover to a subordinate.
-func (h *Hub) Announce(s *protocol.Session, server protocol.ServerInfo, handover *protocol.Registry) *protocol.Error {
+// merges reg, the subordinate's registry of the family, into this one (the
+// later label wins, and this server's, the main's, on equal times), and
+// answers with the result, which s is told again on every change from now
+// on: the whole family's then, the subordinate's own included. Only a link
+// session of a server-kind device may announce, and only to a main; a server
+// that is not valid, or this server's own id, is a protocol error, which
+// closes the session.
+func (h *Hub) Announce(s *protocol.Session, server protocol.ServerInfo, reg protocol.Registry) *protocol.Error {
 	h.mu.Lock()
 	m, ok := h.sessions[s]
 	h.mu.Unlock()
@@ -432,8 +441,12 @@ func (h *Hub) Announce(s *protocol.Session, server protocol.ServerInfo, handover
 	if err := si.Validate(); err != nil {
 		return &protocol.Error{Code: protocol.CodeProtocol, Message: "announce: " + err.Error()}
 	}
-	if handover != nil && h.role() != protocol.RoleMain {
-		return &protocol.Error{Code: protocol.CodeProtocol, Message: "only a main takes a registry over"}
+	if h.role() != protocol.RoleMain {
+		return &protocol.Error{Code: protocol.CodeProtocol, Message: "only a main takes a subordinate's registry"}
+	}
+	list, removed, err := fromWire(reg)
+	if err != nil {
+		return &protocol.Error{Code: protocol.CodeProtocol, Message: "announce: " + err.Error()}
 	}
 	// Under servers, which the removal of a server-kind device holds: a
 	// device removed meanwhile is not written back.
@@ -446,18 +459,14 @@ func (h *Hub) Announce(s *protocol.Session, server protocol.ServerInfo, handover
 	if changed {
 		h.d.Logf("the subordinate %q (%s) is reached at port %d, hosts %v", si.Name, si.ServerID, si.Port, si.Hosts)
 	}
-	if handover != nil {
-		list, removed, err := fromWire(*handover)
-		if err != nil {
-			return &protocol.Error{Code: protocol.CodeProtocol, Message: "announce: " + err.Error()}
-		}
-		merged, err := h.Adopt(list, removed, devices.Self{ServerID: h.d.ServerID})
-		if err != nil {
-			return h.errInternal(err)
-		}
-		h.d.Logf("the subordinate %q (%s) was a main: its registry (%d devices, %d removed) is merged into this one's", si.Name, si.ServerID, len(list), len(removed))
-		changed = changed || merged
+	res, err := h.merge(list, removed, devices.MergeOptions{Self: devices.Self{ServerID: h.d.ServerID}, Peer: si.ServerID})
+	if err != nil {
+		return h.errInternal(err)
 	}
+	if res.Changed {
+		h.d.Logf("the registry of the subordinate %q (%s) brought changes: %d devices of the family now, %d removed of them by it", si.Name, si.ServerID, len(h.d.Devices.List()), len(res.Dropped))
+	}
+	changed = changed || res.Changed
 
 	h.devicesMu.Lock()
 	h.mu.Lock()
@@ -470,9 +479,9 @@ func (h *Hub) Announce(s *protocol.Session, server protocol.ServerInfo, handover
 	h.devicesMu.Unlock()
 	switch {
 	case changed:
-		// Every subordinate keeps the others' connection data: the answer
-		// goes to s with the push to all.
-		h.DevicesChanged()
+		// Every subordinate keeps the family's registry, and the others'
+		// connection data: the answer goes to s with the push to all.
+		h.pushDevices()
 	case ok: // a session closed meanwhile is told nothing
 		h.devicesMu.Lock()
 		s.PushDevices(h.registry())
@@ -486,12 +495,24 @@ func fromWire(reg protocol.Registry) ([]devices.Entry, []devices.Tombstone, erro
 	list := make([]devices.Entry, 0, len(reg.Devices))
 	for _, d := range reg.Devices {
 		e := devices.Entry{ID: d.ID, App: d.App, Kind: d.Kind, Name: d.Name, TokenHash: d.TokenHash, Machine: d.Machine, MachineName: d.MachineName, ServerName: d.ServerName}
-		if d.PairedAt != "" {
-			at, err := time.Parse(time.RFC3339, d.PairedAt)
-			if err != nil {
-				return nil, nil, fmt.Errorf("device %q: pairedAt: %v", d.ID, err)
+		for _, f := range []struct {
+			name, value string
+			into        *time.Time
+		}{
+			{"pairedAt", d.PairedAt, &e.PairedAt},
+			{"serverAt", d.ServerAt, &e.ServerAt},
+			{"machineAt", d.MachineAt, &e.MachineAt},
+			{"machineNameAt", d.MachineNameAt, &e.MachineNameAt},
+			{"serverNameAt", d.ServerNameAt, &e.ServerNameAt},
+		} {
+			if f.value == "" {
+				continue
 			}
-			e.PairedAt = at
+			at, err := time.Parse(time.RFC3339Nano, f.value)
+			if err != nil {
+				return nil, nil, fmt.Errorf("device %q: %s: %v", d.ID, f.name, err)
+			}
+			*f.into = at.UTC()
 		}
 		if d.Server != nil {
 			si := devices.Server(*d.Server)
@@ -501,31 +522,45 @@ func fromWire(reg protocol.Registry) ([]devices.Entry, []devices.Tombstone, erro
 	}
 	removed := make([]devices.Tombstone, 0, len(reg.Removed))
 	for _, t := range reg.Removed {
-		at, err := time.Parse(time.RFC3339, t.At)
-		if err != nil {
-			return nil, nil, fmt.Errorf("removed %q: at: %v", t.ID, err)
+		var at time.Time
+		if t.At != "" { // a removal of no known time still removes
+			var err error
+			if at, err = time.Parse(time.RFC3339Nano, t.At); err != nil {
+				return nil, nil, fmt.Errorf("removed %q: at: %v", t.ID, err)
+			}
 		}
-		removed = append(removed, devices.Tombstone{ID: t.ID, At: at})
+		removed = append(removed, devices.Tombstone{ID: t.ID, At: at.UTC()})
 	}
 	return list, removed, nil
 }
 
-// ToWire is a registry as it travels.
+// wireTime is t as a registry carries it, "" for none.
+func wireTime(t time.Time) string {
+	if t.IsZero() {
+		return ""
+	}
+	return t.UTC().Format(time.RFC3339Nano)
+}
+
+// ToWire is a registry as it travels. Every time keeps its fractional
+// seconds: two labels changed within one second still read apart.
 func ToWire(list []devices.Entry, removed []devices.Tombstone) protocol.Registry {
 	out := protocol.Registry{Devices: make([]protocol.DeviceEntry, 0, len(list))}
 	for _, e := range list {
-		d := protocol.DeviceEntry{ID: e.ID, App: e.App, Kind: e.Kind, Name: e.Name, TokenHash: e.TokenHash, Machine: e.Machine, MachineName: e.MachineName, ServerName: e.ServerName}
-		if !e.PairedAt.IsZero() {
-			d.PairedAt = e.PairedAt.UTC().Format(time.RFC3339)
+		d := protocol.DeviceEntry{
+			ID: e.ID, App: e.App, Kind: e.Kind, Name: e.Name, TokenHash: e.TokenHash,
+			PairedAt: wireTime(e.PairedAt), Machine: e.Machine, MachineAt: wireTime(e.MachineAt),
+			MachineName: e.MachineName, MachineNameAt: wireTime(e.MachineNameAt),
+			ServerName: e.ServerName, ServerNameAt: wireTime(e.ServerNameAt),
 		}
 		if e.Server != nil {
 			si := protocol.ServerInfo(*e.Server)
-			d.Server = &si
+			d.Server, d.ServerAt = &si, wireTime(e.ServerAt)
 		}
 		out.Devices = append(out.Devices, d)
 	}
 	for _, t := range removed {
-		out.Removed = append(out.Removed, protocol.Tombstone{ID: t.ID, At: t.At.UTC().Format(time.RFC3339)})
+		out.Removed = append(out.Removed, protocol.Tombstone{ID: t.ID, At: wireTime(t.At)})
 	}
 	return out
 }
@@ -588,9 +623,20 @@ func (h *Hub) Invite(s *protocol.Session, machine string) (string, time.Time, *p
 }
 
 // DevicesChanged tells every link session that announced itself the device
-// registry as it is now. The hub calls it after every change it makes to
-// the registry.
+// registry as it is now, and Deps.RegistryChanged that this server changed
+// it, so that a subordinate tells its main. The hub calls it after every
+// change it makes to the registry, and the server after every change its
+// page makes.
 func (h *Hub) DevicesChanged() {
+	h.pushDevices()
+	if h.d.RegistryChanged != nil {
+		h.d.RegistryChanged()
+	}
+}
+
+// pushDevices tells every link session that announced itself the device
+// registry as it is now.
+func (h *Hub) pushDevices() {
 	h.devicesMu.Lock()
 	defer h.devicesMu.Unlock()
 	list := h.registry()
@@ -599,36 +645,43 @@ func (h *Hub) DevicesChanged() {
 	}
 }
 
-// Replicate makes list the devices this server admits on its main's word
-// (devices.SetReplica), and closes the sessions of the devices it no longer
-// holds: a device removed on the main is refused here from the moment the
-// main's registry says so. The link calls it with every registry it gets.
-func (h *Hub) Replicate(list []devices.Entry) {
+// merge merges list and removed, a registry of the family, into this one
+// (devices.Registry.Merge), and closes the sessions of the devices it drops,
+// whose open transactions go with them.
+func (h *Hub) merge(list []devices.Entry, removed []devices.Tombstone, o devices.MergeOptions) (devices.MergeResult, error) {
 	// Under servers, which every admission and write read-locks: none slips
-	// between the new list and the sessions closed for it.
+	// between the new registry and the sessions closed for it.
 	h.servers.Lock()
-	before := h.d.Devices.Replica()
-	h.d.Devices.SetReplica(list)
-	kept := map[[4]string]bool{}
-	for _, e := range h.d.Devices.Replica() {
-		kept[admission(e)] = true
-	}
+	res, err := h.d.Devices.Merge(list, removed, o)
 	gone := map[string]bool{}
-	for _, e := range before {
-		if d, ok := h.d.Devices.Get(e.ID); !kept[admission(e)] && (!ok || d.Replica) {
-			gone[e.ID] = true // an own device with that id keeps its sessions
-		}
-	}
-	targets := h.registered(func(m member) bool { return (!m.server || m.family) && gone[m.device] })
 	var aborts []droppedDevice
-	for _, e := range before {
-		if gone[e.ID] {
-			aborts = append(aborts, droppedDevice{e.ID, e.App, e.IsServer()})
-		}
+	for _, d := range res.Dropped {
+		gone[d.ID] = true
+		aborts = append(aborts, droppedDevice{d.ID, d.App, d.IsServer()})
 	}
+	targets := h.registered(func(m member) bool { return gone[m.device] })
 	h.servers.Unlock()
 	closeAll(targets)
 	h.abortDropped(aborts)
+	return res, err
+}
+
+// MergeFamily merges the main's registry, which a subordinate's link gets
+// at every announce and every change, into this one: the later label wins,
+// and the main's on equal times. A device the main says was removed is
+// refused here from then on. It reports whether this registry is ahead of
+// the main's, holding something the main lacks, which the link then
+// announces. self is this server and its own credential on the main, and
+// main the main's server id.
+func (h *Hub) MergeFamily(list []devices.Entry, removed []devices.Tombstone, self devices.Self, main string) (bool, error) {
+	res, err := h.merge(list, removed, devices.MergeOptions{Self: self, Peer: main, TheirsWinTies: true})
+	if err != nil {
+		return false, err
+	}
+	if res.Changed {
+		h.pushDevices()
+	}
+	return res.Ahead, nil
 }
 
 // droppedDevice is a device this server no longer admits, whose open
@@ -660,53 +713,20 @@ func (h *Hub) abortDropped(list []droppedDevice) {
 	}
 }
 
-func admission(e devices.Entry) [4]string { return [4]string{e.ID, e.App, e.Kind, e.TokenHash} }
-
-// Adopt merges list and removed, a registry of the family, into this
-// server's own devices (devices.Registry.Merge), closes the sessions of the
-// devices it drops, and tells the link sessions the new registry. A
-// subordinate becoming the main adopts its main's registry so; a main takes
-// over the registry of a main that stepped down to it. It reports whether
-// the registry changed.
-func (h *Hub) Adopt(list []devices.Entry, removed []devices.Tombstone, self devices.Self) (bool, error) {
-	h.servers.Lock()
-	before := len(h.d.Devices.Entries()) + len(h.d.Devices.Removed())
-	drops, err := h.d.Devices.Merge(list, removed, self)
-	after := len(h.d.Devices.Entries()) + len(h.d.Devices.Removed())
-	gone := map[string]bool{}
-	var aborts []droppedDevice
-	for _, d := range drops {
-		gone[d.ID] = true
-		aborts = append(aborts, droppedDevice{d.ID, d.App, d.IsServer()})
-	}
-	targets := h.registered(func(m member) bool { return gone[m.device] })
-	h.servers.Unlock()
-	closeAll(targets)
-	h.abortDropped(aborts)
-	if err != nil {
-		return false, err
-	}
-	changed := before != after || len(drops) > 0
-	if changed {
-		h.DevicesChanged()
-	}
-	return changed, nil
-}
-
-// ClearDevices forgets this server's own devices once it has handed them
-// over to the main it now follows (devices.Registry.Clear), and closes the
-// sessions of those this server no longer admits on the main's word either.
+// ClearDevices forgets the family's registry (devices.Registry.Clear) once
+// this server left its family, unlinked or removed by its main: it admits
+// none of the family's devices any more, and their sessions close, their
+// open transactions with them.
 func (h *Hub) ClearDevices() error {
 	h.servers.Lock()
-	own := h.d.Devices.List()
+	before := h.d.Devices.List()
 	err := h.d.Devices.Clear()
 	targets := h.registered(func(m member) bool {
 		_, ok := h.d.Devices.Get(m.device)
 		return !ok
 	})
-	// A device the main's registry still admits keeps its transactions.
 	var aborts []droppedDevice
-	for _, d := range own {
+	for _, d := range before {
 		if _, ok := h.d.Devices.Get(d.ID); !ok {
 			aborts = append(aborts, droppedDevice{d.ID, d.App, d.IsServer()})
 		}
@@ -805,7 +825,7 @@ func (h *Hub) Forget(app, device string) {
 // Closed unregisters s and records that its device was seen until now: a
 // connection may have been open for hours since its hello. It does nothing
 // for a session that is not registered, and records nothing for a device
-// that is gone, or is not this server's own (the replica's).
+// that is gone.
 func (h *Hub) Closed(s *protocol.Session) {
 	h.mu.Lock()
 	m, ok := h.sessions[s]
@@ -838,9 +858,9 @@ func (h *Hub) Sessions() []SessionInfo {
 	return out
 }
 
-// RemoveDevice deletes device id, closes its sessions, and reports whether it
-// existed. A device of the replica (its main's, on a subordinate) is not
-// this server's to delete: only its sessions close.
+// RemoveDevice deletes device id from the family's registry, closes its
+// sessions, and reports whether it existed. The removal reaches the rest of
+// the family with the registry (DevicesChanged).
 func (h *Hub) RemoveDevice(id string) bool {
 	d, ok := h.d.Devices.Get(id)
 	if !ok {

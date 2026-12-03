@@ -234,11 +234,13 @@ type ServerInfo struct {
 	Hosts       []string `json:"hosts"`
 }
 
-// DeviceEntry is one device in the registry a main sends its subordinates:
-// never a token, only the token's SHA-256 in lowercase hex. A server-kind
-// device (another server of the family) has no app, Kind "server", and
-// Server once it announced itself. Name and PairedAt (RFC 3339 UTC) label
-// the device for a server that adopts the registry.
+// DeviceEntry is one device in the family's registry as its servers tell it
+// one another: never a token, only the token's SHA-256 in lowercase hex. A
+// server-kind device (another server of the family) has no app, Kind
+// "server", and Server once it announced itself. Name and PairedAt (RFC 3339
+// UTC) label the device and never change. Every label that changes travels
+// with when it last changed (RFC 3339 UTC with fractional seconds), and the
+// later one wins, the main's on equal times.
 type DeviceEntry struct {
 	ID        string      `json:"id"`
 	App       string      `json:"app"`
@@ -247,13 +249,17 @@ type DeviceEntry struct {
 	TokenHash string      `json:"tokenHash"`
 	PairedAt  string      `json:"pairedAt,omitempty"`
 	Server    *ServerInfo `json:"server,omitempty"`
+	ServerAt  string      `json:"serverAt,omitempty"`
 	// Machine and MachineName name the physical device a device of an app
-	// is paired on, and the name the main gives it.
-	Machine     string `json:"machine,omitempty"`
-	MachineName string `json:"machineName,omitempty"`
-	// ServerName is the name the user gave a server-kind device's server on
-	// the main's page, empty while it goes by the one it announced.
-	ServerName string `json:"serverName,omitempty"`
+	// is paired on, and the name the family gives it.
+	Machine       string `json:"machine,omitempty"`
+	MachineAt     string `json:"machineAt,omitempty"`
+	MachineName   string `json:"machineName,omitempty"`
+	MachineNameAt string `json:"machineNameAt,omitempty"`
+	// ServerName is the name the user gave a server-kind device's server,
+	// empty while it goes by the one it announced.
+	ServerName   string `json:"serverName,omitempty"`
+	ServerNameAt string `json:"serverNameAt,omitempty"`
 }
 
 // Tombstone is a device removed from the family, by id, and when (RFC 3339
@@ -263,9 +269,9 @@ type Tombstone struct {
 	At string `json:"at"`
 }
 
-// Registry is a device registry as it travels: the devices and the ids
-// removed. A main sends its own to its subordinates; a main that steps down
-// hands its own to the main it then follows, in its first announce.
+// Registry is the family's device registry as it travels: the devices and
+// the ids removed. A subordinate sends its own in every announce; the main
+// merges it into its own and sends the result to every subordinate.
 type Registry struct {
 	Devices []DeviceEntry
 	Removed []Tombstone
@@ -308,14 +314,12 @@ type Backend interface {
 	// it. Only a server-kind device may ask: any other gets an error with
 	// CodeProtocol, which closes the session.
 	Apps(s *Session) ([]AppInfo, *Error)
-	// Announce takes a subordinate's connection data from its link session
-	// and answers with the device registry, which it sends with
-	// s.PushDevices, as it does again whenever the registry changes.
-	// handover, when not nil, is the subordinate's own registry, which it
-	// hands over because it was a main and has stepped down to this one. The
-	// session calls it only for a link session; an error with CodeProtocol
-	// closes the session.
-	Announce(s *Session, server ServerInfo, handover *Registry) *Error
+	// Announce takes a subordinate's connection data and its registry of the
+	// family from its link session, merges the registry into its own, and
+	// answers with the result, which it sends with s.PushDevices, as it does
+	// again whenever the registry changes. The session calls it only for a
+	// link session; an error with CodeProtocol closes the session.
+	Announce(s *Session, server ServerInfo, reg Registry) *Error
 	// Term tells this server that the sender is the main of its family at
 	// term, reached at server; device and token, when given, are a
 	// server-kind credential for this server there. The backend follows the

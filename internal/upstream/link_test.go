@@ -184,6 +184,11 @@ func (n *node) open() {
 		OwnDiverged: func(app string) *protocol.DivergedServer { return n.cur.Load().OwnDiverged(app) },
 		ChooseOwn:   func(app, keep string) bool { return n.cur.Load().ChooseOwn(app, keep) },
 		RemovingApp: func(app string) func() { return n.cur.Load().AppRemoving(app) },
+		RegistryChanged: func() {
+			if l := n.cur.Load(); l != nil {
+				l.RegistryChanged()
+			}
+		},
 	})
 	n.cfg.Backend = n.hub
 	n.linkDeps = Deps{
@@ -202,7 +207,6 @@ func (n *node) open() {
 			return wsclient.Dial(ctx, t, app, wsclient.DialOptions{})
 		},
 		Self:       n.self,
-		Admit:      n.hub.Replicate,
 		Logf:       n.logs.printf,
 		MinBackoff: 50 * time.Millisecond,
 		MaxBackoff: 400 * time.Millisecond,

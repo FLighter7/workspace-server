@@ -2,6 +2,10 @@
 
 Open work, and what is left to check. Remove an item when it is done; add what you leave undone or unverified. How things work and why: [architecture.md](architecture.md).
 
+## The family plan
+
+- **Apps and devices on every server of the family, and "only on this server" or "everywhere" when deleting** (the user's request and decisions, 2026-12-03): [plans/2026-12-03-family.md](plans/2026-12-03-family.md). Stage 1 (the family's registry on every server, L43–L47) is done; stages 2–7 are open: presence across the family, pairing on any server, the family's app list, deleting with a scope, the pages and docs, the release (`1.0.0-rc.3`) and todo.
+
 ## The files plan
 
 - **Stage 6 of the files plan** (2026-11-13; the working file `tmp/plans/2026-11-13-files-plan.md`, outside git; stages 0 to 5 are done, see [architecture.md](architecture.md)): todo moves to the client package's engine for several documents (`1.0.0-rc.2`, F10–F17), checked through `link:` until the user publishes it, with the divergence's dialog and the buttons of an interrupted transfer.

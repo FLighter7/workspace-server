@@ -2322,7 +2322,8 @@
 						"5c1d2e3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f.local",
 						"192.168.1.30"
 					]
-				}
+				},
+				"devices": []
 			},
 			"client": {
 				"t": "announce",
@@ -2336,7 +2337,8 @@
 						"5c1d2e3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f.local",
 						"192.168.1.30"
 					]
-				}
+				},
+				"devices": []
 			},
 			"server": [
 				{
@@ -2386,7 +2388,8 @@
 						"5c1d2e3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f.local",
 						"192.168.1.30"
 					]
-				}
+				},
+				"devices": []
 			},
 			"client": {
 				"t": "announce",
@@ -2400,7 +2403,8 @@
 						"5c1d2e3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f.local",
 						"192.168.1.30"
 					]
-				}
+				},
+				"devices": []
 			},
 			"server": [
 				{
@@ -2538,7 +2542,8 @@
 						"5c1d2e3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f.local",
 						"192.168.1.30"
 					]
-				}
+				},
+				"devices": []
 			},
 			"client": {
 				"t": "announce",
@@ -2552,7 +2557,8 @@
 						"5c1d2e3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f.local",
 						"192.168.1.30"
 					]
-				}
+				},
+				"devices": []
 			},
 			"server": [
 				{
@@ -2579,7 +2585,8 @@
 						"5c1d2e3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f.local",
 						"192.168.1.30"
 					]
-				}
+				},
+				"devices": []
 			},
 			"client": {
 				"t": "announce",
@@ -2593,7 +2600,8 @@
 						"5c1d2e3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f.local",
 						"192.168.1.30"
 					]
-				}
+				},
+				"devices": []
 			},
 			"server": [
 				{
@@ -2620,7 +2628,8 @@
 						"5c1d2e3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f.local",
 						"192.168.1.30"
 					]
-				}
+				},
+				"devices": []
 			},
 			"client": {
 				"t": "announce",
@@ -2634,7 +2643,8 @@
 						"5c1d2e3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f.local",
 						"192.168.1.30"
 					]
-				}
+				},
+				"devices": []
 			},
 			"server": [
 				{
@@ -2983,16 +2993,40 @@
 			}
 		},
 		{
-			"name": "announce of a server that was a main, which hands its registry over",
+			"name": "announce with the subordinate's registry, which the main merges and answers with, every label with its time",
 			"session": "link",
 			"backend": {
 				"devices": [
 					{
+						"id": "Srv0123456789ab",
+						"app": "",
+						"kind": "server",
+						"tokenHash": "60303ae22b998861bce3b28f33eec1be758a213c86c93c076dbe9f558c11c752",
+						"server": {
+							"serverId": "Nas0Nas0Nas0",
+							"name": "NAS",
+							"password": "Zx9yW8vU7tS6rQ5pO4nM3lK2",
+							"fingerprint": "10:11:12:13:14:15:16:17:18:19:1A:1B:1C:1D:1E:1F:20:21:22:23:24:25:26:27:28:29:2A:2B:2C:2D:2E:2F",
+							"port": 47802,
+							"hosts": [
+								"6d2e3f4a-5b6c-4d7e-8f9a-0b1c2d3e4f5a.local",
+								"192.168.1.40"
+							]
+						},
+						"serverAt": "2026-11-11T08:30:00.125Z",
+						"serverName": "Cellar",
+						"serverNameAt": "2026-11-12T07:00:00.75Z"
+					},
+					{
 						"id": "Dev0123456789ab",
 						"app": "todo",
-						"name": "Phone",
+						"name": "iPhone Safari (PWA)",
 						"tokenHash": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
-						"pairedAt": "2026-11-10T09:00:00Z"
+						"pairedAt": "2026-11-10T09:00:00Z",
+						"machine": "Mac0123456789ab",
+						"machineAt": "2026-11-10T09:00:00.5Z",
+						"machineName": "Alex's phone",
+						"machineNameAt": "2026-11-11T10:00:00.25Z"
 					}
 				],
 				"removed": [
@@ -3017,11 +3051,35 @@
 				},
 				"devices": [
 					{
+						"id": "Srv0123456789ab",
+						"app": "",
+						"kind": "server",
+						"tokenHash": "60303ae22b998861bce3b28f33eec1be758a213c86c93c076dbe9f558c11c752",
+						"server": {
+							"serverId": "Nas0Nas0Nas0",
+							"name": "NAS",
+							"password": "Zx9yW8vU7tS6rQ5pO4nM3lK2",
+							"fingerprint": "10:11:12:13:14:15:16:17:18:19:1A:1B:1C:1D:1E:1F:20:21:22:23:24:25:26:27:28:29:2A:2B:2C:2D:2E:2F",
+							"port": 47802,
+							"hosts": [
+								"6d2e3f4a-5b6c-4d7e-8f9a-0b1c2d3e4f5a.local",
+								"192.168.1.40"
+							]
+						},
+						"serverAt": "2026-11-11T08:30:00.125Z",
+						"serverName": "Cellar",
+						"serverNameAt": "2026-11-12T07:00:00.75Z"
+					},
+					{
 						"id": "Dev0123456789ab",
 						"app": "todo",
-						"name": "Phone",
+						"name": "iPhone Safari (PWA)",
 						"tokenHash": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
-						"pairedAt": "2026-11-10T09:00:00Z"
+						"pairedAt": "2026-11-10T09:00:00Z",
+						"machine": "Mac0123456789ab",
+						"machineAt": "2026-11-10T09:00:00.5Z",
+						"machineName": "Alex's phone",
+						"machineNameAt": "2026-11-11T10:00:00.25Z"
 					}
 				],
 				"removed": [
@@ -3046,11 +3104,35 @@
 				},
 				"devices": [
 					{
+						"id": "Srv0123456789ab",
+						"app": "",
+						"kind": "server",
+						"tokenHash": "60303ae22b998861bce3b28f33eec1be758a213c86c93c076dbe9f558c11c752",
+						"server": {
+							"serverId": "Nas0Nas0Nas0",
+							"name": "NAS",
+							"password": "Zx9yW8vU7tS6rQ5pO4nM3lK2",
+							"fingerprint": "10:11:12:13:14:15:16:17:18:19:1A:1B:1C:1D:1E:1F:20:21:22:23:24:25:26:27:28:29:2A:2B:2C:2D:2E:2F",
+							"port": 47802,
+							"hosts": [
+								"6d2e3f4a-5b6c-4d7e-8f9a-0b1c2d3e4f5a.local",
+								"192.168.1.40"
+							]
+						},
+						"serverAt": "2026-11-11T08:30:00.125Z",
+						"serverName": "Cellar",
+						"serverNameAt": "2026-11-12T07:00:00.75Z"
+					},
+					{
 						"id": "Dev0123456789ab",
 						"app": "todo",
-						"name": "Phone",
+						"name": "iPhone Safari (PWA)",
 						"tokenHash": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
-						"pairedAt": "2026-11-10T09:00:00Z"
+						"pairedAt": "2026-11-10T09:00:00Z",
+						"machine": "Mac0123456789ab",
+						"machineAt": "2026-11-10T09:00:00.5Z",
+						"machineName": "Alex's phone",
+						"machineNameAt": "2026-11-11T10:00:00.25Z"
 					}
 				],
 				"removed": [
@@ -3065,11 +3147,35 @@
 					"t": "devices",
 					"devices": [
 						{
+							"id": "Srv0123456789ab",
+							"app": "",
+							"kind": "server",
+							"tokenHash": "60303ae22b998861bce3b28f33eec1be758a213c86c93c076dbe9f558c11c752",
+							"server": {
+								"serverId": "Nas0Nas0Nas0",
+								"name": "NAS",
+								"password": "Zx9yW8vU7tS6rQ5pO4nM3lK2",
+								"fingerprint": "10:11:12:13:14:15:16:17:18:19:1A:1B:1C:1D:1E:1F:20:21:22:23:24:25:26:27:28:29:2A:2B:2C:2D:2E:2F",
+								"port": 47802,
+								"hosts": [
+									"6d2e3f4a-5b6c-4d7e-8f9a-0b1c2d3e4f5a.local",
+									"192.168.1.40"
+								]
+							},
+							"serverAt": "2026-11-11T08:30:00.125Z",
+							"serverName": "Cellar",
+							"serverNameAt": "2026-11-12T07:00:00.75Z"
+						},
+						{
 							"id": "Dev0123456789ab",
 							"app": "todo",
-							"name": "Phone",
+							"name": "iPhone Safari (PWA)",
 							"tokenHash": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
-							"pairedAt": "2026-11-10T09:00:00Z"
+							"pairedAt": "2026-11-10T09:00:00Z",
+							"machine": "Mac0123456789ab",
+							"machineAt": "2026-11-10T09:00:00.5Z",
+							"machineName": "Alex's phone",
+							"machineNameAt": "2026-11-11T10:00:00.25Z"
 						}
 					],
 					"removed": [
@@ -3083,11 +3189,35 @@
 			"result": {
 				"devices": [
 					{
+						"id": "Srv0123456789ab",
+						"app": "",
+						"kind": "server",
+						"tokenHash": "60303ae22b998861bce3b28f33eec1be758a213c86c93c076dbe9f558c11c752",
+						"server": {
+							"serverId": "Nas0Nas0Nas0",
+							"name": "NAS",
+							"password": "Zx9yW8vU7tS6rQ5pO4nM3lK2",
+							"fingerprint": "10:11:12:13:14:15:16:17:18:19:1A:1B:1C:1D:1E:1F:20:21:22:23:24:25:26:27:28:29:2A:2B:2C:2D:2E:2F",
+							"port": 47802,
+							"hosts": [
+								"6d2e3f4a-5b6c-4d7e-8f9a-0b1c2d3e4f5a.local",
+								"192.168.1.40"
+							]
+						},
+						"serverAt": "2026-11-11T08:30:00.125Z",
+						"serverName": "Cellar",
+						"serverNameAt": "2026-11-12T07:00:00.75Z"
+					},
+					{
 						"id": "Dev0123456789ab",
 						"app": "todo",
-						"name": "Phone",
+						"name": "iPhone Safari (PWA)",
 						"tokenHash": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
-						"pairedAt": "2026-11-10T09:00:00Z"
+						"pairedAt": "2026-11-10T09:00:00Z",
+						"machine": "Mac0123456789ab",
+						"machineAt": "2026-11-10T09:00:00.5Z",
+						"machineName": "Alex's phone",
+						"machineNameAt": "2026-11-11T10:00:00.25Z"
 					}
 				],
 				"removed": [

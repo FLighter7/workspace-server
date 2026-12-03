@@ -411,11 +411,11 @@ func start(cl *Client, c *call) (any, error) {
 	case "apps":
 		return cl.Apps(ctx)
 	case "announce":
-		var handover *Registry
+		var own Registry
 		if c.Devices != nil {
-			handover = &Registry{Devices: *c.Devices, Removed: c.Removed}
+			own = Registry{Devices: *c.Devices, Removed: c.Removed}
 		}
-		reg, err := cl.Announce(ctx, *c.server(), handover)
+		reg, err := cl.Announce(ctx, *c.server(), own)
 		return registryResult(reg), err
 	case "term":
 		a, err := cl.Term(ctx, c.Term, *c.server(), c.Device, c.Token)

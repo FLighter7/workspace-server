@@ -5,6 +5,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/FLighter7/workspace-server/internal/protocol"
@@ -23,19 +24,34 @@ func makeFamily(t *testing.T, main *node, subs ...*node) {
 	}
 	for _, s := range subs {
 		waitFor(t, s.name+" to know the other servers of the family", func() bool {
-			st := s.link.snapshot()
-			if st == nil || !s.link.Status().Connected {
+			if !s.link.Status().Connected {
 				return false
 			}
 			known := 0
-			for _, e := range st.Devices {
+			for _, e := range s.devices.List() {
 				if e.IsServer() && e.Server != nil {
 					known++
 				}
 			}
-			return known == len(subs)
+			return known == len(subs)-1 // every other subordinate
 		})
 	}
+}
+
+// sameAppDevices reports whether a and b hold the same devices of apps:
+// every server of a family holds the family's registry.
+func sameAppDevices(a, b *node) bool {
+	ids := func(n *node) []string {
+		var out []string
+		for _, d := range n.devices.List() {
+			if !d.IsServer() {
+				out = append(out, d.ID)
+			}
+		}
+		slices.Sort(out)
+		return out
+	}
+	return slices.Equal(ids(a), ids(b))
 }
 
 // followsMain waits until n is a subordinate of main at term, connected.
@@ -86,8 +102,8 @@ func TestPlannedSwitch(t *testing.T) {
 	}
 	desk.hub.DevicesChanged()
 	waitFor(t, "the laptop to learn the tablet's name", func() bool {
-		for _, e := range laptop.link.snapshot().Devices {
-			if e.ServerName == "Kitchen tablet" {
+		for _, d := range laptop.devices.List() {
+			if d.ServerName == "Kitchen tablet" {
 				return true
 			}
 		}
@@ -110,8 +126,8 @@ func TestPlannedSwitch(t *testing.T) {
 	if !desk.written("todo").Equal(deskWritten) {
 		t.Error("the desk's document was rewritten although the two were the same")
 	}
-	// The desk handed its devices over and admits them on the laptop's word.
-	waitFor(t, "the desk's own devices to be the laptop's", func() bool { return len(desk.devices.List()) == 0 })
+	// The desk keeps the family's registry, the same as the laptop's.
+	waitFor(t, "the desk and the laptop to hold the same devices", func() bool { return sameAppDevices(desk, laptop) })
 	for _, n := range []*node{desk, laptop, tablet} {
 		if !n.admitted("todo", phone, phoneToken) {
 			t.Errorf("%s does not admit the phone paired with the desk", n.name)
@@ -301,7 +317,7 @@ func TestRegistryUnionWithTombstones(t *testing.T) {
 	laptop.cutOff(desk, false)
 	laptop.link.NetworkChanged()
 	followsMain(t, desk, laptop, 1)
-	waitFor(t, "the desk to hand its devices over", func() bool { return len(desk.devices.List()) == 0 })
+	waitFor(t, "the desk and the laptop to hold the same devices", func() bool { return sameAppDevices(desk, laptop) })
 	waitFor(t, "the desk to admit the laptop's device", func() bool {
 		return desk.admitted("todo", pairedOnLaptop, pairedOnLaptopToken)
 	})

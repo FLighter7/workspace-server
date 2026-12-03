@@ -139,24 +139,29 @@ type Server struct {
 	Hosts       []string `json:"hosts"`
 }
 
-// Device is one device of a main's registry: its id, its app (none for a
-// server-kind device, another server of the family), and its token's
-// SHA-256 in lowercase hex; its kind, name and pairing time (RFC 3339) when
-// the main names them, what a server-kind device announced, and the machine
-// (a physical device of the user's) a device of an app is paired on, with
-// the name the main gives it; and the name the user gave a server-kind
-// device's server, when they did.
+// Device is one device of the family's registry: its id, its app (none for
+// a server-kind device, another server of the family), and its token's
+// SHA-256 in lowercase hex; its kind, name and pairing time (RFC 3339), what
+// a server-kind device announced, the machine (a physical device of the
+// user's) a device of an app is paired on, with the name the family gives
+// it, and the name the user gave a server-kind device's server, when they
+// did. Each label that changes comes with when it last changed (RFC 3339
+// with fractional seconds).
 type Device struct {
-	ID          string  `json:"id"`
-	App         string  `json:"app"`
-	Kind        string  `json:"kind,omitempty"`
-	Name        string  `json:"name,omitempty"`
-	TokenHash   string  `json:"tokenHash"`
-	PairedAt    string  `json:"pairedAt,omitempty"`
-	Server      *Server `json:"server,omitempty"`
-	Machine     string  `json:"machine,omitempty"`
-	MachineName string  `json:"machineName,omitempty"`
-	ServerName  string  `json:"serverName,omitempty"`
+	ID            string  `json:"id"`
+	App           string  `json:"app"`
+	Kind          string  `json:"kind,omitempty"`
+	Name          string  `json:"name,omitempty"`
+	TokenHash     string  `json:"tokenHash"`
+	PairedAt      string  `json:"pairedAt,omitempty"`
+	Server        *Server `json:"server,omitempty"`
+	ServerAt      string  `json:"serverAt,omitempty"`
+	Machine       string  `json:"machine,omitempty"`
+	MachineAt     string  `json:"machineAt,omitempty"`
+	MachineName   string  `json:"machineName,omitempty"`
+	MachineNameAt string  `json:"machineNameAt,omitempty"`
+	ServerName    string  `json:"serverName,omitempty"`
+	ServerNameAt  string  `json:"serverNameAt,omitempty"`
 }
 
 // Tombstone is a device removed from the family: its id, and when (RFC
@@ -738,21 +743,17 @@ func (c *Client) Apps(ctx context.Context) ([]App, error) {
 }
 
 // Announce tells the main, over a link session, how devices reach this
-// server, and returns the main's device registry, which the main pushes
-// again on every change. The listener set with OnDevices hears it too.
-// handover, when not nil, is this server's own registry, which it hands
-// over to the main it follows after stepping down as a main itself.
-func (c *Client) Announce(ctx context.Context, self Server, handover *Registry) (Registry, error) {
-	frame := map[string]any{"t": "announce", "server": self}
-	if handover != nil {
-		list := handover.Devices
-		if list == nil {
-			list = []Device{}
-		}
-		frame["devices"] = list
-		if len(handover.Removed) > 0 {
-			frame["removed"] = handover.Removed
-		}
+// server and this server's registry of the family, and returns the main's
+// registry, which has this one merged in and which the main pushes again on
+// every change. The listener set with OnDevices hears it too.
+func (c *Client) Announce(ctx context.Context, self Server, own Registry) (Registry, error) {
+	list := own.Devices
+	if list == nil {
+		list = []Device{}
+	}
+	frame := map[string]any{"t": "announce", "server": self, "devices": list}
+	if len(own.Removed) > 0 {
+		frame["removed"] = own.Removed
 	}
 	var reg Registry
 	err := c.request(ctx, frame, nil, nil, func(in incoming) (bool, error) {
@@ -994,9 +995,13 @@ func readRegistry(frame map[string]json.RawMessage) (Registry, error) {
 		TokenHash *string         `json:"tokenHash"`
 		PairedAt  string          `json:"pairedAt"`
 		Server    json.RawMessage `json:"server"`
+		ServerAt  string          `json:"serverAt"`
 		Machine   string          `json:"machine"`
+		MachineAt string          `json:"machineAt"`
 		MName     string          `json:"machineName"`
+		MNameAt   string          `json:"machineNameAt"`
 		SName     string          `json:"serverName"`
+		SNameAt   string          `json:"serverNameAt"`
 	}
 	if json.Unmarshal(frame["devices"], &raw) != nil || raw == nil {
 		return Registry{}, protocolError("a malformed devices")
@@ -1006,10 +1011,14 @@ func readRegistry(frame map[string]json.RawMessage) (Registry, error) {
 		if d.ID == nil || d.App == nil || d.TokenHash == nil {
 			return Registry{}, protocolError("a malformed devices")
 		}
-		dev := Device{ID: *d.ID, App: *d.App, Kind: d.Kind, Name: d.Name, TokenHash: *d.TokenHash, PairedAt: d.PairedAt, Machine: d.Machine, MachineName: d.MName, ServerName: d.SName}
+		dev := Device{
+			ID: *d.ID, App: *d.App, Kind: d.Kind, Name: d.Name, TokenHash: *d.TokenHash, PairedAt: d.PairedAt,
+			Machine: d.Machine, MachineAt: d.MachineAt, MachineName: d.MName, MachineNameAt: d.MNameAt,
+			ServerName: d.SName, ServerNameAt: d.SNameAt,
+		}
 		var s Server
 		if d.Server != nil && json.Unmarshal(d.Server, &s) == nil && s.valid() {
-			dev.Server = &s
+			dev.Server, dev.ServerAt = &s, d.ServerAt
 		}
 		reg.Devices = append(reg.Devices, dev)
 	}

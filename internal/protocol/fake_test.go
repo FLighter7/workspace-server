@@ -338,7 +338,7 @@ type fakeBackend struct {
 	devices     []DeviceEntry
 	removed     []Tombstone
 	announceErr *Error
-	handovers   []*Registry
+	registries  []Registry
 
 	termAnswer TermAnswer
 	termErr    *Error
@@ -550,11 +550,11 @@ func (b *fakeBackend) Apps(s *Session) ([]AppInfo, *Error) {
 
 // Announce records the server and, unless told to refuse, answers with the
 // registry the test set, as the hub does.
-func (b *fakeBackend) Announce(s *Session, server ServerInfo, handover *Registry) *Error {
+func (b *fakeBackend) Announce(s *Session, server ServerInfo, reg Registry) *Error {
 	b.mu.Lock()
 	b.calls = append(b.calls, "announce")
 	b.announces = append(b.announces, server)
-	b.handovers = append(b.handovers, handover)
+	b.registries = append(b.registries, reg)
 	list, removed, err := b.devices, b.removed, b.announceErr
 	b.mu.Unlock()
 	if err != nil {

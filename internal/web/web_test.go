@@ -75,6 +75,8 @@ type fakeBackend struct {
 	machines  []MachineInfo
 	moved     map[string]string // device id -> machine, per MoveDevice
 	renameErr error
+	// subordinate: the family's servers are left to the main's page.
+	subordinate bool
 
 	unlinks   int
 	unlinkErr error
@@ -312,6 +314,9 @@ func (f *fakeBackend) RenameServer(id, name string) error {
 	if f.renameErr != nil {
 		return f.renameErr
 	}
+	if f.subordinate {
+		return ErrFamilyServer
+	}
 	for i, d := range f.devices {
 		if d.ID == id && d.Kind == devices.KindServer {
 			f.devices[i].Name = name
@@ -366,15 +371,18 @@ func (f *fakeBackend) RemoveMachine(id string) bool {
 	return found
 }
 
-func (f *fakeBackend) RemoveDevice(id string) bool {
+func (f *fakeBackend) RemoveDevice(id string) error {
 	for i, d := range f.devices {
 		if d.ID == id {
+			if f.subordinate && d.Kind == devices.KindServer {
+				return ErrFamilyServer
+			}
 			f.devices = slices.Delete(f.devices, i, i+1)
 			f.removed = append(f.removed, id)
-			return true
+			return nil
 		}
 	}
-	return false
+	return devices.ErrNoDevice
 }
 
 func (f *fakeBackend) IssuePairing(machine string) (string, time.Time, error) {
@@ -1202,6 +1210,14 @@ func TestRenameServer(t *testing.T) {
 	wantError(t, serve(h, request(http.MethodPut, "/api/devices/S1", `{}`)), http.StatusBadRequest, "invalid")
 	f.renameErr = devices.ErrInvalidName
 	wantError(t, serve(h, request(http.MethodPut, "/api/devices/S1", `{"name":" "}`)), http.StatusBadRequest, "invalid")
+	f.renameErr = nil
+
+	// A subordinate shows the family's servers, and leaves them to the
+	// main's page.
+	f.subordinate = true
+	wantError(t, serve(h, request(http.MethodPut, "/api/devices/S1", `{"name":"x"}`)), http.StatusConflict, "notMain")
+	wantError(t, serve(h, request(http.MethodDelete, "/api/devices/S1", "")), http.StatusConflict, "notMain")
+	wantStatus(t, serve(h, request(http.MethodDelete, "/api/devices/D1", "")), http.StatusNoContent)
 }
 
 // A pairing code, of this server or of the main, is issued for the machine

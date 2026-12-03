@@ -315,14 +315,12 @@ func (s *Session) HandleText(msg string) {
 			s.fail(CodeProtocol, "only a link session may announce a server")
 		case err != nil || si == nil:
 			s.fail(CodeProtocol, "announce needs a server")
+		case f.Devices == nil:
+			s.fail(CodeProtocol, "announce needs the server's registry")
 		default:
 			// The backend answers with PushDevices itself, so that the answer
 			// and the pushes leave in the order the registry changed.
-			var handover *Registry
-			if f.Devices != nil {
-				handover = &Registry{Devices: *f.Devices, Removed: f.Removed}
-			}
-			if e := s.b.Announce(s, *si, handover); e != nil {
+			if e := s.b.Announce(s, *si, Registry{Devices: *f.Devices, Removed: f.Removed}); e != nil {
 				s.answer(e)
 			}
 		}

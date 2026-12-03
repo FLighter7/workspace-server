@@ -31,7 +31,11 @@ func laptopInfo() obj {
 	}
 }
 
-func announceFrame(server obj) string { return frame(obj{"t": "announce", "server": server}) }
+// announceFrame is an announce of server with an empty registry: a
+// subordinate that has no devices of its own to tell.
+func announceFrame(server obj) string {
+	return frame(obj{"t": "announce", "server": server, "devices": []any{}})
+}
 
 // linkSession opens a link session of the server-kind device srv.
 func (e *env) linkSession(t *testing.T, remote, srv, token string) (*protocol.Session, *fakeChannel) {
@@ -59,12 +63,15 @@ func entryOf(e *env, t *testing.T, id string) obj {
 	if !ok {
 		t.Fatalf("no device %s", id)
 	}
-	out := obj{"id": d.ID, "app": d.App, "name": d.Name, "tokenHash": d.TokenHash, "pairedAt": d.PairedAt.UTC().Format(time.RFC3339)}
+	out := obj{"id": d.ID, "app": d.App, "name": d.Name, "tokenHash": d.TokenHash, "pairedAt": d.PairedAt.UTC().Format(time.RFC3339Nano)}
 	if d.Machine != "" {
-		out["machine"] = d.Machine
+		out["machine"], out["machineAt"] = d.Machine, d.MachineAt.UTC().Format(time.RFC3339Nano)
 		for _, m := range e.devices.Machines() {
 			if m.ID == d.Machine {
 				out["machineName"] = m.Name
+				if !m.NameAt.IsZero() {
+					out["machineNameAt"] = m.NameAt.UTC().Format(time.RFC3339Nano)
+				}
 			}
 		}
 	}
@@ -372,32 +379,41 @@ func TestRegistryPushes(t *testing.T) {
 	}
 }
 
-// A subordinate admits the devices of its main's registry by their token
-// hashes, each to its own app only; its own devices win an id they share.
-// Forget from one closes its sessions but cannot remove it: it is the main's.
-func TestReplicaAdmission(t *testing.T) {
+// A subordinate admits the devices of the family's registry by their token
+// hashes, each to its own app only, whichever server they paired on; a
+// device the main's registry says was removed is refused from then on, and
+// its live session closes. A device both registries hold keeps its token:
+// a merge never changes it.
+func TestFamilyAdmissionOnASubordinate(t *testing.T) {
 	e := newEnv(t)
 	e.hub.d.Role = func() string { return protocol.RoleSubordinate }
 	e.addApp(t, apps.App{ID: "notes"})
 	own, ownToken := e.device(t, "todo")
-	e.devices.SetReplica([]devices.Entry{
+	main := []devices.Entry{
 		{ID: "Dev0123456789ab", App: "todo", TokenHash: hashOf("tok-main")},
 		{ID: own, App: "todo", TokenHash: hashOf("not-the-own-token")},
 		{ID: "Bad", App: "No App!", TokenHash: hashOf("x")},
-	})
-	if n := len(e.devices.Replica()); n != 2 {
-		t.Errorf("replica holds %d devices, want the 2 valid ones", n)
+	}
+	ahead, err := e.hub.MergeFamily(main, nil, devices.Self{ServerID: "srv-1"}, "Desk00000001")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ahead {
+		t.Error("the main's registry holds every device here, and the subordinate is ahead of it")
+	}
+	if n := len(e.devices.List()); n != 2 {
+		t.Errorf("the registry holds %d devices, want the 2 valid ones", n)
 	}
 
 	s, fc := e.login(t, "192.168.1.9:5000", "todo", "Dev0123456789ab", "tok-main")
 	write(s, "data.json", nil, []byte(`{"a":1}`))
 	waitFrames(t, fc, "committed", 1)
-	e.login(t, "192.168.1.9:5001", "todo", own, ownToken) // the own device wins its id
+	ownSession, ownFc := e.login(t, "192.168.1.9:5001", "todo", own, ownToken)
 
 	for _, c := range []struct{ name, app, device, token string }{
 		{"a wrong token", "todo", "Dev0123456789ab", "tok-other"},
 		{"another app", "notes", "Dev0123456789ab", "tok-main"},
-		{"the replica's hash for an own device", "todo", own, "not-the-own-token"},
+		{"another hash for a device it holds", "todo", own, "not-the-own-token"},
 	} {
 		s, fc := e.connect(t, "192.168.1.10:5000")
 		s.HandleText(helloFrame(c.app, c.device, c.token))
@@ -405,34 +421,20 @@ func TestReplicaAdmission(t *testing.T) {
 			t.Errorf("%s: %v, want badToken", c.name, f)
 		}
 	}
-	if list := e.devices.List(); len(list) != 1 {
-		t.Errorf("listed devices %+v, want the own one only", list)
-	}
 
-	s.HandleText(`{"t":"forget"}`)
-	waitFor(t, "the session to close", fc.isClosed)
-	if _, ok := e.devices.Get("Dev0123456789ab"); !ok {
-		t.Error("forget removed the main's device from the replica")
+	// The main removed the device: its live session closes, and the other's
+	// stays.
+	if _, err := e.hub.MergeFamily(main, []devices.Tombstone{{ID: "Dev0123456789ab", At: e.clock.Now()}}, devices.Self{ServerID: "srv-1"}, "Desk00000001"); err != nil {
+		t.Fatal(err)
 	}
-
-	// The main drops the device: its live session closes, and so does no
-	// session of the own device that shares an id with a dropped entry.
-	_, fc = e.login(t, "192.168.1.9:5002", "todo", "Dev0123456789ab", "tok-main")
-	ownSession, ownFc := e.login(t, "192.168.1.9:5003", "todo", own, ownToken)
-	e.hub.Replicate([]devices.Entry{{ID: "Dev0123456789ab", App: "todo", TokenHash: hashOf("tok-main")}})
-	settle(t, ownSession, ownFc)
-	if fc.isClosed() || ownFc.isClosed() {
-		t.Error("a session closed although its device stays")
-	}
-	e.hub.Replicate(nil)
-	waitFor(t, "the dropped device's session to close", fc.isClosed)
+	waitFor(t, "the removed device's session to close", fc.isClosed)
 	settle(t, ownSession, ownFc)
 	if ownFc.isClosed() {
-		t.Error("the own device's session closed with the replica's entry")
+		t.Error("a session closed although its device stays")
 	}
 	s, fc = e.connect(t, "192.168.1.9:5004")
 	s.HandleText(helloFrame("todo", "Dev0123456789ab", "tok-main"))
 	if f := waitFrames(t, fc, "error", 1)[0]; f["code"] != protocol.CodeBadToken {
-		t.Errorf("after the main dropped it: %v, want badToken", f)
+		t.Errorf("after the main removed it: %v, want badToken", f)
 	}
 }
