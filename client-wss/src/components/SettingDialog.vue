@@ -21,7 +21,7 @@
 }
 
 .pick {
-	margin-block-start: 0.375rem;
+	margin-top: 0.75rem;
 }
 </style>
 
@@ -52,7 +52,6 @@
 						<VBtn
 							v-if="field.pick"
 							:class="$style.pick"
-							height="44"
 							:prepend-icon="mdiFolderOpenOutline"
 							:loading="picking"
 							:disabled="busy"
