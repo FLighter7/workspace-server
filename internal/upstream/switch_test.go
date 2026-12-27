@@ -124,6 +124,9 @@ func TestPlannedSwitch(t *testing.T) {
 
 	// The documents were the same: the desk agrees at once, nothing moved.
 	waitFor(t, "the desk to agree with the laptop", func() bool { return desk.agreed("todo", v1) })
+	// So does the tablet, whose first link with the laptop a write there
+	// before it would make diverge.
+	waitFor(t, "the tablet to agree with the laptop", func() bool { return tablet.agreed("todo", v1) })
 	if !desk.written("todo").Equal(deskWritten) {
 		t.Error("the desk's document was rewritten although the two were the same")
 	}
@@ -212,6 +215,10 @@ func TestForcedSwitchThenTheMainsMeet(t *testing.T) {
 		t.Fatalf("the laptop is %s at term %d", laptop.link.Role(), laptop.link.Term())
 	}
 	followsMain(t, tablet, laptop, 1)
+	// The tablet's base was agreed with the desk, so its first sync with the
+	// laptop is a first link: a write on the laptop before it would make the
+	// two diverge.
+	waitFor(t, "the tablet to agree with the laptop", func() bool { return tablet.agreed("todo", v1) })
 
 	// Both act as main meanwhile; the phone writes on each.
 	v2 := laptop.connect("todo", phone, phoneToken).put(t, &v1, `{"v":"laptop"}`)
