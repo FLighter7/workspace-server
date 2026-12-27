@@ -38,6 +38,7 @@ Everything about the local hub (a subordinate, handing it out, switching the mai
 - **The device registry travels in one frame** of at most 256 KiB: about 700 devices with a full list of 1,000 removals. A family near that size needs the registry split over several frames.
 - **A server removed on one side during a split** cannot be told by the other (L29); two mains then stay mains until the user unlinks or links one by hand.
 - **A promoted main dials the servers it waits for** up to every 5 minutes until each has followed it once (L30), a laptop asleep included.
+- **On a subordinate, deleting an app lists "To be disconnected: <devices>" for both buttons** (`DeleteAppDialog`), which is true of "Delete everywhere" only: with "Only on this server" the devices keep syncing through the family's other servers, and only this one stops serving the app.
 - **An `apps` answer can arrive after a newer `apps` push** on a link session, so a subordinate may sync an older app list until the next change or reconnect. Rare; answering under the same lock as the pushes, as the registry does, would close it.
 - **The Upstream server row on a promoted main is wordy** (Server → Settings): tighten its text.
 - **Older servers** (moot until releases differ, since none of these versions was released): a subordinate from before the switch of the main would halt on `takeOver`, and a server from before the family plan (2026-12-03) does not link with a newer one, since `announce` and `apps` now carry the registry and the app list.

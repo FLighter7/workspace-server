@@ -199,8 +199,11 @@ test("the quota is changed on either server's page, and the other follows it", a
 
 	// A new app's quota is the family's: the add form says so.
 	await laptop.getByRole('button', { name: 'Add an app' }).click();
-	await expect(laptop.getByLabel('Maximum size', { exact: true })).toHaveValue('50');
-	await expect(laptop.getByText('It applies on every server of the family')).toBeVisible();
+	const addField = laptop.getByLabel('Maximum size', { exact: true });
+	await expect(addField).toHaveValue('50');
+	// Through the field's description: the hint names the disk's free space, which other
+	// tests change, and Vuetify then shows the old hint leaving beside the new one.
+	await expect(addField).toHaveAccessibleDescription(/It applies on every server of the family/);
 	await expectNoCspViolations(laptop);
 	await laptop.context().close();
 });
