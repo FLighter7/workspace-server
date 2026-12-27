@@ -333,10 +333,12 @@ describe('AppsSection on a main', () => {
 		await settle();
 		byLabel('Disconnect Laptop')?.click();
 		await settle();
-		expect(dialog()).not.toBeNull();
+		// Vuetify puts the role on the overlay itself, and a closed one lingers in the DOM.
+		const open = () => document.querySelector('[role="dialog"].v-overlay--active');
+		expect(open()).not.toBeNull();
 		byLabel('Disconnect Pixel 8')?.click();
 		await settle();
-		expect(document.querySelector('.v-overlay--active [role="dialog"]')).toBeNull();
+		expect(open()).toBeNull();
 		expect(fact('Todo', 'Devices')).toBe('0');
 		expect(byLabel('Devices of Todo: 0, connected now: 0')).toBeNull();
 		expect(document.body.textContent).not.toContain('No devices yet');
