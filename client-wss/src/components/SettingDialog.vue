@@ -5,8 +5,9 @@
 	opacity: 1;
 }
 
-// A value chosen in the system's window too: its button beside the field, as
-// tall as the field, and under it where the dialog is narrow.
+// A value chosen in the system's window too: its button beside the field, a
+// little lower than the field and level with its middle, and under it where
+// the dialog is narrow.
 .row {
 	display: flex;
 	flex-wrap: wrap;
@@ -17,6 +18,10 @@
 .field {
 	flex: 1 1 18rem;
 	min-width: 0;
+}
+
+.pick {
+	margin-block-start: 0.375rem;
 }
 </style>
 
@@ -46,7 +51,8 @@
 						/>
 						<VBtn
 							v-if="field.pick"
-							height="56"
+							:class="$style.pick"
+							height="44"
 							:prepend-icon="mdiFolderOpenOutline"
 							:loading="picking"
 							:disabled="busy"
