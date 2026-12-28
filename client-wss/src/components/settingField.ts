@@ -11,6 +11,10 @@ export interface SettingField {
 	warning?: boolean;
 	/** The value now. */
 	value: string;
+	/** The value is only offered: Save runs even when it is left as it is. */
+	unsaved?: boolean;
+	/** The button that saves, when that is not "Save". */
+	ok?: MessageKey;
 	/** A port: digits alone, typed as text so that the browser draws no spin buttons. */
 	numeric?: boolean;
 	rules: ((value: string) => true | string)[];

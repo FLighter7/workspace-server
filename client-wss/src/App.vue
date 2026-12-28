@@ -50,7 +50,7 @@
 	<VApp>
 		<VAppBar border="b">
 			<p :class="$style.brand">Workspace Server</p>
-			<nav v-if="!stopped" ref="nav" :class="$style.nav" :aria-label="t('sections')">
+			<nav v-if="!stopped && open" ref="nav" :class="$style.nav" :aria-label="t('sections')">
 				<VBtn
 					v-for="name in SECTIONS"
 					:key="name"
@@ -73,9 +73,12 @@
 		<VMain scrollable>
 			<div :class="$style.main">
 				<StoppedPanel v-if="stopped" :text="stopped" />
-				<ServerSection v-else-if="section === 'server'" />
-				<DevicesSection v-else-if="section === 'devices'" />
-				<AppsSection v-else />
+				<FolderPanel v-else-if="status?.dataDir === ''" :status="status" />
+				<template v-else-if="open">
+					<ServerSection v-if="section === 'server'" />
+					<DevicesSection v-else-if="section === 'devices'" />
+					<AppsSection v-else />
+				</template>
 			</div>
 		</VMain>
 
@@ -85,16 +88,20 @@
 </template>
 
 <script setup lang="ts">
-import { nextTick, useTemplateRef, watch } from 'vue';
+import { nextTick, onMounted, ref, useTemplateRef, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
+import { onOutdated, serverApi } from '@/api/client';
+import type { Status } from '@/api/types';
 import ConfirmDialog from '@/components/ConfirmDialog.vue';
 import NotificationCenter from '@/components/NotificationCenter.vue';
 import LocaleMenu from '@/containers/LocaleMenu.vue';
 import ThemeMenu from '@/containers/ThemeMenu.vue';
 import { useAppLocale, useAppTheme } from '@/composables/useAppearance';
 import { SECTIONS, SECTION_TITLES, section, stopped } from '@/composables/useSection';
+import { rememberFolder } from '@/preferences';
 import AppsSection from '@/sections/AppsSection.vue';
 import DevicesSection from '@/sections/DevicesSection.vue';
+import FolderPanel from '@/sections/FolderPanel.vue';
 import ServerSection from '@/sections/ServerSection.vue';
 import StoppedPanel from '@/sections/StoppedPanel.vue';
 
@@ -103,10 +110,28 @@ const { t } = useI18n();
 useAppTheme();
 useAppLocale();
 
+/** The status the page opened with; without a folder open, the page asks for one instead of the sections. */
+const status = ref<Status | null>(null);
+/** The sections show: a folder is open, or the server did not say, and they tell what is wrong. */
+const open = ref(false);
+
+onMounted(async () => {
+	try {
+		status.value = await serverApi.status();
+		if (status.value.dataDir) rememberFolder(status.value.dataDir);
+	} catch {
+		// The section's own request says why.
+	}
+	open.value = status.value?.dataDir !== '';
+});
+
+// Started again without a folder, or moved to another port: a new page finds out.
+onOutdated(() => location.reload());
+
 // On a phone the links scroll sideways: keep the current one in view.
 const nav = useTemplateRef<HTMLElement>('nav');
 watch(
-	section,
+	[section, open],
 	async () => {
 		await nextTick();
 		nav.value

@@ -1,9 +1,11 @@
 import type {
 	AppInfo,
 	ConfigChange,
+	DataDirChange,
 	DataDirCheck,
 	DataDirVerdict,
 	DeviceInfo,
+	FolderAction,
 	HandedOver,
 	MachineInfo,
 	NewApp,
@@ -34,6 +36,16 @@ export class ApiError extends Error {
 /** The header every request carries: the server's guard refuses a write without it. */
 export const MARKER_HEADER = 'X-Workspace-Server';
 
+let outdated = (): void => {};
+
+/**
+ * Sets what happens when the server is no longer the one this page came from:
+ * it has no folder open any more, or its page is on another port.
+ */
+export function onOutdated(run: () => void): void {
+	outdated = run;
+}
+
 /**
  * Sends a request to the page's API. 201 and 204 resolve to null; any other
  * success to the parsed JSON. A failure rejects with ApiError: the server's
@@ -47,7 +59,7 @@ export async function request<T>(
 	signal?: AbortSignal,
 ): Promise<T> {
 	const headers: Record<string, string> = { [MARKER_HEADER]: '1' };
-	const init: RequestInit = { method, headers, cache: 'no-store', signal };
+	const init: RequestInit = { method, headers, cache: 'no-store', signal, redirect: 'manual' };
 	if (body !== undefined) {
 		headers['Content-Type'] = 'application/json';
 		init.body = JSON.stringify(body);
@@ -60,6 +72,11 @@ export async function request<T>(
 		throw new ApiError(signal?.aborted ? 'aborted' : 'network', '');
 	}
 
+	if (response.type === 'opaqueredirect') {
+		// Only the page's port of a moment ago answers with a redirect, for a while.
+		outdated();
+		throw new ApiError('network', '');
+	}
 	if (response.status === 201 || response.status === 204) return null as T;
 
 	let data: unknown = null;
@@ -71,6 +88,7 @@ export async function request<T>(
 
 	if (!response.ok) {
 		const error = (data ?? {}) as { error?: unknown; message?: unknown; reason?: unknown };
+		if (error.error === 'noFolder') outdated();
 		throw new ApiError(
 			typeof error.error === 'string' && error.error ? error.error : 'internal',
 			typeof error.message === 'string' && error.message ? error.message : response.statusText,
@@ -91,9 +109,12 @@ export const serverApi = {
 	setConfig: (change: ConfigChange) => request<null>('PUT', '/api/config', change),
 	checkDataDir: (path: string) =>
 		request<DataDirCheck>('GET', `/api/data-dir?path=${encodeURIComponent(path)}`),
-	/** Null: path is the current folder. Otherwise the server restarts. */
-	setDataDir: (dataDir: string, verdict: DataDirVerdict) =>
-		request<{ restarting: boolean } | null>('PUT', '/api/config', { dataDir, verdict }),
+	/**
+	 * Does action with the folder path, in which checkDataDir found verdict; the
+	 * server refuses it ("changed") when the folder holds something else by now.
+	 */
+	setDataDir: (path: string, verdict: DataDirVerdict, action: FolderAction) =>
+		request<DataDirChange>('PUT', '/api/data-dir', { path, verdict, action }),
 	/**
 	 * Shows the system's window to choose a folder in, titled title and open at
 	 * start, on the computer the server runs on, and resolves once it is closed:

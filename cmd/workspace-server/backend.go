@@ -559,7 +559,18 @@ func (s *server) Refusals() []pairing.Refusal {
 	return s.refusals.Recent()
 }
 
-func (s *server) Reset() { s.request(action{kind: actReset}) }
+func (s *server) Reset() {
+	s.clearLastErr()
+	s.request(action{kind: actReset})
+}
+
+// clearLastErr forgets why the last change failed, now that the page asks for
+// another: it tells from a new one that this one failed too.
+func (s *server) clearLastErr() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.lastErr = ""
+}
 
 func (s *server) DeleteServer() { s.request(action{kind: actDeleteServer}) }
 
@@ -570,5 +581,9 @@ func (s *server) SetDataDir(path, verdict, how string) (web.DataDirChange, error
 	cfg := newConfig()
 	cfg.UDPPort, cfg.HTTPPort = s.fileCfg.UDPPort, s.fileCfg.HTTPPort
 	s.ctl.Unlock()
-	return s.setFolder(path, verdict, how, s.httpPort(), cfg)
+	ch, err := s.setFolder(path, verdict, how, s.httpPort(), cfg)
+	if ch.Restarting {
+		s.clearLastErr()
+	}
+	return ch, err
 }

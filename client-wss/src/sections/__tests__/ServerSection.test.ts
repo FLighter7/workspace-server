@@ -2,10 +2,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { defineComponent, h } from 'vue';
 import { ApiError, serverApi } from '@/api/client';
-import type { DataDirCheck, DataDirVerdict, Status } from '@/api/types';
+import type { DataDirChange, DataDirCheck, DataDirVerdict, Status } from '@/api/types';
 import ConfirmDialog from '@/components/ConfirmDialog.vue';
 import NotificationCenter from '@/components/NotificationCenter.vue';
 import { resetNotices } from '@/composables/useNotify';
+import { recentFolders, rememberFolder } from '@/preferences';
 import { mountPage, settle } from '@/testing/mountPage';
 import ServerSection from '../ServerSection.vue';
 
@@ -24,8 +25,8 @@ const status: Status = {
 	udpPort: 47800,
 	httpPort: 47801,
 	program: 'C:\\ws\\workspace-server.exe',
-	serverDir: 'C:\\ws',
 	dataDir: 'C:\\ws\\WSSData',
+	suggested: '',
 	dataFree: 10 * 1024 ** 3,
 	mainServer: true,
 	lastError: '',
@@ -33,6 +34,9 @@ const status: Status = {
 	term: 0,
 	folderPicker: true,
 };
+
+/** The port of the page under test: a server that stays on it needs no navigation. */
+const pagePort = Number(location.port || 80);
 
 let readStatus: ReturnType<typeof vi.spyOn>;
 
@@ -51,6 +55,7 @@ beforeEach(() => {
 afterEach(() => {
 	vi.restoreAllMocks();
 	resetNotices();
+	localStorage.clear();
 	document.body.innerHTML = '';
 });
 
@@ -86,13 +91,22 @@ async function change(label: string, value: string): Promise<void> {
 }
 
 function check(verdict: DataDirVerdict, extra: Partial<DataDirCheck> = {}): DataDirCheck {
-	return { path: 'D:\\data', verdict, message: '', current: [], target: [], ...extra };
+	return {
+		path: 'D:\\data',
+		folder: 'D:\\data\\WSSData',
+		verdict,
+		message: '',
+		current: [],
+		target: [],
+		server: null,
+		...extra,
+	};
 }
 
-/** Types the folder in the data folder's dialog and saves. */
+/** Types the folder in the server folder's dialog and goes on. */
 async function changeTo(result: DataDirCheck): Promise<void> {
 	vi.spyOn(serverApi, 'checkDataDir').mockResolvedValue(result);
-	await change('Change the data folder', 'D:\\data');
+	await change('Change the server folder', 'D:\\data');
 }
 
 describe('ServerSection: the card', () => {
@@ -202,85 +216,145 @@ describe('ServerSection: the settings', () => {
 	});
 });
 
-describe('ServerSection: changing the data folder', () => {
-	it('refuses a folder that already holds data, without a question', async () => {
-		const setDataDir = vi.spyOn(serverApi, 'setDataDir');
-		mountPage(Page);
-		await settle();
-		await changeTo(check('conflict'));
-
-		expect(dialog().textContent).toContain('This folder already holds data of a workspace-server.');
-		expect(setDataDir).not.toHaveBeenCalled();
-		expect(dialogCount()).toBe(1);
-	});
+describe('ServerSection: changing the server folder', () => {
+	const restarting = (httpPort: number): DataDirChange => ({ restarting: true, httpPort });
 
 	it("says why a folder cannot be used, with the server's detail", async () => {
+		const setDataDir = vi.spyOn(serverApi, 'setDataDir');
 		mountPage(Page);
 		await settle();
 		await changeTo(check('unavailable', { message: 'access denied' }));
 		expect(dialog().textContent).toContain('This folder cannot be used. (access denied)');
+		expect(setDataDir).not.toHaveBeenCalled();
 	});
 
-	it('asks before it adopts the data in the folder, listing it, over the folder', async () => {
+	it('changes nothing for the folder that is open', async () => {
 		const setDataDir = vi.spyOn(serverApi, 'setDataDir');
 		mountPage(Page);
 		await settle();
-		await changeTo(check('adopt', { target: [{ id: 'todo', size: 1500 }] }));
+		await changeTo(check('same'));
+		expect(setDataDir).not.toHaveBeenCalled();
+		expect(dialogCount()).toBe(0);
+		expect(text()).toContain('This folder is open already.');
+	});
+
+	it('offers a move or a new server in a folder without one', async () => {
+		const setDataDir = vi.spyOn(serverApi, 'setDataDir').mockResolvedValue(restarting(47801));
+		mountPage(Page);
+		await settle();
+		const empty = check('empty', { current: [{ id: 'todo', size: 1500 }] });
+		await changeTo(empty);
 
 		expect(dialogCount()).toBe(2);
-		expect(dialog().textContent).toContain('Use the data in this folder?');
-		expect(dialog().textContent).toContain('todo');
+		expect(dialog().textContent).toContain('Move the server here?');
+		expect(dialog().textContent).toContain('D:\\data\\WSSData');
+		expect(dialog().textContent).toContain('C:\\ws\\WSSData');
 		expect(dialog().textContent).toContain('1.5 kB');
 		expect(setDataDir).not.toHaveBeenCalled();
 
 		// No: the folder's dialog is still there, to choose another.
 		await press('Cancel', dialog());
 		expect(dialogCount()).toBe(1);
-		expect(dialog().textContent).toContain('Change the data folder');
+		expect(dialog().textContent).toContain('Change the server folder');
+
+		dialog().querySelector('form')?.dispatchEvent(new Event('submit'));
+		await settle();
+		await press('Start a new server', dialog());
+		expect(setDataDir).toHaveBeenCalledWith('D:\\data', 'empty', 'new');
 	});
 
-	it('changes without a question when there is nothing to move', async () => {
-		const setDataDir = vi.spyOn(serverApi, 'setDataDir').mockResolvedValue(null);
+	it('moves the server, and says that it can take a while', async () => {
+		const setDataDir = vi.spyOn(serverApi, 'setDataDir').mockResolvedValue(restarting(pagePort));
 		mountPage(Page);
 		await settle();
-		await changeTo(check('create'));
-
-		expect(setDataDir).toHaveBeenCalledWith('D:\\data', 'create');
-		expect(dialogCount()).toBe(0);
-		expect(text()).toContain('Saved.');
+		await changeTo(check('empty'));
+		await press('Move', dialog());
+		expect(setDataDir).toHaveBeenCalledWith('D:\\data', 'empty', 'move');
+		expect(dialogCount()).toBe(1);
+		expect(dialog().textContent).toContain('The server is moving.');
+		expect(recentFolders()[0]).toBe('D:\\data\\WSSData');
 	});
 
-	it('asks before it moves the current data', async () => {
-		const setDataDir = vi.spyOn(serverApi, 'setDataDir');
+	it('names the server in the folder, and what opening it brings', async () => {
+		const setDataDir = vi.spyOn(serverApi, 'setDataDir').mockResolvedValue(restarting(47801));
 		mountPage(Page);
 		await settle();
-		await changeTo(check('move', { current: [{ id: 'todo', size: 10 }] }));
+		await changeTo(
+			check('server', {
+				target: [{ id: 'todo', size: 1500 }],
+				server: { name: 'Attic', devices: 3, copy: false },
+			}),
+		);
+		expect(dialog().textContent).toContain('Open the server in this folder?');
+		expect(dialog().textContent).toContain('Attic');
+		expect(dialog().textContent).toContain('Paired devices3');
+		expect(dialog().textContent).toContain('The current server stays in C:\\ws\\WSSData.');
+		expect(dialog().textContent).not.toContain('copy of the current server');
+		await press('Open', dialog());
+		expect(setDataDir).toHaveBeenCalledWith('D:\\data', 'server', 'open');
+	});
 
-		expect(dialog().textContent).toContain('Move the data?');
-		expect(setDataDir).not.toHaveBeenCalled();
+	it('warns that the folder holds a copy of this server', async () => {
+		mountPage(Page);
+		await settle();
+		await changeTo(check('server', { server: { name: 'Home', devices: 3, copy: true } }));
+		expect(dialog().textContent).toContain('This is a copy of the current server');
+	});
+
+	it('starts a new server with the data it finds', async () => {
+		const setDataDir = vi.spyOn(serverApi, 'setDataDir').mockResolvedValue(restarting(47801));
+		mountPage(Page);
+		await settle();
+		await changeTo(check('data', { target: [{ id: 'notes', size: 10 }] }));
+		expect(dialog().textContent).toContain('Start a new server with this data?');
+		expect(dialog().textContent).toContain('notes');
+		await press('Start a new server', dialog());
+		expect(setDataDir).toHaveBeenCalledWith('D:\\data', 'data', 'new');
+	});
+
+	it('goes to the port of the server it opens', async () => {
+		const assign = vi.spyOn(location, 'assign').mockImplementation(() => {});
+		vi.spyOn(serverApi, 'setDataDir').mockResolvedValue(restarting(48000));
+		mountPage(Page);
+		await settle();
+		await changeTo(check('server', { server: { name: 'Attic', devices: 0, copy: false } }));
+		await press('Open', dialog());
+		expect(assign).toHaveBeenCalledWith(`http://${location.hostname}:48000/#server`);
+		expect(dialog().textContent).toContain('The server is restarting…');
+	});
+
+	it('shows in the question why the server refused', async () => {
+		vi.spyOn(serverApi, 'setDataDir').mockRejectedValue(
+			new ApiError('changed', 'it is "data" now'),
+		);
+		mountPage(Page);
+		await settle();
+		await changeTo(check('empty'));
+		await press('Move', dialog());
+		expect(dialogCount()).toBe(2);
+		expect(dialog().textContent).toContain('The folder changed meanwhile. Try again.');
 	});
 });
 
-describe('ServerSection: choosing the data folder in the system window', () => {
+describe('ServerSection: choosing the server folder in the system window', () => {
 	const field = (): HTMLInputElement => dialog().querySelector('input') as HTMLInputElement;
 
 	it('puts the folder chosen in the field, opening the window at what the field holds', async () => {
 		const pickFolder = vi.spyOn(serverApi, 'pickFolder').mockResolvedValue({ path: 'D:\\data' });
-		const checkDataDir = vi.spyOn(serverApi, 'checkDataDir').mockResolvedValue(check('create'));
-		vi.spyOn(serverApi, 'setDataDir').mockResolvedValue(null);
+		const checkDataDir = vi.spyOn(serverApi, 'checkDataDir').mockResolvedValue(check('empty'));
 		mountPage(Page);
 		await settle();
-		await press('Change the data folder');
+		await press('Change the server folder');
 		await press('Browse…', dialog());
 
 		expect(pickFolder).toHaveBeenCalledWith(
-			'Choose the data folder',
+			'Choose the server folder',
 			'C:\\ws\\WSSData',
 			expect.any(AbortSignal),
 		);
 		expect(field().value).toBe('D:\\data');
 		expect(document.activeElement).toBe(field());
-		// Chosen is not saved: Save goes the usual way, through the check.
+		// Chosen is not opened: Continue goes the usual way, through the check.
 		expect(checkDataDir).not.toHaveBeenCalled();
 		dialog().querySelector('form')?.dispatchEvent(new Event('submit'));
 		await settle();
@@ -291,7 +365,7 @@ describe('ServerSection: choosing the data folder in the system window', () => {
 		vi.spyOn(serverApi, 'pickFolder').mockResolvedValue({ path: null });
 		mountPage(Page);
 		await settle();
-		await press('Change the data folder');
+		await press('Change the server folder');
 		await press('Browse…', dialog());
 		expect(field().value).toBe('C:\\ws\\WSSData');
 	});
@@ -304,9 +378,9 @@ describe('ServerSection: choosing the data folder in the system window', () => {
 		});
 		mountPage(Page);
 		await settle();
-		await press('Change the data folder');
+		await press('Change the server folder');
 		await press('Browse…', dialog());
-		expect(button('Save', dialog()).disabled).toBe(true);
+		expect(button('Continue', dialog()).disabled).toBe(true);
 		expect(signal?.aborted).toBe(false);
 
 		await press('Cancel', dialog());
@@ -319,7 +393,7 @@ describe('ServerSection: choosing the data folder in the system window', () => {
 		);
 		mountPage(Page);
 		await settle();
-		await press('Change the data folder');
+		await press('Change the server folder');
 		await press('Browse…', dialog());
 		expect(dialog().textContent).toContain('The window to choose a folder in is open already');
 	});
@@ -328,11 +402,11 @@ describe('ServerSection: choosing the data folder in the system window', () => {
 		readStatus.mockResolvedValue({ ...status, folderPicker: false });
 		mountPage(Page);
 		await settle();
-		await press('Change the data folder');
+		await press('Change the server folder');
 		expect(button('Browse…', dialog())).toBeUndefined();
 	});
 
-	it('offers it beside the data folder alone', async () => {
+	it('offers it beside the server folder alone', async () => {
 		mountPage(Page);
 		await settle();
 		await press('Change the server name');
@@ -355,16 +429,19 @@ describe('ServerSection: stopping and deleting', () => {
 		expect(stop).not.toHaveBeenCalled();
 	});
 
-	it('names the WSSData folder with the data, even inside the server folder', async () => {
+	it('names the folder that goes, and forgets it once the server is deleted', async () => {
 		vi.spyOn(serverApi, 'apps').mockResolvedValue([]);
 		vi.spyOn(serverApi, 'devices').mockResolvedValue([]);
+		vi.spyOn(serverApi, 'deleteServer').mockResolvedValue(null);
+		rememberFolder('C:\\ws\\WSSData');
+		rememberFolder('D:\\other\\WSSData');
 		mountPage(Page);
 		await settle();
 		await press('Delete everything');
 
 		expect(dialog().textContent).toContain('Delete the server and all data?');
-		expect(dialog().textContent).toContain('Server folder');
-		expect(dialog().textContent).toContain('Data folder');
-		expect(dialog().textContent).toContain('C:\\ws\\WSSData');
+		expect(dialog().textContent).toContain('Server folderC:\\ws\\WSSData');
+		await press('Delete the server', dialog());
+		expect(recentFolders()).toEqual(['D:\\other\\WSSData']);
 	});
 });

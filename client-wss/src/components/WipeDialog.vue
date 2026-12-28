@@ -23,9 +23,20 @@
 						<FactItem v-else-if="fact.kind === 'path'" :label="t(fact.label)">
 							<code>{{ fact.path }}</code>
 						</FactItem>
+						<FactItem v-else-if="fact.kind === 'name'" :label="t(fact.label)">
+							<bdi>{{ fact.value }}</bdi>
+						</FactItem>
 						<FactItem v-else :label="t(fact.label)">{{ format.number(fact.value) }}</FactItem>
 					</template>
 				</FactList>
+
+				<p
+					v-for="note in wipe.notes"
+					:key="note.key"
+					:class="['mt-4 mb-0', note.error && 'text-error']"
+				>
+					<MessageText :message="note" />
+				</p>
 
 				<StatusLine :message="message" />
 			</VCardText>
@@ -34,10 +45,19 @@
 				<VSpacer />
 				<VBtn ref="cancel" variant="text" @click="open = false">{{ t('cancel') }}</VBtn>
 				<VBtn
+					v-if="wipe.other"
+					color="primary"
+					variant="tonal"
+					:disabled="busy"
+					@click="run(wipe.other.action)"
+				>
+					{{ t(wipe.other.label) }}
+				</VBtn>
+				<VBtn
 					:color="wipe.danger ? 'error' : 'primary'"
 					variant="flat"
 					:disabled="busy"
-					@click="run"
+					@click="run(wipe.action)"
 				>
 					{{ t(wipe.ok) }}
 				</VBtn>
@@ -57,10 +77,11 @@ import { useReturnFocus } from '@/composables/useReturnFocus';
 import AppDataFacts from './AppDataFacts.vue';
 import FactItem from './FactItem.vue';
 import FactList from './FactList.vue';
+import MessageText from './MessageText.vue';
 import StatusLine from './StatusLine.vue';
 import type { AppFactItem, Wipe } from './wipe';
 
-const props = defineProps<{ wipe: Wipe | null }>();
+defineProps<{ wipe: Wipe | null }>();
 const open = defineModel<boolean>({ required: true });
 
 const { t } = useI18n();
@@ -96,11 +117,11 @@ async function openFolder(app: AppFactItem): Promise<void> {
 	}
 }
 
-async function run(): Promise<void> {
-	if (!props.wipe) return;
+async function run(action: () => Promise<void>): Promise<void> {
 	busy.value = true;
+	message.value = null;
 	try {
-		await props.wipe.action();
+		await action();
 	} catch (error) {
 		message.value = errorMessage(error);
 		busy.value = false;

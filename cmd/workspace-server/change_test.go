@@ -84,6 +84,24 @@ func (ts *testServer) askChange(t *testing.T, dir, action string) {
 	ts.port = ch.HTTPPort
 }
 
+// sendsTo returns an error unless a browser on port is sent to the page on
+// the port to.
+func sendsTo(port, to int) error {
+	noFollow := &http.Client{
+		Transport: &http.Transport{DisableKeepAlives: true}, Timeout: 2 * waitTime,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+	resp, err := noFollow.Get(fmt.Sprintf("http://localhost:%d/", port))
+	if err != nil {
+		return err
+	}
+	resp.Body.Close()
+	if want := fmt.Sprintf("http://localhost:%d/", to); resp.StatusCode != http.StatusTemporaryRedirect || resp.Header.Get("Location") != want {
+		return fmt.Errorf("it answers %d %q, want a redirect to %s", resp.StatusCode, resp.Header.Get("Location"), want)
+	}
+	return nil
+}
+
 // quick makes the retries short for the test.
 func quick(t *testing.T) {
 	t.Helper()
@@ -474,17 +492,8 @@ func TestAFailedOpenSendsThePageBack(t *testing.T) {
 	if ts.port != portB {
 		t.Fatalf("the page is sent to %d, want %d", ts.port, portB)
 	}
-	noFollow := &http.Client{
-		Transport: &http.Transport{DisableKeepAlives: true}, Timeout: 2 * waitTime,
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	}
-	resp, err := noFollow.Get(fmt.Sprintf("http://localhost:%d/", portB))
-	if err != nil {
-		t.Fatalf("the new port: %v\n%s", err, ts.logs)
-	}
-	resp.Body.Close()
-	if want := fmt.Sprintf("http://localhost:%d/", portA); resp.StatusCode != http.StatusTemporaryRedirect || resp.Header.Get("Location") != want {
-		t.Errorf("the new port answers %d %q, want a redirect to %s", resp.StatusCode, resp.Header.Get("Location"), want)
+	if err := sendsTo(portB, portA); err != nil {
+		t.Errorf("the new port: %v\n%s", err, ts.logs)
 	}
 	ts.port = portA
 	if st := ts.status(t); st.ServerID != first.ServerID || !strings.Contains(st.LastError, wssDir(b)) {
@@ -498,6 +507,11 @@ func TestAFailedOpenSendsThePageBack(t *testing.T) {
 			t.Errorf("B's %s changed", name)
 		}
 	}
+
+	ts.askChange(t, b, "open") // again in vain: the old reason is not shown for the new one
+	ts.port = portA
+	ts.waitStatus(t, func(st web.Status) bool { return st.LastError == "" || strings.Contains(st.LastError, wssDir(b)) })
+	ts.waitStatus(t, func(st web.Status) bool { return st.LastError != "" })
 
 	busy.Close()
 	if st := ts.changeTo(t, b, "open"); st.Name != "B" || st.HTTPPort != portB || st.LastError != "" {
@@ -564,6 +578,10 @@ func TestAtLoginAMissingFolderIsWaitedFor(t *testing.T) {
 	ts.port = port
 	if st := ts.waitStatus(t, func(st web.Status) bool { return st.DataDir != "" }); st.Name != "Desk" || st.Wanted != nil || !st.MainServer {
 		t.Errorf("once it is back: %+v", st)
+	}
+	// The page that waited is sent along.
+	if err := sendsTo(defaultPagePort, port); err != nil {
+		t.Error(err)
 	}
 	if body, _ := ts.document(t, "todo"); body != `{"of":"Desk"}` {
 		t.Errorf("the document: %s", body)

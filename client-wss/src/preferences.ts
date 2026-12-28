@@ -64,3 +64,43 @@ export function setLocale(locale: string): void {
 	preferences.locale = locale;
 	save();
 }
+
+export const FOLDERS_KEY = 'workspace-server.folders';
+const MAX_FOLDERS = 5;
+
+/**
+ * The server folders opened from this browser, the latest first. The server
+ * itself keeps no list: without a folder it has nowhere to. The origin
+ * includes the port, so each port of the page has its own.
+ */
+export function recentFolders(): string[] {
+	try {
+		const parsed: unknown = JSON.parse(storage()?.getItem(FOLDERS_KEY) ?? 'null');
+		if (Array.isArray(parsed)) {
+			return parsed
+				.filter((path): path is string => typeof path === 'string')
+				.slice(0, MAX_FOLDERS);
+		}
+	} catch {
+		// Corrupt JSON or blocked storage: none.
+	}
+	return [];
+}
+
+function saveFolders(paths: string[]): void {
+	try {
+		storage()?.setItem(FOLDERS_KEY, JSON.stringify(paths.slice(0, MAX_FOLDERS)));
+	} catch {
+		// Full or blocked storage: the folder is typed again next time.
+	}
+}
+
+/** Puts the folder first among the recent ones. */
+export function rememberFolder(path: string): void {
+	saveFolders([path, ...recentFolders().filter((other) => other !== path)]);
+}
+
+/** Drops the folder of a server that is deleted. */
+export function forgetFolder(path: string): void {
+	saveFolders(recentFolders().filter((other) => other !== path));
+}

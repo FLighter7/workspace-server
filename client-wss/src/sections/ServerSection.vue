@@ -33,7 +33,7 @@
 	min-width: 7.5rem;
 }
 
-// The space free on the data folder's volume: smaller than the path, and bold, so it stands out.
+// The space free on the folder's volume: smaller than the path, and bold, so it stands out.
 // Nested to outweigh the typography class's own weight, whatever order the styles load in.
 .what .free {
 	font-weight: 700;
@@ -104,7 +104,7 @@
 					</li>
 					<li :class="$style.setting">
 						<div :class="$style.what">
-							<p>{{ t('dataDirLabel') }}</p>
+							<p>{{ t('folderFact') }}</p>
 							<p class="text-body-medium text-medium-emphasis">
 								<code>{{ status.dataDir }}</code>
 							</p>
@@ -116,7 +116,7 @@
 								{{ t('dataFreeRow', { size: format.bytes(status.dataFree) }) }}
 							</p>
 						</div>
-						<VBtn :class="$style.change" :aria-label="t('changeDataDir')" @click="edit('dataDir')">
+						<VBtn :class="$style.change" :aria-label="t('changeFolder')" @click="edit('folder')">
 							{{ t('change') }}
 						</VBtn>
 					</li>
@@ -155,29 +155,28 @@
 
 		<SettingDialog v-model="fieldOpen" :field="field" />
 		<LinkDialog v-model="linkOpen" @linked="upstream = $event" />
-		<WipeDialog v-model="wipeOpen" :wipe="wipe" />
+		<WipeDialog v-model="asking" :wipe="question" />
 	</section>
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue';
+import { computed, onMounted, ref } from 'vue';
 import { I18nT, useI18n } from 'vue-i18n';
-import { ApiError, serverApi } from '@/api/client';
-import type { ConfigChange, DataDirCheck, Role, Status, UpstreamStatus } from '@/api/types';
+import { serverApi } from '@/api/client';
+import type { ConfigChange, Role, Status, UpstreamStatus } from '@/api/types';
 import SettingDialog from '@/components/SettingDialog.vue';
 import type { SettingField } from '@/components/settingField';
 import StatusLine from '@/components/StatusLine.vue';
 import ThisServerCard from '@/components/ThisServerCard.vue';
 import WipeDialog from '@/components/WipeDialog.vue';
-import type { Wipe, WipeFact } from '@/components/wipe';
 import { errorMessage, info, type Message } from '@/composables/messages';
 import { useRules } from '@/composables/rules';
 import { ask } from '@/composables/useConfirm';
+import { useFolder } from '@/composables/useFolder';
 import { useFormat } from '@/composables/useFormat';
 import { notify } from '@/composables/useNotify';
 import { ownCode } from '@/composables/usePairingCode';
 import { usePolling } from '@/composables/usePolling';
-import { waitRestart } from '@/composables/useRestart';
 import s from '@/styles/section.module.scss';
 import LinkDialog from './LinkDialog.vue';
 import ManagePanel from './ManagePanel.vue';
@@ -204,8 +203,7 @@ const upstreamMessage = ref<Message | null>(null);
 const field = ref<SettingField | null>(null);
 const fieldOpen = ref(false);
 const linkOpen = ref(false);
-const wipeOpen = ref(false);
-const wipe = ref<Wipe | null>(null);
+const { question, asking, folderField } = useFolder(status);
 
 /** The link, which is polled, says it before the status, which is read once. */
 const role = computed((): Role => {
@@ -242,9 +240,9 @@ async function loadUpstream(): Promise<void> {
 onMounted(loadStatus);
 usePolling(loadUpstream);
 
-// ---- Name and ports --------------------------------------------------------
+// ---- The settings -----------------------------------------------------------
 
-function edit(which: 'name' | 'udp' | 'http' | 'dataDir'): void {
+function edit(which: 'name' | 'udp' | 'http' | 'folder'): void {
 	const st = status.value;
 	if (!st) return;
 	const fields: Record<typeof which, () => SettingField> = {
@@ -275,20 +273,7 @@ function edit(which: 'name' | 'udp' | 'http' | 'dataDir'): void {
 			rules: [portRule],
 			save: (value, say) => saveConfig({ httpPort: Number(value) }, say),
 		}),
-		dataDir: () => ({
-			title: 'changeDataDir',
-			label: 'dataDirLabel',
-			hint: 'dataDirHint',
-			value: st.dataDir,
-			rules: [rules.required],
-			save: changeDataDir,
-			// The server shows the window: a page never learns the path of a folder chosen in
-			// the browser.
-			pick: st.folderPicker
-				? async (start, signal) =>
-						(await serverApi.pickFolder(t('dataDirPickTitle'), start, signal)).path
-				: undefined,
-		}),
+		folder: () => folderField(st.dataDir),
 	};
 	field.value = fields[which]();
 	fieldOpen.value = true;
@@ -324,108 +309,5 @@ async function saveConfig(
 	notify(info('saved'));
 	await loadStatus();
 	return true;
-}
-
-// ---- The data folder -------------------------------------------------------
-
-/** What the wipe dialog was answered: true once its action ran, false when it was closed. */
-let wipeAnswer: ((done: boolean) => void) | null = null;
-
-/** Asks the wipe dialog's question over the data folder's dialog. */
-function confirmWipe(question: Wipe): Promise<boolean> {
-	return new Promise((resolve) => {
-		wipeAnswer = resolve;
-		wipe.value = {
-			...question,
-			action: async () => {
-				await question.action();
-				wipeAnswer = null;
-				resolve(true);
-			},
-		};
-		wipeOpen.value = true;
-	});
-}
-
-watch(wipeOpen, (isOpen) => {
-	if (isOpen || wipeAnswer === null) return;
-	wipeAnswer(false);
-	wipeAnswer = null;
-});
-
-/**
- * A new data folder: checked first, then moved to, adopted or created, after
- * a question when there is data to move or to take over. The dialog stays
- * open, and says so, until the server is back with it.
- */
-async function changeDataDir(path: string, say: (message: Message) => void): Promise<boolean> {
-	const before = status.value?.dataDir;
-	let check: DataDirCheck;
-	try {
-		check = await serverApi.checkDataDir(path);
-	} catch (error) {
-		say(errorMessage(error));
-		return false;
-	}
-
-	const target = check.path;
-	/** True when the server restarts with the folder, false when it is the current one. */
-	let restarts = false;
-	const apply = async (): Promise<void> => {
-		restarts = (await serverApi.setDataDir(target, check.verdict)) !== null;
-	};
-	const folder: WipeFact = { kind: 'path', label: 'dataDirFact', path: target };
-
-	switch (check.verdict) {
-		case 'same':
-			notify(info('saved'));
-			return true;
-		case 'conflict':
-			say({ key: 'errDataExists', error: true });
-			return false;
-		case 'unavailable':
-			say({ key: 'errDataInvalid', detail: check.message, error: true });
-			return false;
-		case 'adopt': {
-			const facts: WipeFact[] = [folder, { kind: 'apps', apps: check.target, open: false }];
-			const question = { title: 'adoptTitle', text: 'adoptText', ok: 'adoptOk' } as const;
-			if (!(await confirmWipe({ ...question, danger: false, facts, action: apply }))) {
-				return false;
-			}
-			break;
-		}
-		case 'move':
-		case 'create':
-			if (check.current.length > 0) {
-				const facts: WipeFact[] = [folder, { kind: 'apps', apps: check.current, open: false }];
-				const question = { title: 'moveTitle', text: 'moveText', ok: 'moveOk' } as const;
-				if (!(await confirmWipe({ ...question, danger: false, facts, action: apply }))) {
-					return false;
-				}
-				break;
-			}
-			// Create, or move with nothing to move: no question.
-			try {
-				await apply();
-			} catch (error) {
-				say(
-					error instanceof ApiError && error.code === 'invalid'
-						? { key: 'errDataInvalid', detail: error.message, error: true }
-						: errorMessage(error),
-				);
-				return false;
-			}
-			break;
-	}
-
-	if (!restarts) {
-		notify(info('saved'));
-		return true;
-	}
-	// The status names the WSSData folder the server keeps in the chosen one;
-	// once the server is back, it is another folder. waitRestart reloads the
-	// page then, and comes back only when the server did not.
-	await waitRestart(say, (st) => st.dataDir !== before || st.lastError !== '');
-	return false;
 }
 </script>

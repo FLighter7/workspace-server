@@ -38,6 +38,15 @@ function freeUdpPort(): Promise<number> {
 	});
 }
 
+/** Two ports free a moment ago. */
+export async function freePorts(): Promise<{ udpPort: number; httpPort: number }> {
+	const httpPort = await freeTcpPort();
+	for (;;) {
+		const udpPort = await freeUdpPort();
+		if (udpPort !== httpPort) return { udpPort, httpPort };
+	}
+}
+
 /** Builds the server into `dir`, unless WORKSPACE_SERVER_BIN names one; returns the binary. */
 export function buildServer(dir: string): string {
 	if (process.env.WORKSPACE_SERVER_BIN) return resolve(process.env.WORKSPACE_SERVER_BIN);
@@ -125,13 +134,33 @@ export class Server {
 
 	private constructor(
 		private readonly binary: string,
+		/** The folder it was started with; "" when its page asks for one. */
 		readonly dir: string,
 		readonly httpPort: number,
 		readonly udpPort: number,
+		/** Whether flags set the ports, for every folder it opens; or each folder's settings do. */
+		private readonly fixedPorts = true,
 	) {}
 
+	/** Starts the program without a folder: its page asks for one, and stays on its port. */
+	static async startWithoutFolder(binary: string): Promise<Server> {
+		return Server.start(binary, '');
+	}
+
+	/** Starts the server of a folder on the ports its settings name. */
+	static async startOnItsPorts(
+		binary: string,
+		{ dir, httpPort, udpPort }: { dir: string; httpPort: number; udpPort: number },
+	): Promise<Server> {
+		const server = new Server(binary, dir, httpPort, udpPort, false);
+		await server.run();
+
+		return server;
+	}
+
 	static async start(binary: string, dir: string): Promise<Server> {
-		const server = new Server(binary, dir, await freeTcpPort(), await freeUdpPort());
+		const { httpPort, udpPort } = await freePorts();
+		const server = new Server(binary, dir, httpPort, udpPort);
 		await server.run();
 
 		return server;
@@ -152,12 +181,10 @@ export class Server {
 			this.binary,
 			[
 				'run',
-				'-dir',
-				this.dir,
-				'-udp-port',
-				String(this.udpPort),
-				'-http-port',
-				String(this.httpPort),
+				...(this.dir ? ['-dir', this.dir] : []),
+				...(this.fixedPorts
+					? ['-udp-port', String(this.udpPort), '-http-port', String(this.httpPort)]
+					: []),
 			],
 			{ stdio: 'ignore' },
 		);
@@ -199,7 +226,13 @@ export class Server {
 		return (text === '' ? null : JSON.parse(text)) as T;
 	}
 
-	/** The app's document `data.json`, as todo keeps it, read from the data folder; `null` when there is none. */
+	/** Starts the process again, on the same ports. */
+	async restart(): Promise<void> {
+		await this.stop();
+		await this.run();
+	}
+
+	/** The app's document `data.json`, as todo keeps it, read from the server folder; `null` when there is none. */
 	document(app: string): unknown {
 		try {
 			return JSON.parse(readFileSync(join(this.dir, 'WSSData', 'apps', app, 'data.json'), 'utf8'));

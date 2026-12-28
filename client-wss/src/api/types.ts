@@ -12,13 +12,20 @@ export interface Status {
 	udpPort: number;
 	httpPort: number;
 	program: string;
-	serverDir: string;
+	/**
+	 * The server's folder, WSSData, with everything of it; "" while none is open,
+	 * and then the page asks for one and most fields are empty.
+	 */
 	dataDir: string;
-	/** Bytes still free on the data folder's volume; null when the system does not say. */
+	/** While no folder is open: the one that opens by itself once it can, and why it does not. */
+	wanted?: { path: string; reason: string };
+	/** While no folder is open: the folder to offer first. */
+	suggested: string;
+	/** Bytes still free on the folder's volume; null when the system does not say. */
 	dataFree: number | null;
-	/** The default server folder: it owns autostart and the program file. */
+	/** The computer's own server: autostart and the program file belong to it. */
 	mainServer: boolean;
-	/** Why the last reset or data move failed; "" when none did. */
+	/** Why the last reset or change of the folder failed; "" when none did. */
 	lastError: string;
 	/** A subordinate while linked to an upstream server, else a main. */
 	role: Role;
@@ -43,24 +50,40 @@ export interface ConfigChange {
 	httpPort?: number;
 }
 
-export type DataDirVerdict =
-	'same' | 'create' | 'move' | 'switch' | 'adopt' | 'conflict' | 'unavailable';
+/**
+ * What a folder holds: the open server, nothing of a server, the apps' data
+ * without a server, or a server; or it cannot be used.
+ */
+export type DataDirVerdict = 'same' | 'empty' | 'data' | 'server' | 'unavailable';
 
-/** An app's data in a data folder: the bytes of its files. */
+/** What to do with a folder: open its server, make a new one there, or move the open one there. */
+export type FolderAction = 'open' | 'new' | 'move';
+
+/** An app's data in a server's folder: the bytes of its files. */
 export interface AppData {
 	id: string;
 	size: number;
 }
 
-/** GET /api/data-dir: what changing the data folder to path would do. */
+/** GET /api/data-dir: what the folder path holds. */
 export interface DataDirCheck {
 	path: string;
+	/** The WSSData folder a server has there. */
+	folder: string;
 	verdict: DataDirVerdict;
 	message: string;
 	/** The apps' data in the current folder. */
 	current: AppData[];
 	/** The apps' data already in path. */
 	target: AppData[];
+	/** The server in path; null unless the verdict is "server". copy: it is a copy of the open one. */
+	server: { name: string; devices: number; copy: boolean } | null;
+}
+
+/** PUT /api/data-dir: whether the server restarts with the folder, and the port of its page then. */
+export interface DataDirChange {
+	restarting: boolean;
+	httpPort: number;
 }
 
 /** GET /api/apps: a served app and the state of its data. */

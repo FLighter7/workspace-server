@@ -44,7 +44,7 @@ describe('errorMessage', () => {
 			detail: 'app "todo" exists',
 			error: true,
 		});
-		expect(errorKey(new ApiError('changed', ''))).toBe('errDataChanged');
+		expect(errorKey(new ApiError('changed', ''))).toBe('errFolderChanged');
 		expect(errorKey(new ApiError('network', ''))).toBe('errNetwork');
 		expect(errorKey(new ApiError('notMain', ''))).toBe('errNotMain');
 		expect(errorKey(new ApiError('onMain', ''))).toBe('errOnMain');

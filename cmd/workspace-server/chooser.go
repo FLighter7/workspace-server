@@ -19,12 +19,12 @@ var homeDir = os.UserHomeDir
 // know are in the folder.
 type chooser struct {
 	requests
-	main    bool
-	port    int    // the page's
-	wanted  string // the WSSData folder that opens by itself once it can; "" for none
-	lastErr string // why the folder chosen last did not open
+	main   bool
+	port   int    // the page's
+	wanted string // the WSSData folder that opens by itself once it can; "" for none
 
 	mu        sync.Mutex
+	lastErr   string // why the folder chosen last did not open; "" again once another is chosen
 	wantedErr string // why wanted does not open
 }
 
@@ -107,20 +107,26 @@ func (c *chooser) failed(err error) {
 
 func (c *chooser) Status() web.Status {
 	program, _ := binaryPath()
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	st := web.Status{
 		HTTPPort: c.port, Program: program, MainServer: c.main, LastError: c.lastErr,
 		Suggested: suggestedDir(), FolderPicker: c.folderPicker(),
 	}
 	if c.wanted != "" {
-		c.mu.Lock()
-		defer c.mu.Unlock()
 		st.Wanted = &web.WantedFolder{Path: c.wanted, Reason: c.wantedErr}
 	}
 	return st
 }
 
 func (c *chooser) SetDataDir(path, verdict, how string) (web.DataDirChange, error) {
-	return c.setFolder(path, verdict, how, c.port, newConfig())
+	ch, err := c.setFolder(path, verdict, how, c.port, newConfig())
+	if ch.Restarting {
+		c.mu.Lock()
+		c.lastErr = ""
+		c.mu.Unlock()
+	}
+	return ch, err
 }
 
 // every calls f every d until ctx is cancelled.

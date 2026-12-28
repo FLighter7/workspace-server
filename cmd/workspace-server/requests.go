@@ -25,7 +25,7 @@ type requests struct {
 	cancel context.CancelFunc // ends this spell
 	// fixedPort: -http-port keeps the page on one port, whatever the folder.
 	fixedPort bool
-	// freePort lets go of the port of a failed change (runner.stopRedirect).
+	// freePort lets go of the port that sends the browser on (runner.stopRedirect).
 	freePort func()
 
 	// pickFolder shows the system's window to choose a folder in

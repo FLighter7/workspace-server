@@ -110,8 +110,9 @@ var (
 	beforeRestart = func() {}
 )
 
-// redirectFor is how long the port a failed change took for the page sends
-// the browser back to where the page is.
+// redirectFor is how long a port the browser may be on, that a failed change
+// took for the page or that the page left without the user's doing, sends it to
+// where the page is.
 const redirectFor = time.Minute
 
 // heldFolder is a WSSData folder this process runs on: it holds the lock and
@@ -176,6 +177,7 @@ type runner struct {
 	lastErr   string      // why the last change, reset or restart failed, for the page
 	ready     func(httpPort int)
 	pagePort  int                         // where the page was last; 0 before the first spell
+	left      int                         // the port of the page that waited for the folder that opens now; 0 for none
 	back      net.Listener                // the port of a failed change, to send the browser back from
 	redirect  atomic.Pointer[http.Server] // serves back
 }
@@ -279,6 +281,8 @@ func (r *runner) run(ctx context.Context) (action, error) {
 		case actOpenWanted:
 			if err := r.open(r.wanted); err != nil {
 				r.waitFor(r.wanted, err)
+			} else {
+				r.left = r.pagePort
 			}
 		case actAgain:
 		default:
@@ -473,15 +477,20 @@ func (r *runner) serve(ctx context.Context, lastErr string) (action, error) {
 	return act, nil
 }
 
-// started runs once the page of a spell answers on port.
+// started runs once the page of a spell answers on port. A browser on the port
+// of a change that failed, or on the one where the page waited for the folder,
+// is sent there.
 func (r *runner) started(port int) {
 	r.pagePort = port
 	if r.ready != nil {
 		go r.ready(port)
 		r.ready = nil
 	}
+	if r.left != 0 && r.left != port && r.back == nil {
+		r.back, _ = listenHTTP(r.left)
+	}
+	r.left = 0
 	if r.back != nil {
-		// The browser went to the port of the change that failed.
 		srv := &http.Server{ReadHeaderTimeout: 10 * time.Second, ErrorLog: log.New(io.Discard, "", 0),
 			Handler: http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 				w.Header().Set("Cache-Control", "no-store")
@@ -494,8 +503,8 @@ func (r *runner) started(port int) {
 	}
 }
 
-// stopRedirect lets go of the port of a failed change, which the next change
-// may want to bind.
+// stopRedirect lets go of the port that sends the browser on, which the next
+// change may want to bind.
 func (r *runner) stopRedirect() {
 	if srv := r.redirect.Swap(nil); srv != nil {
 		_ = srv.Close()

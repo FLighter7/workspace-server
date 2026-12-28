@@ -111,7 +111,7 @@ test('the Server page: the card, the settings and the danger zone, light, dark a
 	}
 });
 
-test('the data folder is chosen in the system window, which a stand-in answers', async ({
+test('the server folder is chosen in the system window, which a stand-in answers', async ({
 	browser,
 }) => {
 	const page = await openPage(browser, '#server');
@@ -132,19 +132,19 @@ test('the data folder is chosen in the system window, which a stand-in answers',
 	});
 	await page.reload();
 
-	await page.getByRole('button', { name: 'Change the data folder' }).click();
-	const dialog = page.getByRole('dialog', { name: 'Change the data folder' });
-	const field = dialog.getByRole('textbox', { name: 'Data folder' });
+	await page.getByRole('button', { name: 'Change the server folder' }).click();
+	const dialog = page.getByRole('dialog', { name: 'Change the server folder' });
+	const field = dialog.getByRole('textbox', { name: 'Folder' });
 	await expect(field).toBeFocused();
 	const before = await field.inputValue();
 	const shots = join(SCRATCH, 'reports', 'server-page');
 	mkdirSync(shots, { recursive: true });
-	await page.screenshot({ path: join(shots, 'data-dir-dialog.png') });
+	await page.screenshot({ path: join(shots, 'folder-dialog.png') });
 
 	await dialog.getByRole('button', { name: 'Browse…' }).click();
 	await expect(field).toHaveValue(chosen);
 	await expect(field).toBeFocused();
-	expect(asked).toEqual([{ title: 'Choose the data folder', start: before }]);
+	expect(asked).toEqual([{ title: 'Choose the server folder', start: before }]);
 
 	await dialog.getByRole('button', { name: 'Cancel' }).click();
 	await expect(dialog).toBeHidden();

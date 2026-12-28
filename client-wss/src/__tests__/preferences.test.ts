@@ -1,6 +1,16 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { loadPreferences, preferences, PREFERENCES_KEY, setLocale, setTheme } from '@/preferences';
+import {
+	FOLDERS_KEY,
+	forgetFolder,
+	loadPreferences,
+	preferences,
+	PREFERENCES_KEY,
+	recentFolders,
+	rememberFolder,
+	setLocale,
+	setTheme,
+} from '@/preferences';
 
 beforeEach(() => {
 	localStorage.clear();
@@ -41,5 +51,26 @@ describe('preferences', () => {
 		});
 		setTheme('light');
 		expect(preferences.theme).toBe('light');
+	});
+});
+
+describe('the recent folders', () => {
+	it('are the last five, each once, the latest first', () => {
+		expect(recentFolders()).toEqual([]);
+		for (const path of ['a', 'b', 'c', 'd', 'e', 'f', 'c']) rememberFolder(path);
+		expect(recentFolders()).toEqual(['c', 'f', 'e', 'd', 'b']);
+		forgetFolder('e');
+		expect(recentFolders()).toEqual(['c', 'f', 'd', 'b']);
+	});
+
+	it('are none on corrupt or unknown values, and survive a storage that refuses', () => {
+		localStorage.setItem(FOLDERS_KEY, '{not json');
+		expect(recentFolders()).toEqual([]);
+		localStorage.setItem(FOLDERS_KEY, JSON.stringify(['a', 7, null]));
+		expect(recentFolders()).toEqual(['a']);
+		vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+			throw new DOMException('full', 'QuotaExceededError');
+		});
+		expect(() => rememberFolder('b')).not.toThrow();
 	});
 });

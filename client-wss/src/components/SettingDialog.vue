@@ -73,7 +73,7 @@
 						:loading="busy"
 						:disabled="busy || picking"
 					>
-						{{ t('save') }}
+						{{ t(field.ok ?? 'save') }}
 					</VBtn>
 				</VCardActions>
 			</VCard>
@@ -168,7 +168,7 @@ async function pick(): Promise<void> {
 async function save(): Promise<void> {
 	const field = props.field;
 	if (!field || busy.value || picking.value) return;
-	if (value.value.trim() === field.value) {
+	if (!field.unsaved && value.value.trim() === field.value) {
 		open.value = false;
 		return;
 	}

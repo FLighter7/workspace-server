@@ -130,6 +130,7 @@ import { ask } from '@/composables/useConfirm';
 import { ownCode } from '@/composables/usePairingCode';
 import { waitRestart } from '@/composables/useRestart';
 import { showStopped } from '@/composables/useSection';
+import { forgetFolder } from '@/preferences';
 
 /**
  * Stopping the server, deleting its data, and deleting it with everything it
@@ -161,7 +162,7 @@ async function stopServer(): Promise<void> {
 }
 
 /** What a reset or a deletion removes, and the status it was read with. */
-async function wipeFacts(withFolders: boolean): Promise<{ status: Status; facts: WipeFact[] }> {
+async function wipeFacts(withFolder: boolean): Promise<{ status: Status; facts: WipeFact[] }> {
 	const [st, apps, devices] = await Promise.all([
 		serverApi.status(),
 		serverApi.apps(),
@@ -171,9 +172,8 @@ async function wipeFacts(withFolders: boolean): Promise<{ status: Status; facts:
 		{ kind: 'apps', apps, open: true },
 		{ kind: 'count', label: 'devicesFact', value: devices.length },
 	];
-	if (withFolders) {
-		facts.push({ kind: 'path', label: 'serverDirFact', path: st.serverDir });
-		facts.push({ kind: 'path', label: 'dataDirFact', path: st.dataDir });
+	if (withFolder) {
+		facts.push({ kind: 'path', label: 'folderFact', path: st.dataDir });
 		if (st.mainServer && st.program) {
 			facts.push({ kind: 'path', label: 'programFact', path: st.program });
 		}
@@ -227,6 +227,7 @@ async function deleteServer(): Promise<void> {
 		facts: gathered.facts,
 		action: async () => {
 			await serverApi.deleteServer();
+			forgetFolder(gathered.status.dataDir);
 			showStopped('stoppedDeletedText');
 		},
 	});

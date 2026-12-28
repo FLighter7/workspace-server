@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ApiError, request, serverApi } from '../client';
+import { ApiError, onOutdated, request, serverApi } from '../client';
 
 function respond(status: number, body?: unknown, statusText = ''): void {
 	vi.stubGlobal(
@@ -43,6 +43,43 @@ describe('request', () => {
 		respond(204);
 		await serverApi.removeDevice('a/b');
 		expect(vi.mocked(fetch).mock.calls[0][0]).toBe('/api/devices/a%2Fb');
+	});
+
+	it('says what the folder held and what to do with it', async () => {
+		respond(202, { restarting: true, httpPort: 47800 });
+		await expect(serverApi.setDataDir('D:\\ws', 'empty', 'move')).resolves.toEqual({
+			restarting: true,
+			httpPort: 47800,
+		});
+		const [path, init] = vi.mocked(fetch).mock.calls[0];
+		expect([path, init?.method, init?.body]).toEqual([
+			'/api/data-dir',
+			'PUT',
+			'{"path":"D:\\\\ws","verdict":"empty","action":"move"}',
+		]);
+	});
+
+	it('tells when the server is not the one the page came from any more', async () => {
+		const outdated = vi.fn();
+		onOutdated(outdated);
+		respond(409, { error: 'exists', message: '' });
+		await expect(serverApi.apps()).rejects.toMatchObject({ code: 'exists' });
+		expect(outdated).not.toHaveBeenCalled();
+
+		// Started again without a folder.
+		respond(409, { error: 'noFolder', message: 'no server folder is open' });
+		await expect(serverApi.apps()).rejects.toMatchObject({ code: 'noFolder' });
+		expect(outdated).toHaveBeenCalledTimes(1);
+
+		// On another port, to which this one redirects for a while.
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(async () => ({ type: 'opaqueredirect', status: 0, ok: false })),
+		);
+		await expect(serverApi.status()).rejects.toMatchObject({ code: 'network' });
+		expect(outdated).toHaveBeenCalledTimes(2);
+		expect(vi.mocked(fetch).mock.calls[0]).toMatchObject(['/api/status', { redirect: 'manual' }]);
+		onOutdated(() => {});
 	});
 
 	it('names the scope of a deletion, everywhere or only here, when one is given', async () => {
