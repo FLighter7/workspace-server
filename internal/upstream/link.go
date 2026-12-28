@@ -65,7 +65,7 @@ const (
 // client package's engine: one app's pushes to the main are counted over a
 // sliding minute, and a push past MaxPushesPerMinute stops that app's sync
 // until it is resumed (Resume, the page's button) or the link starts again
-// (the server starts, or restarts after a reset or a data-folder move).
+// (the server starts, or restarts after a reset or a change of its folder).
 const (
 	MaxPushesPerMinute = 10
 	pushWindow         = time.Minute

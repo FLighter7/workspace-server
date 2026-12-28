@@ -11,7 +11,7 @@ import (
 
 // Side files: what others keep about an app beside its set, in the app's
 // .wss folder, such as the link's base (link.json). They go with the app's
-// folder (a data-folder move copies them, DeleteApp removes them), and the
+// folder (a move of the server copies them, DeleteApp removes them), and the
 // store never reads them itself.
 
 // sideName is a side file's name: a plain lowercase JSON file name.

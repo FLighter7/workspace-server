@@ -8,7 +8,7 @@ import vuetify from 'vite-plugin-vuetify';
 import vueI18n from '@intlify/unplugin-vue-i18n/vite';
 
 /**
- * The server `pnpm run dev` sends /api to: a throwaway one, with a data folder
+ * The server `pnpm run dev` sends /api to: a throwaway one, with a folder
  * under the repository's tmp/ and ports 47810 (the page) and 47811 (UDP), as
  * .claude/CLAUDE.md asks.
  */

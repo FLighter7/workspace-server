@@ -149,7 +149,7 @@ func TestOpenFolderOpensTheAppsFolder(t *testing.T) {
 }
 
 // PickFolder shows one folder window at a time, opens it at the folder the
-// page gave or else the data folder, and tells a system without one; the
+// page gave or else the server folder, and tells a system without one; the
 // Status says whether there is one.
 func TestPickFolderOneAtATime(t *testing.T) {
 	s, dir := newTestServer(t, io.Discard)

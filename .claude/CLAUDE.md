@@ -1,6 +1,6 @@
 # workspace-server: instructions for agents
 
-A Go server that keeps each app's documents as plain files on the user's disk (`<data folder>/WSSData/apps/<app>/`, written in transactions) and syncs that app's devices over signaling-free WebRTC on the LAN. Apps sync through the client package in `client/` (`@flighter/wss-client`, TypeScript, pnpm). The first app is todo (`FLighter7/todo`, a sibling folder: `../todo`).
+A Go server that keeps each app's documents as plain files on the user's disk (`WSSData/apps/<app>/`, written in transactions; its own settings in `WSSData/settings/`, in a folder the user chooses on the page) and syncs that app's devices over signaling-free WebRTC on the LAN. Apps sync through the client package in `client/` (`@flighter/wss-client`, TypeScript, pnpm). The first app is todo (`FLighter7/todo`, a sibling folder: `../todo`).
 
 Read before changing anything:
 
@@ -62,12 +62,13 @@ Read before changing anything:
   - a real `workspace-server install`/`uninstall`, or after the start/stop/delete plan `start`/`stop`/`delete`;
   - `launchctl bootstrap`/`bootout`;
   - `systemctl --user enable`/`disable`;
-  - `schtasks /Create`/`/Delete`.
+  - `schtasks /Create`/`/Delete`;
+  - changing the server's folder on the page of a build with a version that was started without `-dir`: it writes the new folder into the autostart entry, when there is one. A development build never does.
 
   Tests cover only the pure builders.
 - **`dist/` holds the build and nothing else:** `wss-<os>-<arch>[.exe]` for every platform (`<os>` is `mac`, `windows` or `linux`; `mac` for Go's `darwin`) and `SHA256SUMS`, written by `node scripts/build.mjs [version]` (the page first, then the binaries; the release runs the same script). The platform list lives in that script only.
-- **`tmp/` holds everything throwaway:** a binary built for a check, throwaway servers' data folders, e2e data (`tmp/client-e2e-*`, `tmp/page-e2e-*`), and check reports in `tmp/reports/`. Build a binary for a check with `go build -o tmp/<name>.exe ./cmd/workspace-server`.
+- **`tmp/` holds everything throwaway:** a binary built for a check, throwaway servers' folders, e2e data (`tmp/client-e2e-*`, `tmp/page-e2e-*`), and check reports in `tmp/reports/`. Build a binary for a check with `go build -o tmp/<name>.exe ./cmd/workspace-server`.
 - **A binary never lands in the repository root.** Every `go build` of `./cmd/workspace-server` (or any other `main` package) names its output with `-o`: `tmp/` for anything built to test or check, `dist/` only through `scripts/build.mjs` (the release build). A plain `go build ./cmd/workspace-server` with no `-o` writes `workspace-server(.exe)` into the current folder, and `.gitignore` deliberately does not hide it, so a stray one shows up in `git status`: delete it and say so. The same goes for `go build` run from another repository's session with this one as a working directory.
-- **Throwaway servers** get a data folder under `tmp/`, and ports 47810 (the page) and 47811 (UDP) when a real server may be running.
-  - A development build (version `dev`: any `go build`/`go run` without `-X main.version`) refuses the installed server's folders, and `start` and `delete` on them (D11 in architecture.md). Never get round it to check something; if a check really needs the default folder, ask the user first, then build with a version.
+- **Throwaway servers** get a folder under `tmp/`, and ports 47810 (the page) and 47811 (UDP) when a real server may be running: `<program> run -dir tmp/<name> -http-port 47810 -udp-port 47811`, which makes a server there when there is none. Without `-dir` the page asks for a folder.
+  - A development build (version `dev`: any `go build`/`go run` without `-X main.version`) opens only the servers a development build made (`"dev": true` in `WSSData/settings/config.json`), and refuses `start` (D11 in architecture.md). Never get round it on a folder of the user's, by adding the mark or by building with a version; if a check really needs the user's server, ask first.
 - **Never close Pion objects inside a Pion callback** (it can deadlock), and **never add CORS headers** to the web page. [architecture.md](../docs/architecture.md) explains both.

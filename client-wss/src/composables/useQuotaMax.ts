@@ -4,7 +4,7 @@ import { serverApi } from '@/api/client';
 import { MAX_QUOTA_MB, MB, MIN_QUOTA_MB } from './useFormat';
 
 /**
- * The most a quota field takes: what the data folder's volume still has free,
+ * The most a quota field takes: what the server folder's volume still has free,
  * and for an app that already holds files, those too (they are on the volume
  * already). It is never below the least a quota can be. When the server cannot
  * say what is free, or has not answered yet, only the exact top of a number

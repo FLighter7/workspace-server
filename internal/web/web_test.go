@@ -1081,7 +1081,7 @@ func TestPickFolder(t *testing.T) {
 	}
 
 	f.picked = `D:\Data`
-	if got := path(pick(`{"title":"Choose the data folder","start":"C:\\ws"}`)); got == nil || *got != `D:\Data` {
+	if got := path(pick(`{"title":"Choose the server folder","start":"C:\\ws"}`)); got == nil || *got != `D:\Data` {
 		t.Errorf("path = %v, want D:\\Data", got)
 	}
 	f.picked = ""
@@ -1090,7 +1090,7 @@ func TestPickFolder(t *testing.T) {
 	}
 	long := strings.Repeat("я", titleRunes+5)
 	path(pick(`{"title":"` + long + `"}`))
-	want := []string{`Choose the data folder|C:\ws`, "Choose|", strings.Repeat("я", titleRunes) + "|"}
+	want := []string{`Choose the server folder|C:\ws`, "Choose|", strings.Repeat("я", titleRunes) + "|"}
 	if !slices.Equal(f.picks, want) {
 		t.Errorf("picks = %q, want %q", f.picks, want)
 	}

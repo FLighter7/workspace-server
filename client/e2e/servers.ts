@@ -167,7 +167,7 @@ export class Server {
 		return code;
 	}
 
-	/** The app's document `data.json` as text, read from the server's data folder; `null` when there is none. */
+	/** The app's document `data.json` as text, read from the server's folder; `null` when there is none. */
 	async document(app: string): Promise<string | null> {
 		try {
 			return readFileSync(join(this.dir, 'WSSData', 'apps', app, 'data.json'), 'utf8');
