@@ -8,6 +8,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+
+	"github.com/FLighter7/workspace-server/internal/fsutil"
 )
 
 // Install writes the systemd user unit that runs binary on the server folder
@@ -43,6 +45,35 @@ func Install(binary, dir string, httpPort int) error {
 	fmt.Fprintf(Out, "Wrote %s and started the server; it starts at login.\n", unit)
 	return nil
 }
+
+// Read returns the unit, or nil when there is none.
+func Read() (*Entry, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return nil, fmt.Errorf("find the home directory: %w", err)
+	}
+	return readEntry(systemdUnitPath(home), parseUnit)
+}
+
+// SetDir rewrites the unit and has systemd read it again, which leaves the
+// running service alone.
+func SetDir(dir string) error {
+	e, err := Read()
+	if err != nil || e == nil || e.Dir == dir {
+		return err
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return fmt.Errorf("find the home directory: %w", err)
+	}
+	if err := fsutil.WriteFileAtomic(systemdUnitPath(home), []byte(SystemdUnit(e.Binary, dir)), 0o644); err != nil {
+		return err
+	}
+	return runCommand("systemctl", "--user", "daemon-reload")
+}
+
+// LoginDir is dir on Linux: systemd runs the unit as SetDir left it.
+func LoginDir(dir string) string { return dir }
 
 // Unregister disables the unit and deletes its file without stopping the
 // calling process; see unregisterSteps. Nothing registered is not an error.

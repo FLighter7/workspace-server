@@ -31,7 +31,7 @@ const linkWait = 20 * time.Second
 // subordinate's page issues no pairing code of its own.
 func TestTwoServersLinkPullAndPush(t *testing.T) {
 	mainDir, subDir := t.TempDir(), t.TempDir()
-	writeFile(t, filepath.Join(mainDir, "apps.json"), `{"apps":[{"id":"todo","name":"Todo"},{"id":"notes","name":"Notes"}]}`)
+	writeFileAll(t, inSettings(mainDir, "apps.json"), `{"apps":[{"id":"todo","name":"Todo"},{"id":"notes","name":"Notes"}]}`)
 	if err := os.MkdirAll(filepath.Join(mainDir, "WSSData", "apps", "todo"), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -81,7 +81,7 @@ func TestTwoServersLinkPullAndPush(t *testing.T) {
 		}
 		return false
 	})
-	if _, err := os.Stat(filepath.Join(subDir, "upstream.json")); err != nil {
+	if _, err := os.Stat(inSettings(subDir, "upstream.json")); err != nil {
 		t.Errorf("upstream.json: %v", err)
 	}
 
@@ -198,7 +198,7 @@ func TestTwoServersLinkPullAndPush(t *testing.T) {
 		t.Fatalf("DELETE /api/data = %d %s", code, resp)
 	}
 	waitUntil(t, "the reset", func() bool {
-		_, err := os.Stat(filepath.Join(subDir, "upstream.json"))
+		_, err := os.Stat(inSettings(subDir, "upstream.json"))
 		return errors.Is(err, os.ErrNotExist)
 	})
 	waitUntil(t, "the server to come back as a main", func() bool {
@@ -283,7 +283,7 @@ func TestTwoServersPairAndUnlink(t *testing.T) {
 	if code != http.StatusOK || strings.TrimSpace(resp) != `{"forgotten":true}` {
 		t.Fatalf("DELETE /api/upstream = %d %s\n%s", code, resp, sub.logs)
 	}
-	if _, err := os.Stat(filepath.Join(subDir, "upstream.json")); !errors.Is(err, os.ErrNotExist) {
+	if _, err := os.Stat(inSettings(subDir, "upstream.json")); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("upstream.json after unlinking: %v", err)
 	}
 	if st := sub.status(t); st.Role != "main" {
@@ -315,7 +315,7 @@ func TestTwoServersPairAndUnlink(t *testing.T) {
 // subordinate's) reaches the subordinate and makes the main's set its own.
 func TestTwoServersDivergeAndADeviceChooses(t *testing.T) {
 	mainDir, subDir := t.TempDir(), t.TempDir()
-	writeFile(t, filepath.Join(mainDir, "apps.json"), `{"apps":[{"id":"todo","name":"Todo","quota":2097152}]}`)
+	writeFileAll(t, inSettings(mainDir, "apps.json"), `{"apps":[{"id":"todo","name":"Todo","quota":2097152}]}`)
 	for dir, body := range map[string]string{mainDir: `{"main":1}`, subDir: `{"laptop":1}`} {
 		writeFileAll(t, filepath.Join(dir, "WSSData", "apps", "todo", "data.json"), body)
 	}
@@ -467,7 +467,7 @@ func TestReloadAppsKeepsLinkSessions(t *testing.T) {
 	if !link.Authenticated() || link.App() != "" {
 		t.Fatal("the server-kind pairing did not open a link session")
 	}
-	writeFile(t, filepath.Join(dir, "apps.json"), `{"apps":[]}`)
+	writeFile(t, inSettings(dir, "apps.json"), `{"apps":[]}`)
 	s.reloadApps()
 	if ch.isClosed() {
 		t.Error("reloading apps.json closed the link session")

@@ -7,10 +7,12 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/FLighter7/workspace-server/internal/config"
 )
 
 // The commands' client of a running server: they find it through its web
@@ -22,44 +24,73 @@ const (
 	stopTimeout  = 5 * time.Second
 )
 
+// defaultPagePort is where the page of a program without an open folder is, and
+// where the commands look for a server they know nothing else of; tests replace
+// it.
+var defaultPagePort = config.DefaultHTTPPort
+
 var controlClient = &http.Client{Transport: &http.Transport{DisableKeepAlives: true}}
 
-// probeServer reports whether the server of the server folder dir answers,
-// and on which port. It reads the folder's identity.json and the HTTP port in
-// its config.json, never creating either, and asks GET /api/status: only an
-// answer with the same serverId counts, so another server on that port is
-// not taken for this folder's. A server started with -http-port that is not
-// in config.json is not found.
-func probeServer(dir string) (port int, ok bool) {
-	data, err := os.ReadFile(filepath.Join(dir, identityFile))
-	if err != nil {
-		return 0, false
-	}
-	var id struct {
-		ServerID string `json:"serverId"`
-	}
-	if json.Unmarshal(data, &id) != nil || id.ServerID == "" {
-		return 0, false
-	}
-	port = installHTTPPort(dir, io.Discard)
+// running is a server whose web page answers.
+type running struct {
+	port   int
+	folder string // its WSSData folder; "" while none is open
+	wanted string // the folder it waits for, while none is open
+	main   bool   // the computer's own; see serverOptions.main
+}
+
+// askServer asks the page on port which server it is. ok is false when
+// nothing, or something else, answers there.
+func askServer(port int) (r running, ok bool) {
 	req, err := http.NewRequest(http.MethodGet, pageBase(port)+"/api/status", nil)
 	if err != nil {
-		return 0, false
+		return running{}, false
 	}
 	client := *controlClient
 	client.Timeout = probeTimeout
 	resp, err := client.Do(req)
 	if err != nil {
-		return 0, false
+		return running{}, false
 	}
 	defer resp.Body.Close()
 	var st struct {
-		ServerID string `json:"serverId"`
+		Program    string `json:"program"`
+		DataDir    string `json:"dataDir"`
+		MainServer bool   `json:"mainServer"`
+		Wanted     *struct {
+			Path string `json:"path"`
+		} `json:"wanted"`
 	}
-	if resp.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(resp.Body, 1<<16)).Decode(&st) != nil {
-		return 0, false
+	if resp.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(resp.Body, 1<<16)).Decode(&st) != nil || st.Program == "" {
+		return running{}, false
 	}
-	return port, st.ServerID == id.ServerID
+	r = running{port: port, folder: st.DataDir, main: st.MainServer}
+	if st.Wanted != nil {
+		r.wanted = st.Wanted.Path
+	}
+	return r, true
+}
+
+// findServer finds the running server of the WSSData folder wss, the one
+// that has it open or waits for it, on the port its config.json names or on
+// the default one; another server there is not taken for it. For "" it is
+// whichever server answers on the default port. It creates nothing. A server
+// started with -http-port is not found.
+func findServer(wss string) (running, bool) {
+	if wss == "" {
+		return askServer(defaultPagePort)
+	}
+	for _, port := range slices.Compact([]int{savedHTTPPort(wss, io.Discard), defaultPagePort}) {
+		if r, ok := askServer(port); ok && (sameFolder(r.folder, wss) || sameFolder(r.wanted, wss)) {
+			return r, true
+		}
+	}
+	return running{}, false
+}
+
+// sameFolder reports whether a and b, "" for none, are one folder.
+func sameFolder(a, b string) bool {
+	return a != "" && b != "" && (samePath(a, b) || os.SameFile(statOrNil(a), statOrNil(b)))
 }
 
 // requestStop asks the server on port to stop, without removing anything:
@@ -86,13 +117,18 @@ func requestStop(port int) error {
 	return nil
 }
 
-// waitStopped waits up to timeout for the server of dir to be gone: its page
-// does not answer and its folder's lock is free. A folder without a lock file
-// has no server, and is not created.
-func waitStopped(dir string, timeout time.Duration) bool {
+// waitStopped waits up to timeout for a server to be gone: no server answers
+// on port, 0 when none did, and the lock of its WSSData folder wss, "" when
+// unknown, is free. A folder without a lock file has no server, and is not
+// created.
+func waitStopped(port int, wss string, timeout time.Duration) bool {
 	deadline := time.Now().Add(timeout)
 	for {
-		if _, up := probeServer(dir); !up && lockFree(dir) {
+		up := false
+		if port != 0 {
+			_, up = askServer(port)
+		}
+		if !up && (wss == "" || lockFree(wss)) {
 			return true
 		}
 		if time.Now().After(deadline) {
@@ -102,18 +138,22 @@ func waitStopped(dir string, timeout time.Duration) bool {
 	}
 }
 
-// lockFree reports whether no process holds the lock of the server folder
-// dir. It takes and releases the lock, and creates nothing.
-func lockFree(dir string) bool {
-	if _, err := os.Stat(filepath.Join(dir, lockFile)); errors.Is(err, os.ErrNotExist) {
-		return true
+// savedHTTPPort reads the page's port from the config.json of the server in
+// wss, without creating it. No folder or a missing file means the default port; an
+// unreadable or invalid one means the default port and a warning.
+func savedHTTPPort(wss string, stderr io.Writer) int {
+	if wss == "" {
+		return defaultPagePort
 	}
-	unlock, err := lockServerDir(dir)
+	c, err := config.Read(settingsPath(wss, configFile))
+	if errors.Is(err, os.ErrNotExist) {
+		return config.DefaultHTTPPort
+	}
 	if err != nil {
-		return !errors.Is(err, errLocked)
+		fmt.Fprintf(stderr, "workspace-server: warning: %v; opening the page on the default port %d\n", err, config.DefaultHTTPPort)
+		return config.DefaultHTTPPort
 	}
-	unlock()
-	return true
+	return c.HTTPPort
 }
 
 // pageBase is the web page's origin on port.

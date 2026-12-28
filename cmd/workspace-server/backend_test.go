@@ -51,7 +51,7 @@ func TestSetQuotaOnAMain(t *testing.T) {
 	if a, _ := s.apps.Get("todo"); a.Quota != 3<<20 {
 		t.Errorf("quota = %d, want 3 MiB", a.Quota)
 	}
-	reg, err := apps.Open(filepath.Join(dir, "apps.json"))
+	reg, err := apps.Open(inSettings(dir, "apps.json"))
 	if err != nil {
 		t.Fatal(err)
 	}

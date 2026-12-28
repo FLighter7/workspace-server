@@ -3,38 +3,155 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/FLighter7/workspace-server/internal/autostart"
 	"github.com/FLighter7/workspace-server/internal/config"
 )
 
 // --- start -----------------------------------------------------------------
 
+func (f *fakeDeps) installCall(wss string, port int) string {
+	return fmt.Sprintf("install %s %q %d", f.exe, wss, port)
+}
+
+// Without a folder to go by, the server starts without one, and its page asks.
 func TestStartRegistersAndOpensThePage(t *testing.T) {
 	f := newFakeDeps(t)
 	if code := f.run("start"); code != 0 {
 		t.Fatalf("exit code %d, stderr %q", code, f.errOut.String())
 	}
-	want := []string{"install /opt/ws/workspace-server " + f.defaultDir, "registerEntry /opt/ws/workspace-server", "openPage"}
+	want := []string{f.installCall("", 47800), "registerEntry /opt/ws/workspace-server", "openPage"}
 	if got := f.got(); !slices.Equal(got, want) {
 		t.Errorf("calls %v, want %v", got, want)
 	}
 }
 
+// start keeps the folder the computer's own server has: the open one, or
+// else the one in the autostart entry.
+func TestStartKeepsTheFolder(t *testing.T) {
+	entry := filepath.Join(t.TempDir(), "WSSData")
+	for name, tc := range map[string]struct {
+		setup func(f *fakeDeps)
+		want  func(f *fakeDeps) string
+		stops bool
+	}{
+		"in the entry": {func(f *fakeDeps) { f.login() }, func(f *fakeDeps) string { return f.wss }, false},
+		"open":         {func(f *fakeDeps) { f.up() }, func(f *fakeDeps) string { return f.wss }, true},
+		"open, and another in the entry": {func(f *fakeDeps) {
+			f.up()
+			f.entry = &autostart.Entry{Binary: f.exe, Dir: entry}
+		}, func(f *fakeDeps) string { return f.wss }, true},
+		"waited for": {func(f *fakeDeps) {
+			f.login()
+			f.servers = []running{{port: 47800, wanted: f.wss, main: true}}
+		}, func(f *fakeDeps) string { return f.wss }, true},
+	} {
+		f := newFakeDeps(t)
+		tc.setup(f)
+		if code := f.run("start"); code != 0 {
+			t.Fatalf("%s: exit code %d, stderr %q", name, code, f.errOut.String())
+		}
+		want := []string{f.installCall(tc.want(f), 47800), "registerEntry /opt/ws/workspace-server", "openPage"}
+		if tc.stops {
+			want = append([]string{"requestStop 47800", "waitStopped"}, want...)
+		}
+		if got := f.got(); !slices.Equal(got, want) {
+			t.Errorf("%s: calls %v, want %v", name, got, want)
+		}
+	}
+}
+
+// The page opens on the port of the folder's own settings.
+func TestStartOnAFolder(t *testing.T) {
+	f := newFakeDeps(t)
+	f.up() // on another folder; it makes way
+	dir := filepath.Join(t.TempDir(), "ws")
+	wss := filepath.Join(dir, "WSSData")
+	writeConfig(t, dir, config.Config{Name: "x", UDPPort: 5000, HTTPPort: 5001})
+	if code := f.run("start", "-dir", dir); code != 0 {
+		t.Fatalf("exit code %d, stderr %q", code, f.errOut.String())
+	}
+	want := []string{"prepareFolder " + dir, "requestStop 47800", "waitStopped", f.installCall(wss, 5001), "registerEntry /opt/ws/workspace-server", "openPage"}
+	if got := f.got(); !slices.Equal(got, want) || f.pagePorts[0] != 5001 {
+		t.Errorf("calls %v on %v, want %v on 5001", got, f.pagePorts, want)
+	}
+}
+
+// A server started with run -dir on the folder makes way for the one that
+// starts at login; one on another folder does so only when it has the port.
+func TestStartAndAServerStartedByHand(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "ws")
+	wss := filepath.Join(dir, "WSSData")
+	f := newFakeDeps(t)
+	f.side(wss, 47800)
+	if code := f.run("start", "-dir", dir); code != 0 {
+		t.Fatalf("exit code %d, stderr %q", code, f.errOut.String())
+	}
+	want := []string{"prepareFolder " + dir, "requestStop 47800", "waitStopped", f.installCall(wss, 47800), "registerEntry /opt/ws/workspace-server", "openPage"}
+	if got := f.got(); !slices.Equal(got, want) {
+		t.Errorf("calls %v, want %v", got, want)
+	}
+
+	f = newFakeDeps(t)
+	f.login()
+	f.side(wss, 47800)
+	if code := f.run("start"); code != 1 {
+		t.Fatalf("the port is taken: exit code %d, want 1", code)
+	}
+	if got := f.got(); len(got) != 0 {
+		t.Errorf("the port is taken: calls %v, want none", got)
+	}
+	if want := `workspace-server stop -dir "` + wss + `"`; !strings.Contains(f.errOut.String(), want) {
+		t.Errorf("stderr %q, want %q in it", f.errOut.String(), want)
+	}
+}
+
+func TestStartFailsOnABadFolder(t *testing.T) {
+	f := newFakeDeps(t)
+	f.up()
+	f.failRemove["prepareFolder"] = errors.New("the disk is full")
+	if code := f.run("start", "-dir", filepath.Join(t.TempDir(), "ws")); code != 1 {
+		t.Fatalf("exit code %d, want 1", code)
+	}
+	if got := f.got(); len(got) != 1 || !strings.Contains(f.errOut.String(), "disk is full") {
+		t.Errorf("calls %v, stderr %q; want the running server left alone", got, f.errOut.String())
+	}
+}
+
+// start -dir makes a server where there is none; one that is there stays.
+func TestPrepareFolder(t *testing.T) {
+	asRelease(t)
+	dir := filepath.Join(t.TempDir(), "a", "ws")
+	wss, err := prepareFolder(dir)
+	if err != nil || wss != wssDir(dir) || !hasServer(wss) {
+		t.Fatalf("prepareFolder = %q, %v; want a server in %s", wss, err, wssDir(dir))
+	}
+	putData(t, dir, "todo", `{"a":1}`, 0)
+	before := tree(t, dir)
+	if again, err := prepareFolder(dir); err != nil || again != wss || !sameTree(before, tree(t, dir)) {
+		t.Errorf("on a server: %q, %v, and the folder is %v", again, err, tree(t, dir))
+	}
+	inside := filepath.Join(wss, "apps", "todo")
+	if _, err := prepareFolder(inside); err == nil || !sameTree(before, tree(t, dir)) {
+		t.Errorf("inside a server's folder: %v, want a refusal", err)
+	}
+}
+
 func TestStartStopsTheRunningServerFirst(t *testing.T) {
 	f := newFakeDeps(t)
-	f.running = true
+	f.up()
 	if code := f.run("start"); code != 0 {
 		t.Fatalf("exit code %d, stderr %q", code, f.errOut.String())
 	}
 	got := f.got()
-	if len(got) < 3 || got[0] != "requestStop" || got[1] != "waitStopped" || !strings.HasPrefix(got[2], "install ") {
+	if len(got) < 3 || got[0] != "requestStop 47800" || got[1] != "waitStopped" || !strings.HasPrefix(got[2], "install ") {
 		t.Errorf("calls %v, want the stop before the install", got)
 	}
 }
@@ -43,22 +160,24 @@ func TestStartStopsTheRunningServerFirst(t *testing.T) {
 // the OS, as stop does.
 func TestStartFallsBackToTheOS(t *testing.T) {
 	f := newFakeDeps(t)
-	f.running, f.registered, f.stopWorks = true, true, false
+	f.up()
+	f.login()
+	f.stopWorks = false
 	if code := f.run("start"); code != 0 {
 		t.Fatalf("exit code %d, stderr %q", code, f.errOut.String())
 	}
-	want := []string{"requestStop", "waitStopped", "uninstall", "waitStopped",
-		"install /opt/ws/workspace-server " + f.defaultDir, "registerEntry /opt/ws/workspace-server", "openPage"}
+	want := []string{"requestStop 47800", "waitStopped", "uninstall", "waitStopped",
+		f.installCall(f.wss, 47800), "registerEntry /opt/ws/workspace-server", "openPage"}
 	if got := f.got(); !slices.Equal(got, want) {
 		t.Errorf("calls %v, want %v", got, want)
 	}
 }
 
-// start waits longer for the page of the server it has just started, and
+// start waits for the page of the server it has just started, and
 // says so when the page is not up yet instead of opening an error.
 func TestStartSaysTheServerIsStillStarting(t *testing.T) {
 	f := newFakeDeps(t)
-	f.pageSlow = true
+	f.pageSlow, f.installDead = true, true
 	if code := f.run("start"); code != 0 {
 		t.Fatalf("exit code %d", code)
 	}
@@ -68,14 +187,15 @@ func TestStartSaysTheServerIsStillStarting(t *testing.T) {
 	if strings.Contains(f.out.String(), "Opened") {
 		t.Errorf("stdout %q claims the page opened", f.out.String())
 	}
-	if len(f.pageWaits) != 1 || f.pageWaits[0] < 30*time.Second {
-		t.Errorf("waited %v for the page, want at least 30 s", f.pageWaits)
+	if startPageWait < 30*time.Second {
+		t.Errorf("start waits %s for the page, want at least 30 s", startPageWait)
 	}
 }
 
 func TestStartFailsWhenTheServerDoesNotStop(t *testing.T) {
 	f := newFakeDeps(t)
-	f.running, f.stopWorks, f.osStopFails = true, false, true
+	f.up()
+	f.stopWorks, f.osStopFails = false, true
 	if code := f.run("start"); code != 1 {
 		t.Fatalf("exit code %d, want 1", code)
 	}
@@ -100,27 +220,26 @@ func TestStartReportsAFailedInstall(t *testing.T) {
 	}
 }
 
-func TestStartRefusesArguments(t *testing.T) {
-	f := newFakeDeps(t)
-	if code := f.run("start", "-dir", "/x"); code != 2 || len(f.got()) != 0 {
-		t.Errorf("exit code %d, calls %v; want 2 and nothing done", code, f.got())
-	}
-}
-
 // --- stop ------------------------------------------------------------------
 
 func TestStopMessages(t *testing.T) {
+	const hint = "If a server runs on another port, name its folder: workspace-server stop -dir <folder>\n"
 	for _, tc := range []struct {
-		running, registered bool
-		want                string
+		up, login bool
+		want      string
 	}{
 		{true, true, "Stopped the server and removed autostart.\n"},
 		{true, false, "Stopped the server; autostart was not installed.\n"},
 		{false, true, "Removed autostart; the server was not running.\n"},
-		{false, false, "Nothing to stop: the server is not running and autostart is not installed.\n"},
+		{false, false, "Nothing to stop: the server is not running and autostart is not installed.\n" + hint},
 	} {
 		f := newFakeDeps(t)
-		f.running, f.registered = tc.running, tc.registered
+		if tc.up {
+			f.up()
+		}
+		if tc.login {
+			f.login()
+		}
 		if code := f.run("stop"); code != 0 {
 			t.Fatalf("%+v: exit code %d, stderr %q", tc, code, f.errOut.String())
 		}
@@ -128,7 +247,7 @@ func TestStopMessages(t *testing.T) {
 			t.Errorf("%+v: stdout %q, want %q", tc, f.out.String(), tc.want)
 		}
 		for _, c := range f.got() {
-			if strings.HasPrefix(c, "unregisterEntry") || strings.HasPrefix(c, "removeProgram") || strings.HasPrefix(c, "remove") {
+			if strings.HasPrefix(c, "unregisterEntry") || strings.HasPrefix(c, "remove") {
 				t.Errorf("%+v: stop removed something: %v", tc, f.got())
 			}
 		}
@@ -137,10 +256,29 @@ func TestStopMessages(t *testing.T) {
 
 func TestStopAsksTheServerThenUnregisters(t *testing.T) {
 	f := newFakeDeps(t)
-	f.running, f.registered = true, true
+	f.up()
+	f.login()
 	f.run("stop")
-	if got, want := f.got(), []string{"requestStop", "waitStopped", "uninstall", "waitStopped"}; !slices.Equal(got, want) {
+	if got, want := f.got(), []string{"requestStop 47800", "waitStopped", "uninstall", "waitStopped"}; !slices.Equal(got, want) {
 		t.Errorf("calls %v, want %v", got, want)
+	}
+}
+
+// Its folder names the computer's own server too, whether that starts at
+// login or was opened by hand.
+func TestStopByTheFolderOfTheComputersOwnServer(t *testing.T) {
+	for name, setup := range map[string]func(f *fakeDeps){
+		"at login": func(f *fakeDeps) { f.login() },
+		"by hand":  func(f *fakeDeps) { f.up() },
+	} {
+		f := newFakeDeps(t)
+		setup(f)
+		if code := f.run("stop", "-dir", filepath.Dir(f.wss)); code != 0 {
+			t.Fatalf("%s: exit code %d", name, code)
+		}
+		if got := f.got(); !slices.Contains(got, "uninstall") {
+			t.Errorf("%s: calls %v, want uninstall", name, got)
+		}
 	}
 }
 
@@ -148,7 +286,9 @@ func TestStopAsksTheServerThenUnregisters(t *testing.T) {
 // Uninstall.
 func TestStopFallsBackToTheOS(t *testing.T) {
 	f := newFakeDeps(t)
-	f.running, f.registered, f.stopWorks = true, true, false
+	f.up()
+	f.login()
+	f.stopWorks = false
 	if code := f.run("stop"); code != 0 {
 		t.Fatalf("exit code %d, stderr %q", code, f.errOut.String())
 	}
@@ -159,44 +299,80 @@ func TestStopFallsBackToTheOS(t *testing.T) {
 
 func TestStopFailsWhenTheServerStillAnswers(t *testing.T) {
 	f := newFakeDeps(t)
-	f.running, f.stopWorks = true, false
-	other := filepath.Join(t.TempDir(), "side") // no autostart to fall back on
-	if code := f.run("stop", "-dir", other); code != 1 {
+	side := filepath.Join(t.TempDir(), "side") // no autostart to fall back on
+	f.side(filepath.Join(side, "WSSData"), 5001)
+	f.stopWorks = false
+	if code := f.run("stop", "-dir", side); code != 1 {
 		t.Fatalf("exit code %d, want 1", code)
 	}
 }
 
 func TestStopSideServerKeepsAutostart(t *testing.T) {
 	f := newFakeDeps(t)
-	f.running, f.registered = true, true
-	if code := f.run("stop", "-dir", filepath.Join(t.TempDir(), "side")); code != 0 {
+	f.up()
+	f.login()
+	side := filepath.Join(t.TempDir(), "side")
+	f.side(filepath.Join(side, "WSSData"), 5001)
+	if code := f.run("stop", "-dir", side); code != 0 {
 		t.Fatalf("exit code %d", code)
 	}
-	if got := f.got(); slices.Contains(got, "uninstall") {
-		t.Errorf("a side server's stop removed autostart: %v", got)
+	if got, want := f.got(), []string{"requestStop 5001", "waitStopped", "waitStopped"}; !slices.Equal(got, want) {
+		t.Errorf("calls %v, want %v", got, want)
 	}
 	if f.out.String() != "Stopped the server.\n" {
 		t.Errorf("stdout %q", f.out.String())
+	}
+	f.out.Reset()
+	if code := f.run("stop", "-dir", side); code != 0 || f.out.String() != "Nothing to stop: the server is not running.\n" {
+		t.Errorf("again: exit code %d, stdout %q", code, f.out.String())
+	}
+}
+
+// stop without -dir leaves a server started with run -dir running, and says
+// how to stop it.
+func TestStopNamesAServerStartedByHand(t *testing.T) {
+	f := newFakeDeps(t)
+	side := filepath.Join(t.TempDir(), "WSSData")
+	f.side(side, 47800)
+	if code := f.run("stop"); code != 0 {
+		t.Fatalf("exit code %d", code)
+	}
+	if got := f.got(); slices.ContainsFunc(got, func(c string) bool { return strings.HasPrefix(c, "requestStop") }) {
+		t.Errorf("calls %v, want the other server left alone", got)
+	}
+	if want := `workspace-server stop -dir "` + side + `"`; !strings.Contains(f.out.String(), want) {
+		t.Errorf("stdout %q, want %q in it", f.out.String(), want)
+	}
+}
+
+// An entry that cannot be read is said, and the server that runs is found all
+// the same.
+func TestStopWithAnUnreadableEntry(t *testing.T) {
+	f := newFakeDeps(t)
+	f.up()
+	f.entryErr = errors.New("the task file: access denied")
+	if code := f.run("stop"); code != 0 {
+		t.Fatalf("exit code %d", code)
+	}
+	if !strings.Contains(f.errOut.String(), "access denied") || !slices.Contains(f.got(), "requestStop 47800") {
+		t.Errorf("stderr %q, calls %v", f.errOut.String(), f.got())
 	}
 }
 
 // --- delete ----------------------------------------------------------------
 
-// ourFolder makes the default server folder hold a server's files.
-func ourFolder(t *testing.T, f *fakeDeps, dataDir string) {
+// ownFolder makes f.wss hold a server that starts at login.
+func ownFolder(t *testing.T, f *fakeDeps) {
 	t.Helper()
-	if err := os.MkdirAll(f.defaultDir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	writeConfig(t, f.defaultDir, config.Config{Name: "x", UDPPort: 1, HTTPPort: 2, DataDir: dataDir})
-	writeFile(t, filepath.Join(f.defaultDir, "identity.json"), `{"serverId":"AbCd"}`)
-	writeFile(t, filepath.Join(f.defaultDir, "devices.json"), `{"devices":[{"id":"a"},{"id":"b"}]}`)
+	putServer(t, filepath.Dir(f.wss), "AbCd", "Desk")
+	f.login()
 }
 
 func TestDeleteNeedsATerminalOrYes(t *testing.T) {
 	f := newFakeDeps(t)
-	f.terminal, f.running, f.registered = false, true, true
-	ourFolder(t, f, "")
+	f.terminal = false
+	f.up()
+	ownFolder(t, f)
 	if code := f.run("delete"); code != 2 {
 		t.Fatalf("exit code %d, want 2", code)
 	}
@@ -210,20 +386,13 @@ func TestDeleteNeedsATerminalOrYes(t *testing.T) {
 
 func TestDeleteShowsWhatGoes(t *testing.T) {
 	f := newFakeDeps(t)
-	dataDir := filepath.Join(t.TempDir(), "data")
-	ourFolder(t, f, dataDir)
-	putData(t, dataDir, "todo", `{"a":1}`, 2)
+	ownFolder(t, f)
 	f.stdin = "n\n"
 	f.run("delete")
 	out := f.out.String()
-	for _, want := range []string{f.defaultDir, dataDir, "/opt/ws/workspace-server", "Delete all of this? [y/N] ", "pair again"} {
+	for _, want := range []string{f.wss, "/opt/ws/workspace-server", "Delete all of this? [y/N] ", "pair again", "1 app,", "2 paired devices", "autostart at login"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("the question lacks %q:\n%s", want, out)
-		}
-	}
-	for _, want := range []string{"1 app", "2 paired devices"} {
-		if !strings.Contains(out, want) {
-			t.Errorf("the summary lacks %q:\n%s", want, out)
 		}
 	}
 }
@@ -231,8 +400,8 @@ func TestDeleteShowsWhatGoes(t *testing.T) {
 func TestDeleteDoesNothingWithoutYes(t *testing.T) {
 	for _, answer := range []string{"\n", "n\n", "N\n", "no\n", "delete\n", ""} {
 		f := newFakeDeps(t)
-		f.running, f.registered = true, true
-		ourFolder(t, f, "")
+		f.up()
+		ownFolder(t, f)
 		f.stdin = answer
 		if code := f.run("delete"); code != 1 {
 			t.Errorf("answer %q: exit code %d, want 1", answer, code)
@@ -246,17 +415,15 @@ func TestDeleteDoesNothingWithoutYes(t *testing.T) {
 func TestDeleteRemovesEverythingInOrder(t *testing.T) {
 	for _, answer := range []string{"y\n", "Y\n", "yes\n", " YES \n"} {
 		f := newFakeDeps(t)
-		f.running, f.registered = true, true
-		dataDir := filepath.Join(t.TempDir(), "data")
-		ourFolder(t, f, dataDir)
+		f.up()
+		ownFolder(t, f)
 		f.stdin = answer
 		if code := f.run("delete"); code != 0 {
 			t.Fatalf("answer %q: exit code %d, stderr %q", answer, code, f.errOut.String())
 		}
 		want := []string{
-			"requestStop", "waitStopped", "uninstall", "waitStopped",
-			"removeData " + dataDir, "removeServerDir " + f.defaultDir,
-			"unregisterEntry", "removeProgram /opt/ws/workspace-server",
+			"requestStop 47800", "waitStopped", "uninstall", "waitStopped",
+			"removeServer " + f.wss, "unregisterEntry", "removeProgram /opt/ws/workspace-server",
 		}
 		if got := f.got(); !slices.Equal(got, want) {
 			t.Errorf("answer %q: calls\n%v\nwant\n%v", answer, got, want)
@@ -264,29 +431,41 @@ func TestDeleteRemovesEverythingInOrder(t *testing.T) {
 	}
 }
 
+// The folder of the server that runs goes, not the one an older entry names.
+func TestDeleteTakesTheOpenFolder(t *testing.T) {
+	f := newFakeDeps(t)
+	ownFolder(t, f)
+	old := t.TempDir()
+	putServer(t, old, "XyZw", "Old")
+	f.up()
+	f.entry.Dir = wssDir(old)
+	if code := f.run("delete", "--yes"); code != 0 {
+		t.Fatalf("exit code %d, stderr %q", code, f.errOut.String())
+	}
+	if got := f.got(); !slices.Contains(got, "removeServer "+f.wss) || slices.Contains(got, "removeServer "+wssDir(old)) {
+		t.Errorf("calls %v, want the open folder %s deleted", got, f.wss)
+	}
+}
+
 func TestDeleteYesSkipsTheQuestion(t *testing.T) {
 	f := newFakeDeps(t)
 	f.terminal = false
-	ourFolder(t, f, "")
+	ownFolder(t, f)
 	if code := f.run("delete", "--yes"); code != 0 {
 		t.Fatalf("exit code %d, stderr %q", code, f.errOut.String())
 	}
 	if strings.Contains(f.out.String(), "[y/N]") {
 		t.Error("--yes still asked")
 	}
-	// The data folder is the server folder: no separate data removal.
-	if got := f.got(); slices.ContainsFunc(got, func(c string) bool { return strings.HasPrefix(c, "removeData") }) {
-		t.Errorf("calls %v", got)
-	}
 }
 
 func TestDeleteAbortsWhenTheServerKeepsRunning(t *testing.T) {
 	f := newFakeDeps(t)
-	ourFolder(t, f, "")
-	f.running, f.stopWorks = true, false
-	other := f.defaultDir
-	f.defaultDir = filepath.Join(t.TempDir(), "elsewhere") // a side server: no OS-level fallback
-	if code := f.run("delete", "--yes", "-dir", other); code != 1 {
+	side := t.TempDir()
+	putServer(t, side, "XyZw", "Side")
+	f.side(wssDir(side), 5001) // no autostart to stop it through
+	f.stopWorks = false
+	if code := f.run("delete", "--yes", "-dir", side); code != 1 {
 		t.Fatalf("exit code %d, want 1", code)
 	}
 	for _, c := range f.got() {
@@ -296,29 +475,37 @@ func TestDeleteAbortsWhenTheServerKeepsRunning(t *testing.T) {
 	}
 }
 
-func TestDeleteMissingFolderStillStops(t *testing.T) {
-	f := newFakeDeps(t)
-	f.registered = true
-	if code := f.run("delete", "--yes"); code != 0 {
-		t.Fatalf("exit code %d, stderr %q", code, f.errOut.String())
-	}
-	if !strings.Contains(f.out.String(), "Nothing to delete in") {
-		t.Errorf("stdout %q", f.out.String())
-	}
-	if strings.Contains(f.out.String(), "the server folder:") || strings.Contains(f.out.String(), "pair again") {
-		t.Errorf("stdout %q lists a folder that does not exist", f.out.String())
-	}
-	if !strings.Contains(f.out.String(), "autostart at login") {
-		t.Errorf("stdout %q does not list autostart", f.out.String())
-	}
-	if got := f.got(); !slices.Contains(got, "uninstall") {
-		t.Errorf("calls %v, want the stop flow", got)
+// The program goes even when the server's folder is gone, or not known: then
+// delete says that the data stays.
+func TestDeleteWithoutAFolder(t *testing.T) {
+	for name, tc := range map[string]struct {
+		setup func(f *fakeDeps)
+		says  string
+	}{
+		"gone":    {func(f *fakeDeps) { f.login() }, "it holds no server"},
+		"unknown": {func(f *fakeDeps) {}, "The server's folder is not known, so its data stays where it is."},
+	} {
+		f := newFakeDeps(t)
+		tc.setup(f)
+		if code := f.run("delete", "--yes"); code != 0 {
+			t.Fatalf("%s: exit code %d, stderr %q", name, code, f.errOut.String())
+		}
+		out := f.out.String()
+		if !strings.Contains(out, tc.says) || !strings.Contains(out, "autostart at login") {
+			t.Errorf("%s: stdout %q", name, out)
+		}
+		if strings.Contains(out, "the server folder:") || strings.Contains(out, "pair again") {
+			t.Errorf("%s: stdout %q lists a folder that does not exist", name, out)
+		}
+		want := []string{"uninstall", "waitStopped", "unregisterEntry", "removeProgram /opt/ws/workspace-server"}
+		if got := f.got(); !slices.Equal(got, want) {
+			t.Errorf("%s: calls %v, want %v", name, got, want)
+		}
 	}
 
 	// A side server whose folder does not exist: nothing at all.
-	f = newFakeDeps(t)
-	missing := filepath.Join(t.TempDir(), "gone")
-	if code := f.run("delete", "-dir", missing); code != 0 {
+	f := newFakeDeps(t)
+	if code := f.run("delete", "-dir", filepath.Join(t.TempDir(), "gone")); code != 0 {
 		t.Fatalf("side: exit code %d, stderr %q", code, f.errOut.String())
 	}
 	if out := f.out.String(); strings.Contains(out, "This deletes") || strings.Contains(out, "[y/N]") {
@@ -364,16 +551,13 @@ func TestDeleteStopsWhenTheConsoleCloses(t *testing.T) {
 
 func TestDeleteCommandOnASideServer(t *testing.T) {
 	f := newFakeDeps(t)
-	f.registered = true
-	side := filepath.Join(t.TempDir(), "side")
-	if err := os.MkdirAll(side, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	writeFile(t, filepath.Join(side, "identity.json"), "{}")
+	f.login()
+	side := t.TempDir()
+	putServer(t, side, "XyZw", "Side")
 	if code := f.run("delete", "--yes", "-dir", side); code != 0 {
 		t.Fatalf("exit code %d, stderr %q", code, f.errOut.String())
 	}
-	if got, want := f.got(), []string{"waitStopped", "removeServerDir " + side}; !slices.Equal(got, want) {
+	if got, want := f.got(), []string{"waitStopped", "removeServer " + wssDir(side)}; !slices.Equal(got, want) {
 		t.Errorf("calls %v, want %v", got, want)
 	}
 	if strings.Contains(f.out.String(), "/opt/ws/workspace-server") {
@@ -383,8 +567,8 @@ func TestDeleteCommandOnASideServer(t *testing.T) {
 
 func TestDeleteReportsAFailedStepAndGoesOn(t *testing.T) {
 	f := newFakeDeps(t)
-	ourFolder(t, f, "")
-	f.failRemove["removeServerDir"] = errors.New("busy")
+	ownFolder(t, f)
+	f.failRemove["removeServer"] = errors.New("busy")
 	if code := f.run("delete", "--yes"); code != 1 {
 		t.Fatalf("exit code %d, want 1", code)
 	}
@@ -398,7 +582,7 @@ func TestDeleteReportsAFailedStepAndGoesOn(t *testing.T) {
 
 func TestDeletePauseWaitsForEnter(t *testing.T) {
 	f := newFakeDeps(t)
-	ourFolder(t, f, "")
+	ownFolder(t, f)
 	f.stdin = "y\n\n"
 	if code := f.run("delete", "--pause"); code != 0 {
 		t.Fatalf("exit code %d, stderr %q", code, f.errOut.String())
@@ -411,8 +595,8 @@ func TestDeletePauseWaitsForEnter(t *testing.T) {
 // The Windows uninstaller's window must stay open on every outcome, the
 // refusals included, since that is when there is something to read.
 func TestDeletePauseWaitsOnEveryOutcome(t *testing.T) {
-	side := filepath.Join(t.TempDir(), "side")
-	writeFileAll(t, filepath.Join(side, "identity.json"), "{}")
+	side := t.TempDir()
+	putServer(t, side, "XyZw", "Side")
 	for _, tc := range []struct {
 		name  string
 		setup func(f *fakeDeps)
@@ -421,8 +605,8 @@ func TestDeletePauseWaitsOnEveryOutcome(t *testing.T) {
 		{"no terminal", func(f *fakeDeps) { f.terminal = false; f.stdin = "\n" }, []string{"delete", "--pause"}},
 		{"answered no", func(f *fakeDeps) { f.stdin = "n\n\n" }, []string{"delete", "--pause"}},
 		{"server keeps running", func(f *fakeDeps) {
-			f.running, f.stopWorks = true, false
-			f.defaultDir = filepath.Join(f.defaultDir, "elsewhere")
+			f.side(wssDir(side), 5001)
+			f.stopWorks = false
 			f.stdin = "\n"
 		}, []string{"delete", "--pause", "--yes", "-dir", side}},
 	} {

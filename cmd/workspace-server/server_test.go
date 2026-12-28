@@ -31,8 +31,8 @@ import (
 	"github.com/FLighter7/workspace-server/internal/web"
 )
 
-// waitFor bounds every wait for the server to start, answer or stop.
-const waitFor = 5 * time.Second
+// waitTime bounds every wait for the server to start, answer or stop.
+const waitTime = 5 * time.Second
 
 func TestRunServerServesStatus(t *testing.T) {
 	dir := t.TempDir()
@@ -50,7 +50,7 @@ func TestRunServerServesStatus(t *testing.T) {
 		t.Errorf("status = %+v, want a server id and a name", st)
 	}
 	for _, name := range []string{"identity.json", "config.json", "apps.json"} {
-		if _, err := os.Stat(filepath.Join(dir, name)); err != nil {
+		if _, err := os.Stat(inSettings(dir, name)); err != nil {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
@@ -58,7 +58,7 @@ func TestRunServerServesStatus(t *testing.T) {
 	// The pairing code carries the identity, the effective UDP port and the
 	// current hosts.
 	code := ts.pairingCode(t)
-	id, err := identity.LoadOrCreate(filepath.Join(dir, "identity.json"))
+	id, err := identity.LoadOrCreate(inSettings(dir, "identity.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -79,7 +79,7 @@ func TestRunServerServesStatus(t *testing.T) {
 	}
 
 	ts.stop(t)
-	if data, err := os.ReadFile(filepath.Join(dir, "server.log")); err != nil || len(data) == 0 {
+	if data, err := os.ReadFile(inSettings(dir, "server.log")); err != nil || len(data) == 0 {
 		t.Errorf("server.log: %d bytes, error %v; want the run's log", len(data), err)
 	}
 
@@ -94,9 +94,9 @@ func TestRunServerServesStatus(t *testing.T) {
 	again.stop(t)
 }
 
-// A second server on a data directory in use, with ports of its own, fails at
-// once and leaves the first one's files alone.
-func TestRunServerLocksTheDataDirectory(t *testing.T) {
+// A second server on a folder in use, with ports of its own, fails at once
+// and leaves the first one's files alone, whichever way it names the folder.
+func TestRunServerLocksTheFolder(t *testing.T) {
 	dir := t.TempDir()
 	udp, port := freePorts(t)
 	ts := startServer(t, dir, udp, port)
@@ -106,108 +106,82 @@ func TestRunServerLocksTheDataDirectory(t *testing.T) {
 	// Already cancelled: a second server that wrongly starts stops at once.
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	err := runServer(ctx, serverOptions{Dir: dir, UDPPort: udp2, HTTPPort: port2}, io.Discard)
-	if want := "another workspace-server is already using " + dir; err == nil || err.Error() != want {
-		t.Fatalf("a second runServer on the directory = %v, want %q", err, want)
+	for _, name := range []string{dir, wssDir(dir)} {
+		err := runServer(ctx, serverOptions{Dir: name, UDPPort: udp2, HTTPPort: port2}, io.Discard)
+		if want := "another workspace-server is already using " + wssDir(dir); err == nil || err.Error() != want || !errors.Is(err, errAlreadyRunning) {
+			t.Fatalf("a second runServer on %s = %v, want %q", name, err, want)
+		}
 	}
-	if data, _ := os.ReadFile(filepath.Join(dir, "server.log")); !strings.Contains(string(data), "starting") || strings.Contains(string(data), "already using") {
+	if data, _ := os.ReadFile(inSettings(dir, "server.log")); !strings.Contains(string(data), "the server folder is") || strings.Contains(string(data), "already using") {
 		t.Errorf("server.log after the second start:\n%s\nwant the first server's log only", data)
 	}
 	ts.status(t) // the first one still serves
 
-	// The lock file stays; the next server on the directory starts.
+	// The lock file stays; the next server on the folder starts.
 	ts.stop(t)
-	if _, err := os.Stat(filepath.Join(dir, "server.lock")); err != nil {
+	if _, err := os.Stat(inSettings(dir, "server.lock")); err != nil {
 		t.Errorf("server.lock after a stop: %v", err)
 	}
 	startServer(t, dir, udp, port).stop(t)
 }
 
-// With dataDir in config.json the documents live in that folder, and the
-// log, the lock and the registries stay in the server folder.
-func TestRunServerKeepsTheDataInTheDataFolder(t *testing.T) {
+// Everything of the server is in the WSSData folder of the folder it is
+// given, and nothing beside it.
+func TestRunServerKeepsEverythingInWSSData(t *testing.T) {
 	dir := t.TempDir()
-	dataDir := filepath.Join(t.TempDir(), "data") // missing; its parent exists
 	udp, port := freePorts(t)
-	writeConfig(t, dir, config.Config{Name: "Desk", UDPPort: udp, HTTPPort: port, DataDir: dataDir})
-	if err := os.MkdirAll(filepath.Join(dataDir, "WSSData", "apps", "todo"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dataDir, "WSSData", "apps", "todo", "data.json"), []byte(`{"a":1}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-
+	writeConfig(t, dir, config.Config{Name: "Desk", UDPPort: udp, HTTPPort: port})
+	putData(t, dir, "todo", `{"a":1}`, 0)
 	ts := startServer(t, dir, 0, port)
 	if body, ok := ts.document(t, "todo"); !ok || body != `{"a":1}` {
-		t.Errorf("the document = %v %q, want the file in the data folder", ok, body)
+		t.Errorf("the document = %v %q, want the file in the folder", ok, body)
 	}
 	if _, list := ts.send(t, http.MethodGet, "/api/apps", ""); !strings.Contains(list, `"files":1`) {
 		t.Errorf("GET /api/apps = %s, want todo's one file", list)
 	}
 	ts.stop(t)
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) != 1 || entries[0].Name() != "WSSData" {
+		t.Errorf("the folder holds %v (%v), want WSSData alone", entries, err)
+	}
 	for _, name := range []string{"server.log", "server.lock", "identity.json", "apps.json"} {
-		if _, err := os.Stat(filepath.Join(dir, name)); err != nil {
-			t.Errorf("%s in the server folder: %v", name, err)
-		}
-		if _, err := os.Stat(filepath.Join(dataDir, name)); err == nil {
-			t.Errorf("%s is in the data folder", name)
+		if missing(inSettings(dir, name)) {
+			t.Errorf("settings holds no %s", name)
 		}
 	}
-	if _, err := os.Stat(filepath.Join(dir, "WSSData")); err == nil {
-		t.Errorf("the server folder has a WSSData folder; the data belongs in %s", dataDir)
+	if b, err := os.ReadFile(filepath.Join(dir, "WSSData", "README.txt")); err != nil || string(b) != readmeText {
+		t.Errorf("README.txt: %q, %v", b, err)
 	}
 }
 
-// A missing data folder is created when its parent exists.
-func TestRunServerCreatesTheDataFolder(t *testing.T) {
+// A copy of the folder, as on another computer, is the same server: its
+// identity, its devices and its documents.
+func TestACopiedFolderIsTheSameServer(t *testing.T) {
 	dir := t.TempDir()
-	dataDir := filepath.Join(t.TempDir(), "new")
 	udp, port := freePorts(t)
-	writeConfig(t, dir, config.Config{Name: "Desk", UDPPort: udp, HTTPPort: port, DataDir: dataDir})
-	startServer(t, dir, 0, port).stop(t)
-	if fi, err := os.Stat(dataDir); err != nil || !fi.IsDir() {
-		t.Errorf("the data folder was not created: %v", err)
+	ts := startServer(t, dir, udp, port)
+	before := ts.status(t)
+	putData(t, dir, "todo", `{"a":1}`, 0)
+	ts.stop(t)
+	copied := filepath.Join(t.TempDir(), "elsewhere")
+	if err := os.CopyFS(copied, os.DirFS(dir)); err != nil {
+		t.Fatal(err)
 	}
-	if b, err := os.ReadFile(filepath.Join(dataDir, "WSSData", "README.txt")); err != nil || string(b) != readmeText {
-		t.Errorf("README.txt in the new data folder: %q, %v", b, err)
+	again := startServer(t, copied, udp, port)
+	if st := again.status(t); st.ServerID != before.ServerID || st.MDNSName != before.MDNSName || st.DataDir != wssDir(copied) {
+		t.Errorf("the copy is %+v, want the server %s on %s", st, before.ServerID, wssDir(copied))
 	}
-}
-
-// A data folder whose parent is missing (an unmounted disk) is not created:
-// the server does not start and its log says why.
-func TestRunServerRefusesAnUnavailableDataFolder(t *testing.T) {
-	dir := t.TempDir()
-	dataDir := filepath.Join(t.TempDir(), "gone", "data")
-	udp, port := freePorts(t)
-	writeConfig(t, dir, config.Config{Name: "Desk", UDPPort: udp, HTTPPort: port, DataDir: dataDir})
-	// Already cancelled: a server that wrongly starts stops at once.
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	err := runServer(ctx, serverOptions{Dir: dir}, io.Discard)
-	if err == nil || !strings.Contains(err.Error(), dataDir) {
-		t.Fatalf("runServer = %v, want an error naming %s", err, dataDir)
-	}
-	if _, statErr := os.Stat(filepath.Dir(dataDir)); statErr == nil {
-		t.Error("the missing parent was created")
-	}
-	if log, _ := os.ReadFile(filepath.Join(dir, "server.log")); !strings.Contains(string(log), "cannot start") || !strings.Contains(string(log), dataDir) {
-		t.Errorf("server.log does not say why:\n%s", log)
+	if body, ok := again.document(t, "todo"); !ok || body != `{"a":1}` {
+		t.Errorf("the copy's document: %v %q", ok, body)
 	}
 }
 
-func TestEffectiveDataDir(t *testing.T) {
-	if got := effectiveDataDir("/srv", config.Config{}); got != "/srv" {
-		t.Errorf("empty dataDir: %q, want the server folder", got)
-	}
-	if got := effectiveDataDir("/srv", config.Config{DataDir: "/data"}); got != "/data" {
-		t.Errorf("dataDir set: %q, want /data", got)
-	}
-}
-
-// writeConfig writes config.json into the server folder dir.
+// writeConfig writes the config.json of a server in the folder dir, marked as
+// a development build's: the tests are one, and open no other.
 func writeConfig(t *testing.T, dir string, c config.Config) {
 	t.Helper()
-	if err := c.Save(filepath.Join(dir, "config.json")); err != nil {
+	c.Dev = true
+	if err := c.Save(inSettings(dir, "config.json")); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -236,7 +210,7 @@ func TestSetConfigMovesTheWebPage(t *testing.T) {
 		t.Errorf("status on the new port: httpPort %d, want %d", st.HTTPPort, next)
 	}
 	// The old one closes.
-	deadline := time.Now().Add(waitFor)
+	deadline := time.Now().Add(waitTime)
 	for {
 		c, err := net.DialTimeout("tcp4", "127.0.0.1:"+strconv.Itoa(old), time.Second)
 		if err != nil {
@@ -244,7 +218,7 @@ func TestSetConfigMovesTheWebPage(t *testing.T) {
 		}
 		c.Close()
 		if time.Now().After(deadline) {
-			t.Fatalf("port %d still accepts connections %s after the move", old, waitFor)
+			t.Fatalf("port %d still accepts connections %s after the move", old, waitTime)
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
@@ -258,7 +232,7 @@ func TestSetConfigUDPPort(t *testing.T) {
 	dir := t.TempDir()
 	udp, port := freePorts(t)
 	ts := startServer(t, dir, udp, port)
-	before, err := os.ReadFile(filepath.Join(dir, "config.json"))
+	before, err := os.ReadFile(inSettings(dir, "config.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -277,7 +251,7 @@ func TestSetConfigUDPPort(t *testing.T) {
 	if st := ts.status(t); st.UDPPort != udp || st.Name == "Kitchen" {
 		t.Errorf("after a refused change: udpPort %d, name %q; want %d and the old name", st.UDPPort, st.Name, udp)
 	}
-	if after, _ := os.ReadFile(filepath.Join(dir, "config.json")); !bytes.Equal(after, before) {
+	if after, _ := os.ReadFile(inSettings(dir, "config.json")); !bytes.Equal(after, before) {
 		t.Errorf("config.json changed after a refused change:\n%s", after)
 	}
 
@@ -321,7 +295,7 @@ func TestReloadAppsAfterAPageEditTookInAHandEdit(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, notesCh := pairSession(t, s, "notes")
-	path := filepath.Join(dir, "apps.json")
+	path := inSettings(dir, "apps.json")
 	writeFile(t, path, `{"apps":[{"id":"todo","name":"Todo"}]}`)
 	later := time.Now().Add(time.Hour)
 	if err := os.Chtimes(path, later, later); err != nil {
@@ -355,7 +329,7 @@ func TestReloadAppsClosesTheSessionsOfDroppedApps(t *testing.T) {
 	}
 
 	// apps.json edited by hand: notes is gone.
-	writeFile(t, filepath.Join(dir, "apps.json"), `{"apps":[{"id":"todo","name":"Todo"}]}`)
+	writeFile(t, inSettings(dir, "apps.json"), `{"apps":[{"id":"todo","name":"Todo"}]}`)
 	s.reloadApps()
 
 	if !notesCh.isClosed() {
@@ -372,7 +346,7 @@ func TestReloadAppsClosesTheSessionsOfDroppedApps(t *testing.T) {
 func TestReloadAppsLogsEachFailureOnce(t *testing.T) {
 	logs := &lockedBuffer{}
 	s, dir := newTestServer(t, logs)
-	path := filepath.Join(dir, "apps.json")
+	path := inSettings(dir, "apps.json")
 	count := func(s string) int { return strings.Count(logs.String(), s) }
 
 	writeFile(t, path, "{")
@@ -410,7 +384,7 @@ func TestCheckNetworkReopensOnAnAddressChange(t *testing.T) {
 	s, _ := newTestServer(t, logs)
 	udp, port := freePorts(t)
 	s.cfg.UDPPort, s.cfg.HTTPPort = udp, port
-	if err := s.start(); err != nil {
+	if err := s.start(nil); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(s.stop)
@@ -464,7 +438,7 @@ func TestCheckNetworkKeepsAddressesOnAScanError(t *testing.T) {
 		defer scanMu.Unlock()
 		scanErr = err
 	}
-	if err := s.start(); err != nil {
+	if err := s.start(nil); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(s.stop)
@@ -516,7 +490,7 @@ func TestStartWithoutAddressList(t *testing.T) {
 		}
 		return []net.IP{net.IPv4(192, 0, 2, 1)}, nil // TEST-NET-1: binding it fails, which is logged
 	}
-	if err := s.start(); err != nil {
+	if err := s.start(nil); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(s.stop)
@@ -541,7 +515,7 @@ func TestListeningFlag(t *testing.T) {
 	udp, port := freePorts(t)
 	s.cfg.UDPPort, s.cfg.HTTPPort = udp, port
 	s.lanAddrs = func() ([]net.IP, error) { return nil, nil } // loopback only
-	if err := s.start(); err != nil {
+	if err := s.start(nil); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(s.stop)
@@ -593,7 +567,7 @@ func TestResponderRetryLogsEachFailureOnce(t *testing.T) {
 		return nil, errors.New("mdns: " + reason)
 	}
 	t.Cleanup(func() { startMDNS = saved })
-	if err := s.start(); err != nil {
+	if err := s.start(nil); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(s.stop)
@@ -635,7 +609,7 @@ func TestSetConfigHTTPPortBusy(t *testing.T) {
 	}
 	defer busy.Close()
 	busyPort := busy.Addr().(*net.TCPAddr).Port
-	before, err := os.ReadFile(filepath.Join(dir, "config.json"))
+	before, err := os.ReadFile(inSettings(dir, "config.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -646,7 +620,7 @@ func TestSetConfigHTTPPortBusy(t *testing.T) {
 	if st := ts.status(t); st.Name == "Kitchen" || st.HTTPPort != port {
 		t.Errorf("status after the refusal: %+v", st)
 	}
-	if after, _ := os.ReadFile(filepath.Join(dir, "config.json")); !bytes.Equal(after, before) {
+	if after, _ := os.ReadFile(inSettings(dir, "config.json")); !bytes.Equal(after, before) {
 		t.Errorf("config.json changed:\n%s", after)
 	}
 }
@@ -702,14 +676,21 @@ type testServer struct {
 // its status answers. The server is stopped at the end of the test.
 func startServer(t *testing.T, dir string, udp, port int) *testServer {
 	t.Helper()
+	return startWith(t, serverOptions{Dir: dir, UDPPort: udp, HTTPPort: port}, port)
+}
+
+// startWith runs the program with opts and waits until its page answers on
+// port.
+func startWith(t *testing.T, opts serverOptions, port int) *testServer {
+	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	ts := &testServer{port: port, cancel: cancel, done: make(chan error, 1), logs: &lockedBuffer{}}
 	go func() {
-		ts.done <- runServer(ctx, serverOptions{Dir: dir, UDPPort: udp, HTTPPort: port}, ts.logs)
+		ts.done <- runServer(ctx, opts, ts.logs)
 	}()
 	t.Cleanup(func() { ts.stop(t) })
 
-	deadline := time.Now().Add(waitFor)
+	deadline := time.Now().Add(waitTime)
 	for {
 		select {
 		case err := <-ts.done:
@@ -720,7 +701,7 @@ func startServer(t *testing.T, dir string, udp, port int) *testServer {
 			return ts
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("GET /api/status did not answer 200 within %s\n%s", waitFor, ts.logs)
+			t.Fatalf("GET /api/status did not answer 200 within %s\n%s", waitTime, ts.logs)
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
@@ -736,15 +717,15 @@ func (ts *testServer) stop(t *testing.T) {
 			if err != nil {
 				t.Errorf("runServer returned %v", err)
 			}
-		case <-time.After(waitFor):
-			t.Fatalf("runServer did not return within %s of the cancel\n%s", waitFor, ts.logs)
+		case <-time.After(waitTime):
+			t.Fatalf("runServer did not return within %s of the cancel\n%s", waitTime, ts.logs)
 		}
 	})
 }
 
 // client sends each request on a connection of its own, so no idle
 // connection outlives a test.
-var client = &http.Client{Transport: &http.Transport{DisableKeepAlives: true}, Timeout: waitFor}
+var client = &http.Client{Transport: &http.Transport{DisableKeepAlives: true}, Timeout: waitTime}
 
 // request sends a request the page's guard accepts.
 func (ts *testServer) request(method, path, body string) (int, []byte, error) {
@@ -855,9 +836,11 @@ func freeTCPPort(t *testing.T, avoid ...int) int {
 	}
 }
 
+// readConfig reads the config.json of the server in the folder dir, without
+// the mark writeConfig makes.
 func readConfig(t *testing.T, dir string) config.Config {
 	t.Helper()
-	data, err := os.ReadFile(filepath.Join(dir, "config.json"))
+	data, err := os.ReadFile(inSettings(dir, "config.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -865,6 +848,7 @@ func readConfig(t *testing.T, dir string) config.Config {
 	if err := json.Unmarshal(data, &c); err != nil {
 		t.Fatalf("config.json %s: %v", data, err)
 	}
+	c.Dev = false
 	return c
 }
 
@@ -875,12 +859,12 @@ func writeFile(t *testing.T, path, content string) {
 	}
 }
 
-// newTestServer builds the server on a new data directory without starting
-// its network.
+// newTestServer builds the server in a new folder without starting its
+// network, and returns the folder.
 func newTestServer(t *testing.T, logw io.Writer) (*server, string) {
 	t.Helper()
 	dir := t.TempDir()
-	s, err := newServer(serverOptions{Dir: dir}, log.New(logw, "", 0))
+	s, err := newServer(wssDir(dir), serverOptions{}, log.New(logw, "", 0))
 	if err != nil {
 		t.Fatal(err)
 	}

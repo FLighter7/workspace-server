@@ -53,11 +53,26 @@ func BinaryPath() (string, error) {
 	return resolved, nil
 }
 
-// LaunchdPlist returns the LaunchAgent plist that runs "<binary> run -dir
-// <dir>" at login and starts it again after a crash. KeepAlive restarts it
+// runArgs are the arguments every registration runs the program with: -login
+// tells it that it is the computer's own server, and dir, empty when the user
+// has not chosen a folder yet, is the server folder to open.
+func runArgs(dir string) []string {
+	args := []string{"run", "-login"}
+	if dir != "" {
+		args = append(args, "-dir", dir)
+	}
+	return args
+}
+
+// LaunchdPlist returns the LaunchAgent plist that runs "<binary> run -login
+// -dir <dir>" at login and starts it again after a crash. KeepAlive restarts it
 // only after an unsuccessful exit: a stop the user asked for exits 0 and must
 // stay stopped.
 func LaunchdPlist(binary, dir string) string {
+	var args strings.Builder
+	for _, a := range append([]string{binary}, runArgs(dir)...) {
+		args.WriteString("		<string>" + xmlEscape(a) + "</string>\n")
+	}
 	return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -66,11 +81,7 @@ func LaunchdPlist(binary, dir string) string {
 	<string>` + launchdLabel + `</string>
 	<key>ProgramArguments</key>
 	<array>
-		<string>` + xmlEscape(binary) + `</string>
-		<string>run</string>
-		<string>-dir</string>
-		<string>` + xmlEscape(dir) + `</string>
-	</array>
+` + args.String() + `	</array>
 	<key>RunAtLoad</key>
 	<true/>
 	<key>KeepAlive</key>
@@ -83,16 +94,18 @@ func LaunchdPlist(binary, dir string) string {
 `
 }
 
-// SystemdUnit returns the systemd user unit that runs "<binary> run -dir
-// <dir>" and restarts it on failure. The folder is named explicitly because
-// the user manager's environment, XDG_DATA_HOME included, may differ from the
-// shell's.
+// SystemdUnit returns the systemd user unit that runs "<binary> run -login
+// -dir <dir>" and restarts it on failure.
 func SystemdUnit(binary, dir string) string {
+	words := []string{systemdExec(binary)}
+	for _, a := range runArgs(dir) {
+		words = append(words, systemdExec(a))
+	}
 	return `[Unit]
 Description=Workspace server
 
 [Service]
-ExecStart=` + systemdExec(binary) + ` run -dir ` + systemdExec(dir) + `
+ExecStart=` + strings.Join(words, " ") + `
 Restart=on-failure
 
 [Install]
@@ -126,13 +139,18 @@ func systemdExec(binary string) string {
 }
 
 // SchtasksTaskXML returns the Task Scheduler 1.2 definition of the logon task
-// that runs "<binary> run -background -dir <dir>" for user (DOMAIN\name). It is built for
-// "schtasks /Create /XML", which a "/SC ONLOGON /TR" command line cannot
+// that runs "<binary> run -login -dir <dir> -background" for user
+// (DOMAIN\name). It is built for "schtasks /Create /XML", which a "/SC
+// ONLOGON /TR" command line cannot
 // replace: that form triggers on any user's logon, which a standard user may
 // not create, and takes defaults that stop the server on battery and after 72
 // hours. The document declares UTF-16 and must be written with
 // utf16LEWithBOM. Every value is XML-escaped.
 func SchtasksTaskXML(binary, dir, user string) string {
+	var args []string
+	for _, a := range append(runArgs(dir), "-background") {
+		args = append(args, windowsArg(a))
+	}
 	return `<?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
   <Triggers>
@@ -159,7 +177,7 @@ func SchtasksTaskXML(binary, dir, user string) string {
   <Actions Context="Author">
     <Exec>
       <Command>` + xmlEscape(binary) + `</Command>
-      <Arguments>` + xmlEscape("run -background -dir "+windowsArg(dir)) + `</Arguments>
+      <Arguments>` + xmlEscape(strings.Join(args, " ")) + `</Arguments>
     </Exec>
   </Actions>
 </Task>
@@ -182,7 +200,7 @@ func windowsArg(s string) string {
 		case '\\':
 			slashes++
 		case '"':
-			b.WriteString(strings.Repeat(`\`, 2*slashes+1))
+			b.WriteString(strings.Repeat(`\`, slashes+1))
 			slashes = 0
 		default:
 			slashes = 0

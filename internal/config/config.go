@@ -1,6 +1,6 @@
 // Package config holds the settings the user may change: the server's display
-// name, its two ports and the data folder, stored in config.json in the
-// server folder.
+// name and its two ports, stored in config.json in the server folder's
+// settings.
 package config
 
 import (
@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 	"unicode/utf8"
 
@@ -28,16 +27,16 @@ type Config struct {
 	Name     string `json:"name"`
 	UDPPort  int    `json:"udpPort"`
 	HTTPPort int    `json:"httpPort"`
-	// DataDir is the absolute path of the folder that holds the apps' data
-	// (its apps/ folder). Empty means the server folder itself.
-	DataDir string `json:"dataDir,omitempty"`
+	// Dev marks a server that a development build made, the only kind one
+	// opens: it never touches the user's own.
+	Dev bool `json:"dev,omitempty"`
 }
 
 // Load reads the config at path. When the file does not exist it is created
 // with defaultName and the default ports. The name is stored trimmed. An
 // invalid file is left untouched and reported with its path.
 func Load(path, defaultName string) (*Config, error) {
-	data, err := os.ReadFile(path)
+	c, err := Read(path)
 	if errors.Is(err, os.ErrNotExist) {
 		c := &Config{Name: defaultName, UDPPort: DefaultUDPPort, HTTPPort: DefaultHTTPPort}
 		if err := c.Save(path); err != nil {
@@ -46,6 +45,13 @@ func Load(path, defaultName string) (*Config, error) {
 		c.Name = strings.TrimSpace(c.Name)
 		return c, nil
 	}
+	return c, err
+}
+
+// Read is Load that creates nothing: the error of a missing file matches
+// os.ErrNotExist.
+func Read(path string) (*Config, error) {
+	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("read %s: %w", path, err)
 	}
@@ -77,8 +83,7 @@ func (c *Config) Save(path string) error {
 }
 
 // Validate checks that the name is 1-64 characters after trimming, that both
-// ports are in 1-65535, that the two ports differ, and that a data folder,
-// if set, is an absolute path. It does not modify c.
+// ports are in 1-65535, and that the two ports differ. It does not modify c.
 func (c *Config) Validate() error {
 	n := utf8.RuneCountInString(strings.TrimSpace(c.Name))
 	if n < 1 || n > maxNameRunes {
@@ -92,9 +97,6 @@ func (c *Config) Validate() error {
 	}
 	if c.UDPPort == c.HTTPPort {
 		return fmt.Errorf("udpPort and httpPort must differ, both are %d", c.UDPPort)
-	}
-	if c.DataDir != "" && !filepath.IsAbs(c.DataDir) {
-		return fmt.Errorf("dataDir %q must be an absolute path", c.DataDir)
 	}
 	return nil
 }

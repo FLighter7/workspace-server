@@ -11,6 +11,15 @@ import (
 // Install is not available on this operating system.
 func Install(binary, dir string, httpPort int) error { return errUnsupported() }
 
+// Read finds nothing: Install never registers anything here.
+func Read() (*Entry, error) { return nil, nil }
+
+// SetDir does nothing: there is no registration to change.
+func SetDir(dir string) error { return nil }
+
+// LoginDir is dir: nothing starts the server at login here.
+func LoginDir(dir string) string { return dir }
+
 // Unregister does nothing: Install never registers anything here.
 func Unregister() error { return nil }
 

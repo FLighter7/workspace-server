@@ -13,7 +13,6 @@ import (
 
 	"github.com/FLighter7/workspace-server/internal/apps"
 	"github.com/FLighter7/workspace-server/internal/devices"
-	"github.com/FLighter7/workspace-server/internal/folderpick"
 	"github.com/FLighter7/workspace-server/internal/fsutil"
 	"github.com/FLighter7/workspace-server/internal/hub"
 	"github.com/FLighter7/workspace-server/internal/pairing"
@@ -30,7 +29,7 @@ func (s *server) Status() web.Status {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var dataFree *int64
-	if free, err := fsutil.FreeSpace(s.dataWSS); err == nil {
+	if free, err := fsutil.FreeSpace(s.wss); err == nil {
 		dataFree = &free
 	}
 	return web.Status{
@@ -43,10 +42,9 @@ func (s *server) Status() web.Status {
 		UDPPort:      s.cfg.UDPPort,
 		HTTPPort:     s.cfg.HTTPPort,
 		Program:      program,
-		ServerDir:    s.serverDir,
-		DataDir:      s.dataWSS,
+		DataDir:      s.wss,
 		DataFree:     dataFree,
-		MainServer:   isMainServer(s.serverDir),
+		MainServer:   s.main,
 		LastError:    s.lastErr,
 		Role:         s.link.Role(),
 		Term:         s.link.Term(),
@@ -92,6 +90,7 @@ func (s *server) SetConfig(name *string, udpPort, httpPort *int) error {
 
 	var ln net.Listener
 	if eff.HTTPPort != old.HTTPPort {
+		s.freePort()
 		var err error
 		if ln, err = listenHTTP(eff.HTTPPort); err != nil {
 			return err
@@ -142,7 +141,7 @@ func (s *server) SetConfig(name *string, udpPort, httpPort *int) error {
 		if prev != nil {
 			// In the background: Shutdown waits for the requests in flight,
 			// and the one asking for this move is among them.
-			s.httpWG.Go(func() { s.stopHTTP(prev) })
+			s.httpWG.Go(func() { stopPage(prev) })
 		}
 		s.logf("the web page moved to http://localhost:%d/", eff.HTTPPort)
 	}
@@ -188,10 +187,9 @@ func (s *server) Apps() []web.AppInfo {
 	return out
 }
 
-// appFolder is the folder of app id's files, under the apps root of the
-// data folder in effect.
+// appFolder is the folder of app id's files.
 func (s *server) appFolder(id string) string {
-	return filepath.Join(s.dataWSS, storeDir, id)
+	return filepath.Join(s.wss, storeDir, id)
 }
 
 // divergences names the other server of each divergence of app that waits
@@ -257,40 +255,19 @@ func (s *server) OpenFolder(id string) error {
 		return fmt.Errorf("%w: %q", apps.ErrNotFound, id)
 	}
 	dir := ""
-	for _, d := range []string{s.appFolder(id), filepath.Join(s.dataWSS, storeDir), s.dataWSS} {
+	for _, d := range []string{s.appFolder(id), filepath.Join(s.wss, storeDir), s.wss} {
 		if fi, err := os.Stat(d); err == nil && fi.IsDir() {
 			dir = d
 			break
 		}
 	}
 	if dir == "" {
-		return fmt.Errorf("the data folder %s is missing", s.dataWSS)
+		return fmt.Errorf("the server folder %s is missing", s.wss)
 	}
 	if _, ok := s.apps.Get(id); !ok {
 		return fmt.Errorf("%w: %q", apps.ErrNotFound, id)
 	}
 	return s.openFolder(dir)
-}
-
-// PickFolder shows the system's window to choose a folder in, one at a
-// time: a second window would only open over the first, whose answer the
-// page that asked for it still waits for. A start that is not an absolute
-// path opens the data folder.
-func (s *server) PickFolder(ctx context.Context, title, start string) (string, error) {
-	if !s.picking.CompareAndSwap(false, true) {
-		return "", web.ErrPickerOpen
-	}
-	defer s.picking.Store(false)
-	if !filepath.IsAbs(start) {
-		s.mu.Lock()
-		start = s.dataWSS
-		s.mu.Unlock()
-	}
-	path, err := s.pickFolder(ctx, title, start)
-	if errors.Is(err, folderpick.ErrUnsupported) {
-		return "", web.ErrNoPicker
-	}
-	return path, err
 }
 
 func (s *server) AddApp(a apps.App) error {
@@ -582,88 +559,16 @@ func (s *server) Refusals() []pairing.Refusal {
 	return s.refusals.Recent()
 }
 
-// The server controls. Each records what was asked and ends the run; the
-// first request wins, and a later one while the server stops is ignored.
-
-func (s *server) Stop(removeAutostart bool) {
-	s.request(action{kind: actStop, removeAutostart: removeAutostart})
-}
-
 func (s *server) Reset() { s.request(action{kind: actReset}) }
 
 func (s *server) DeleteServer() { s.request(action{kind: actDeleteServer}) }
 
-// Restart applies the data-folder change SetDataDir recorded.
-func (s *server) Restart() {
-	s.mu.Lock()
-	move := s.pendingMove
-	s.mu.Unlock()
-	if move != nil {
-		s.request(*move)
-	}
-}
-
-func (s *server) request(a action) {
-	s.mu.Lock()
-	first := s.pending == nil
-	if first {
-		s.pending = &a
-	}
-	s.mu.Unlock()
-	if first && s.cancel != nil {
-		s.cancel()
-	}
-}
-
-func (s *server) CheckDataDir(path string) (web.DataDirCheck, error) {
-	c, err := checkDataDir(s.dataDir, path)
-	if err != nil {
-		return web.DataDirCheck{}, err
-	}
-	return web.DataDirCheck{
-		Path: c.Path, Verdict: string(c.Verdict), Message: c.Message,
-		Current: webAppData(c.Current), Target: webAppData(c.Target),
-	}, nil
-}
-
-func webAppData(list []appData) []web.AppData {
-	out := make([]web.AppData, 0, len(list))
-	for _, a := range list {
-		out = append(out, web.AppData{ID: a.ID, Size: a.Size})
-	}
-	return out
-}
-
-// SetDataDir checks path again, since the folders may have changed since the
-// page asked, refuses a verdict other than the one the page showed, and
-// records the move for Restart. The current folder needs no restart. Only
-// one change is recorded: a second one, or one while the server stops, is
-// refused.
-func (s *server) SetDataDir(path, verdict string) (bool, error) {
-	c, err := checkDataDir(s.dataDir, path)
-	if err != nil {
-		return false, err
-	}
-	switch c.Verdict {
-	case verdictSame:
-		return false, nil
-	case verdictConflict:
-		return false, fmt.Errorf("%w: %s", web.ErrDataConflict, c.Path)
-	case verdictUnavailable:
-		return false, fmt.Errorf("%w: %s", web.ErrDataInvalid, c.Message)
-	}
-	if string(c.Verdict) != verdict {
-		return false, fmt.Errorf("%w: it was %q when checked, it is %q now", web.ErrDataChanged, verdict, c.Verdict)
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	switch {
-	case s.pendingMove != nil:
-		return false, fmt.Errorf("%w: a change to %s is under way", web.ErrBusy, s.pendingMove.dataDir)
-	case s.pending != nil:
-		return false, fmt.Errorf("%w: the server is stopping", web.ErrBusy)
-	}
-	s.pendingMove = &action{kind: actMoveData, dataDir: c.Path, verdict: c.Verdict}
-	s.logf("the data folder is to change to %s (%s)", c.Path, c.Verdict)
-	return true, nil
+// SetDataDir records a change of the folder; a new server takes this one's
+// ports, so that the page stays where it is.
+func (s *server) SetDataDir(path, verdict, how string) (web.DataDirChange, error) {
+	s.ctl.Lock()
+	cfg := newConfig()
+	cfg.UDPPort, cfg.HTTPPort = s.fileCfg.UDPPort, s.fileCfg.HTTPPort
+	s.ctl.Unlock()
+	return s.setFolder(path, verdict, how, s.httpPort(), cfg)
 }

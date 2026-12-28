@@ -28,11 +28,12 @@ const (
 	codeNotFound        = "notFound"
 	codeForbidden       = "forbidden"
 	codeInternal        = "internal"
-	codeDataExists      = "dataExists"
 	codeChanged         = "changed"
 	codeBusy            = "busy"
 	codePickerOpen      = "pickerOpen"
 	codeUnsupported     = "unsupported"
+	// codeNoFolder: no server folder is open, so there is no server to ask.
+	codeNoFolder = "noFolder"
 	// codeUpstream: the upstream server refused the link or could not be
 	// reached; the answer's reason says why.
 	codeUpstream = "upstream"
@@ -72,6 +73,11 @@ const (
 	displayRunes = 64       // refused app ids and device names are cut to this
 	titleRunes   = 200      // the folder window's title is cut to this
 )
+
+// folderAPI is the part of the API that works without an open folder.
+type folderAPI struct {
+	b FolderBackend
+}
 
 type api struct {
 	b Backend
@@ -131,7 +137,7 @@ func notFound(w http.ResponseWriter, what string) {
 	writeError(w, http.StatusNotFound, codeNotFound, what+" not found")
 }
 
-func (a *api) status(w http.ResponseWriter, r *http.Request) {
+func (a *folderAPI) status(w http.ResponseWriter, r *http.Request) {
 	st := a.b.Status()
 	if st.Addresses == nil {
 		st.Addresses = []string{}
@@ -140,34 +146,15 @@ func (a *api) status(w http.ResponseWriter, r *http.Request) {
 }
 
 // configRequest holds the fields to change; an absent field is unchanged.
-// The data folder changes on its own, since it restarts the server, and with
-// the verdict the page saw when it checked the folder.
 type configRequest struct {
 	Name     *string `json:"name"`
 	UDPPort  *int    `json:"udpPort"`
 	HTTPPort *int    `json:"httpPort"`
-	DataDir  *string `json:"dataDir"`
-	Verdict  *string `json:"verdict"`
 }
 
 func (a *api) setConfig(w http.ResponseWriter, r *http.Request) {
 	var req configRequest
 	if !readJSON(w, r, &req) {
-		return
-	}
-	if req.DataDir != nil {
-		switch {
-		case req.Name != nil || req.UDPPort != nil || req.HTTPPort != nil:
-			writeError(w, http.StatusBadRequest, codeInvalid, "change the data folder on its own")
-		case req.Verdict == nil:
-			writeError(w, http.StatusBadRequest, codeInvalid, "verdict is missing: send the one GET /api/data-dir gave")
-		default:
-			a.setDataDir(w, *req.DataDir, *req.Verdict)
-		}
-		return
-	}
-	if req.Verdict != nil {
-		writeError(w, http.StatusBadRequest, codeInvalid, "verdict goes with dataDir only")
 		return
 	}
 	if err := a.b.SetConfig(req.Name, req.UDPPort, req.HTTPPort); err != nil {
@@ -177,11 +164,27 @@ func (a *api) setConfig(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func (a *api) setDataDir(w http.ResponseWriter, path, verdict string) {
-	restart, err := a.b.SetDataDir(path, verdict)
+// dataDirRequest is the body of PUT /api/data-dir: the folder, what the page
+// saw in it (GET /api/data-dir's verdict), and what to do with it.
+type dataDirRequest struct {
+	Path    string `json:"path"`
+	Verdict string `json:"verdict"`
+	Action  string `json:"action"`
+}
+
+func (a *folderAPI) setDataDir(w http.ResponseWriter, r *http.Request) {
+	var req dataDirRequest
+	if !readJSON(w, r, &req) {
+		return
+	}
+	for name, value := range map[string]string{"path": req.Path, "verdict": req.Verdict, "action": req.Action} {
+		if value == "" {
+			writeError(w, http.StatusBadRequest, codeInvalid, name+" is missing")
+			return
+		}
+	}
+	change, err := a.b.SetDataDir(req.Path, req.Verdict, req.Action)
 	switch {
-	case errors.Is(err, ErrDataConflict):
-		writeError(w, http.StatusConflict, codeDataExists, err.Error())
 	case errors.Is(err, ErrDataChanged):
 		writeError(w, http.StatusConflict, codeChanged, err.Error())
 	case errors.Is(err, ErrBusy):
@@ -190,10 +193,10 @@ func (a *api) setDataDir(w http.ResponseWriter, path, verdict string) {
 		writeError(w, http.StatusBadRequest, codeInvalid, err.Error())
 	case err != nil:
 		writeError(w, http.StatusInternalServerError, codeInternal, err.Error())
-	case !restart:
-		w.WriteHeader(http.StatusNoContent)
+	case !change.Restarting:
+		writeJSON(w, http.StatusOK, change)
 	default:
-		answerThen(w, map[string]bool{"restarting": true}, a.b.Restart)
+		answerThen(w, change, a.b.Restart)
 	}
 }
 
@@ -212,7 +215,7 @@ type stopRequest struct {
 	RemoveAutostart bool `json:"removeAutostart"`
 }
 
-func (a *api) stopServer(w http.ResponseWriter, r *http.Request) {
+func (a *folderAPI) stopServer(w http.ResponseWriter, r *http.Request) {
 	var req stopRequest
 	if !readJSON(w, r, &req) {
 		return
@@ -240,7 +243,7 @@ type pickRequest struct {
 // answers once it is closed: the folder chosen, or null without a choice.
 // The request waits as long as the window is open; the page giving up on
 // it closes the window.
-func (a *api) pickFolder(w http.ResponseWriter, r *http.Request) {
+func (a *folderAPI) pickFolder(w http.ResponseWriter, r *http.Request) {
 	var req pickRequest
 	if !readJSON(w, r, &req) {
 		return
@@ -274,7 +277,7 @@ func cut(s string, n int) string {
 	return string([]rune(s)[:n])
 }
 
-func (a *api) checkDataDir(w http.ResponseWriter, r *http.Request) {
+func (a *folderAPI) checkDataDir(w http.ResponseWriter, r *http.Request) {
 	// A GET passes the guard without the marker header, and another site
 	// can send one with an <img> and no Origin. This one writes a probe file
 	// and tells which paths exist, so it needs the header too.

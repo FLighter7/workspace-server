@@ -3,147 +3,93 @@ package main
 import (
 	"context"
 	"errors"
-	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 
 	"github.com/FLighter7/workspace-server/internal/config"
 )
 
-// installedServer makes def the default server folder, with its data in data
-// when data is not empty, and makes this a build of version v. Both are
-// restored after the test.
-func installedServer(t *testing.T, def, data, v string) {
+// installedServer makes a server in dir as a release build makes it, without
+// the development mark.
+func installedServer(t *testing.T, dir string) {
 	t.Helper()
-	if err := os.MkdirAll(def, 0o700); err != nil {
+	putServer(t, dir, "AbCd", "Desk")
+	c := config.Config{Name: "Desk", UDPPort: 1, HTTPPort: 2}
+	if err := c.Save(inSettings(dir, "config.json")); err != nil {
 		t.Fatal(err)
 	}
-	if data != "" {
-		if err := os.MkdirAll(data, 0o700); err != nil {
-			t.Fatal(err)
-		}
-		writeConfig(t, def, config.Config{Name: "x", UDPPort: 1, HTTPPort: 2, DataDir: data})
-	}
-	savedDir, savedVersion := defaultServerDir, version
-	defaultServerDir = func() (string, error) { return def, nil }
-	version = v
-	t.Cleanup(func() { defaultServerDir, version = savedDir, savedVersion })
 }
 
-func TestCheckDevDirs(t *testing.T) {
+func TestCheckDev(t *testing.T) {
 	root := t.TempDir()
-	def := filepath.Join(root, "installed")
-	data := filepath.Join(root, "data")
-	installedServer(t, def, data, devVersion)
-	other := filepath.Join(root, "tmp", "dev")
-
-	refused := []string{def, filepath.Join(def, "WSSData"), data, filepath.Join(data, "WSSData", "apps", "todo")}
-	if runtime.GOOS == "windows" {
-		refused = append(refused, strings.ToUpper(def), strings.ToUpper(data))
-	}
-	for _, dir := range refused {
-		var e devBuildError
-		if err := checkDevDirs(devVersion, def, other, dir); !errors.As(err, &e) || e.dir != dir {
-			t.Errorf("checkDevDirs(dev, %s) = %v, want a refusal naming it", dir, err)
+	at := func(name string) string { return filepath.Join(root, name) }
+	installedServer(t, at("installed"))
+	putServer(t, at("made by a development build"), "AbCd", "Dev")
+	putData(t, at("a server's data"), "todo", `{"a":1}`, 0)
+	writeFileAll(t, inSettings(at("no config.json"), "identity.json"), `{"serverId":"AbCd"}`)
+	writeFileAll(t, filepath.Join(at("a folder of the user's"), "photo.jpg"), "x")
+	for name, refused := range map[string]bool{
+		"installed":                   true,
+		"made by a development build": false,
+		"a server's data":             true,
+		"no config.json":              true,
+		"a folder of the user's":      false,
+		"missing":                     false,
+	} {
+		wss := wssDir(at(name))
+		err := checkDev(devVersion, wss)
+		if e := (devBuildError{}); errors.As(err, &e) != refused || refused && e.dir != wss {
+			t.Errorf("checkDev(dev, %s) = %v, want a refusal: %v", name, err, refused)
 		}
-		if err := checkDevDirs("1.0.0", def, dir); err != nil {
-			t.Errorf("a release build refuses %s: %v", dir, err)
+		if err := checkDev("1.0.0", wss); err != nil {
+			t.Errorf("a release build refuses %s: %v", name, err)
 		}
 	}
-	for _, dir := range []string{other, root, filepath.Join(root, "installed-2"), ""} {
-		if err := checkDevDirs(devVersion, def, dir); err != nil {
-			t.Errorf("checkDevDirs(dev, %q) = %v, want nil", dir, err)
-		}
-	}
-	if err := checkDevDirs(devVersion, "", def); err != nil {
-		t.Errorf("no default folder: %v, want nil", err)
+	// Whose a server is cannot be told from a config.json that does not
+	// read.
+	writeFileAll(t, inSettings(at("broken"), "config.json"), "{")
+	if err := checkDev(devVersion, wssDir(at("broken"))); err == nil {
+		t.Error("a broken config.json passes")
 	}
 }
 
-// A development build refuses the default server folder before anything is
-// created, locked or logged in it.
-func TestDevBuildDoesNotRunOnTheDefaultFolder(t *testing.T) {
-	def := filepath.Join(t.TempDir(), "installed")
-	installedServer(t, def, "", devVersion)
-	err := runServer(context.Background(), serverOptions{Dir: def}, nil)
-	var e devBuildError
-	if !errors.As(err, &e) {
-		t.Fatalf("runServer = %v, want a development build's refusal", err)
-	}
-	entries, _ := os.ReadDir(def)
-	if len(entries) != 0 {
-		t.Errorf("the default folder holds %v after the refusal", entries)
-	}
-}
-
-// Nor a side folder whose config names the installed server's data folder.
-func TestDevBuildDoesNotRunOnTheInstalledData(t *testing.T) {
-	root := t.TempDir()
-	data := filepath.Join(root, "data")
-	installedServer(t, filepath.Join(root, "installed"), data, devVersion)
-	side := filepath.Join(root, "side")
-	if err := os.MkdirAll(side, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	writeConfig(t, side, config.Config{Name: "x", UDPPort: 1, HTTPPort: 2, DataDir: data})
-	err := runServer(context.Background(), serverOptions{Dir: side}, nil)
-	if e := (devBuildError{}); !errors.As(err, &e) || e.dir != data {
-		t.Fatalf("runServer = %v, want a refusal naming %s", err, data)
-	}
-	if _, err := os.Stat(filepath.Join(side, lockFile)); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("the side folder was locked: %v", err)
-	}
-}
-
-// The page of a development build cannot move its data onto the installed
-// server's.
-func TestDevBuildDoesNotMoveOntoTheInstalledData(t *testing.T) {
-	root := t.TempDir()
-	def, data := filepath.Join(root, "installed"), filepath.Join(root, "data")
-	installedServer(t, def, data, devVersion)
-	putData(t, data, "todo", `{"a":1}`, 0)
-	cur := filepath.Join(root, "dev")
-	if err := os.MkdirAll(cur, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	for _, target := range []string{data, def} {
-		c, err := checkDataDir(cur, target)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if c.Verdict != verdictUnavailable || !strings.Contains(c.Message, "development build") {
-			t.Errorf("checkDataDir(%s) = %s %q, want a development build's refusal", target, c.Verdict, c.Message)
+// A development build refuses the installed server's folder before anything
+// is created, locked or logged in it, whichever way it is named.
+func TestDevBuildDoesNotRunOnTheInstalledServer(t *testing.T) {
+	dir := t.TempDir()
+	installedServer(t, dir)
+	before := tree(t, dir)
+	for _, name := range []string{dir, wssDir(dir)} {
+		err := runServer(context.Background(), serverOptions{Dir: name}, nil)
+		if e := (devBuildError{}); !errors.As(err, &e) {
+			t.Fatalf("runServer(%s) = %v, want a development build's refusal", name, err)
 		}
 	}
-	version = "1.0.0"
-	if c, _ := checkDataDir(cur, data); c.Verdict != verdictAdopt {
-		t.Errorf("a release build: verdict %s, want %s", c.Verdict, verdictAdopt)
+	if !sameTree(before, tree(t, dir)) {
+		t.Errorf("the folder changed: %v", tree(t, dir))
 	}
 }
 
-// The installed server's data folder may be a WSSData folder chosen
-// itself: the folder holding it, as a data folder, would share it.
-func TestCheckDevDirsSeesAWSSDataFolderChosenItself(t *testing.T) {
-	root := t.TempDir()
-	def, data := filepath.Join(root, "installed"), filepath.Join(root, "shared", "WSSData")
-	installedServer(t, def, data, devVersion)
-	writeFile(t, filepath.Join(data, "README.txt"), readmeText)
-	parent := filepath.Dir(data)
-	var e devBuildError
-	if err := checkDevDirs(devVersion, def, parent); !errors.As(err, &e) || e.dir != parent {
-		t.Errorf("checkDevDirs(dev, %s) = %v, want a refusal naming it", parent, err)
+// Nor does its page offer to open it.
+func TestDevBuildDoesNotOfferTheInstalledServer(t *testing.T) {
+	dir := t.TempDir()
+	installedServer(t, dir)
+	c, err := checkFolder("", dir)
+	if err != nil || c.Verdict != verdictUnavailable || !strings.Contains(c.Message, "development build") {
+		t.Errorf("checkFolder = %s %q (%v), want a development build's refusal", c.Verdict, c.Message, err)
 	}
-	if c, _ := checkDataDir(filepath.Join(root, "dev"), parent); c.Verdict != verdictUnavailable {
-		t.Errorf("checkDataDir(%s) = %s, want unavailable", parent, c.Verdict)
+	asRelease(t)
+	if c, _ := checkFolder("", dir); c.Verdict != verdictServer {
+		t.Errorf("a release build: verdict %s, want %s", c.Verdict, verdictServer)
 	}
 }
 
 func TestDevBuildDoesNotStart(t *testing.T) {
 	f := newFakeDeps(t)
 	f.version = devVersion
-	f.running, f.registered = true, true
+	f.up()
+	f.login()
 	if code := f.run("start"); code != 1 {
 		t.Fatalf("exit code %d, want 1", code)
 	}
@@ -158,40 +104,38 @@ func TestDevBuildDoesNotStart(t *testing.T) {
 func TestDevBuildDoesNotDeleteTheInstalledServer(t *testing.T) {
 	f := newFakeDeps(t)
 	f.version = devVersion
-	data := filepath.Join(t.TempDir(), "data")
-	ourFolder(t, f, data)
-	if code := f.run("delete", "--yes"); code != 1 {
-		t.Fatalf("exit code %d, want 1", code)
-	}
-	if got := f.got(); len(got) != 0 {
-		t.Errorf("calls %v, want none", got)
-	}
-	// Nor through a side folder that names its data.
-	side := filepath.Join(t.TempDir(), "side")
-	if err := os.MkdirAll(side, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	writeConfig(t, side, config.Config{Name: "x", UDPPort: 1, HTTPPort: 2, DataDir: data})
-	if code := f.run("delete", "--yes", "-dir", side); code != 1 {
-		t.Fatalf("side folder: exit code %d, want 1", code)
-	}
-	if got := f.got(); len(got) != 0 {
-		t.Errorf("calls %v, want none", got)
+	installedServer(t, filepath.Dir(f.wss))
+	for name, args := range map[string][]string{
+		"without -dir":        {"delete", "--yes"},
+		"by its folder":       {"delete", "--yes", "-dir", filepath.Dir(f.wss)},
+		"by its folder, up":   {"delete", "--yes", "-dir", filepath.Dir(f.wss)},
+		"a folder it is told": {"delete", "--yes", "-dir", f.wss},
+	} {
+		f.servers, f.entry = nil, nil
+		if strings.Contains(name, "up") {
+			f.up()
+		} else {
+			f.login()
+		}
+		if code := f.run(args...); code != 1 {
+			t.Errorf("%s: exit code %d, want 1", name, code)
+		}
+		if got := f.got(); len(got) != 0 {
+			t.Errorf("%s: calls %v, want none", name, got)
+		}
 	}
 }
 
 func TestDevBuildDeletesASideServerAndStops(t *testing.T) {
 	f := newFakeDeps(t)
 	f.version = devVersion
-	side := filepath.Join(t.TempDir(), "side")
-	if err := os.MkdirAll(side, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	writeFile(t, filepath.Join(side, "identity.json"), "{}")
+	side := t.TempDir()
+	putServer(t, side, "AbCd", "Dev")
 	if code := f.run("delete", "--yes", "-dir", side); code != 0 {
 		t.Fatalf("delete: exit code %d, stderr %q", code, f.errOut.String())
 	}
-	f.running, f.registered = true, true
+	f.up()
+	f.login()
 	if code := f.run("stop"); code != 0 {
 		t.Fatalf("stop: exit code %d, stderr %q", code, f.errOut.String())
 	}

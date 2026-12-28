@@ -4,8 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"log"
 	"net"
 	"net/http"
 	"os"
@@ -17,27 +15,29 @@ import (
 	"testing"
 	"time"
 
+	"github.com/FLighter7/workspace-server/internal/autostart"
 	"github.com/FLighter7/workspace-server/internal/config"
 	"github.com/FLighter7/workspace-server/internal/web"
 )
 
-// exitRecorder replaces the removals a stopping server makes, records their
-// order, and passes the data and folder removals on to the real functions.
+// exitRecorder replaces the removals a stopping server makes and the login
+// entry, records their order, and passes the folder's removal on to the real
+// function.
 type exitRecorder struct {
 	mu    sync.Mutex
 	calls []string
 	fail  map[string]error
-	// at each call, whether the server folder still existed
-	dirExisted map[string]bool
-	dir        string
+	entry *autostart.Entry // the login entry; nil for none
+	// at each call, whether the server still existed in dir
+	existed map[string]bool
+	dir     string
 }
 
 func (r *exitRecorder) note(name string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.calls = append(r.calls, name)
-	_, err := os.Stat(r.dir)
-	r.dirExisted[name] = err == nil
+	r.existed[name] = hasServer(wssDir(r.dir))
 	return r.fail[name]
 }
 
@@ -47,30 +47,37 @@ func (r *exitRecorder) got() []string {
 	return slices.Clone(r.calls)
 }
 
-// recordExits installs an exitRecorder for the server folder dir; main says
-// whether dir counts as the default server folder.
+// TestMain keeps every test off this computer's own server: its login entry,
+// its program file and its place in the list of installed programs. A test
+// that reaches for them without recordExits fails.
+func TestMain(m *testing.M) {
+	refuse := func(what string) error { panic("a test reached for the computer's own server: " + what) }
+	unregisterEntry = func() error { return refuse("unregisterEntry") }
+	removeProgram = func(string) error { return refuse("removeProgram") }
+	unregisterAutostart = func() error { return refuse("unregisterAutostart") }
+	setAutostartDir = func(string) error { return refuse("setAutostartDir") }
+	readAutostart = func() (*autostart.Entry, error) { return nil, nil }
+	resetSignals = func() {}
+	os.Exit(m.Run())
+}
+
+// recordExits installs an exitRecorder for the server in the folder dir. main
+// makes this a release build, as the computer's own server is; whether a run
+// is that server is up to its options.
 func recordExits(t *testing.T, dir string, main bool) *exitRecorder {
 	t.Helper()
-	r := &exitRecorder{dir: dir, fail: map[string]error{}, dirExisted: map[string]bool{}}
-	saved := []any{removeDataFn, removeServerDirFn, unregisterEntry, removeProgram, unregisterAutostart, binaryPath, defaultServerDir, resetSignals}
+	r := &exitRecorder{dir: dir, fail: map[string]error{}, existed: map[string]bool{}}
+	saved := []any{removeServerFn, unregisterEntry, removeProgram, unregisterAutostart, setAutostartDir, readAutostart, binaryPath, resetSignals}
 	savedVersion := version
 	if main {
-		// The installed server is a release build: a development one refuses
-		// the default server folder.
 		version = "1.0.0-test"
 	}
 	resetSignals = func() { r.note("signals") }
-	removeDataFn = func(d string) error {
-		if err := r.note("data"); err != nil {
+	removeServerFn = func(wss string) error {
+		if err := r.note("server"); err != nil {
 			return err
 		}
-		return removeData(d)
-	}
-	removeServerDirFn = func(d string) error {
-		if err := r.note("serverDir"); err != nil {
-			return err
-		}
-		return removeServerDir(d)
+		return removeServer(wss)
 	}
 	unregisterEntry = func() error { return r.note("entry") }
 	removeProgram = func(path string) error {
@@ -80,25 +87,40 @@ func recordExits(t *testing.T, dir string, main bool) *exitRecorder {
 		return r.note("program")
 	}
 	unregisterAutostart = func() error { return r.note("autostart") }
-	binaryPath = func() (string, error) { return "/opt/ws/workspace-server", nil }
-	defaultServerDir = func() (string, error) {
-		if main {
-			return dir, nil
+	setAutostartDir = func(dir string) error {
+		if err := r.note("login " + dir); err != nil {
+			return err
 		}
-		return "/somewhere/else", nil
+		if r.entry != nil {
+			r.entry.Dir = dir
+		}
+		return nil
 	}
+	readAutostart = func() (*autostart.Entry, error) { return r.entry, nil }
+	binaryPath = func() (string, error) { return "/opt/ws/workspace-server", nil }
 	t.Cleanup(func() {
-		removeDataFn = saved[0].(func(string) error)
-		removeServerDirFn = saved[1].(func(string) error)
-		unregisterEntry = saved[2].(func() error)
-		removeProgram = saved[3].(func(string) error)
-		unregisterAutostart = saved[4].(func() error)
-		binaryPath = saved[5].(func() (string, error))
-		defaultServerDir = saved[6].(func() (string, error))
+		removeServerFn = saved[0].(func(string) error)
+		unregisterEntry = saved[1].(func() error)
+		removeProgram = saved[2].(func(string) error)
+		unregisterAutostart = saved[3].(func() error)
+		setAutostartDir = saved[4].(func(string) error)
+		readAutostart = saved[5].(func() (*autostart.Entry, error))
+		binaryPath = saved[6].(func() (string, error))
 		resetSignals = saved[7].(func())
 		version = savedVersion
 	})
 	return r
+}
+
+// startMain runs the computer's own server on dir, as autostart does: a
+// release build with -login. The folder gets a server first, since -login
+// makes none.
+func startMain(t *testing.T, dir string, udp, port int) *testServer {
+	t.Helper()
+	if !hasServer(wssDir(dir)) {
+		writeConfig(t, dir, config.Config{Name: "Desk", UDPPort: config.DefaultUDPPort, HTTPPort: config.DefaultHTTPPort})
+	}
+	return startWith(t, serverOptions{Dir: dir, UDPPort: udp, HTTPPort: port, Login: true}, port)
 }
 
 // exited waits for runServer to return by itself and returns its error.
@@ -108,7 +130,7 @@ func (ts *testServer) exited(t *testing.T) error {
 	ts.stopOnce.Do(func() {
 		select {
 		case err = <-ts.done:
-		case <-time.After(2 * waitFor):
+		case <-time.After(2 * waitTime):
 			t.Fatalf("runServer did not return\n%s", ts.logs)
 		}
 	})
@@ -118,7 +140,7 @@ func (ts *testServer) exited(t *testing.T) error {
 // waitStatus polls the status until ok accepts it, across a restart.
 func (ts *testServer) waitStatus(t *testing.T, ok func(web.Status) bool) web.Status {
 	t.Helper()
-	deadline := time.Now().Add(2 * waitFor)
+	deadline := time.Now().Add(2 * waitTime)
 	for time.Now().Before(deadline) {
 		if code, data, err := ts.request(http.MethodGet, "/api/status", ""); err == nil && code == http.StatusOK {
 			var st web.Status
@@ -136,7 +158,7 @@ func TestStopRequestStopsTheServer(t *testing.T) {
 	dir := t.TempDir()
 	rec := recordExits(t, dir, true)
 	udp, port := freePorts(t)
-	ts := startServer(t, dir, udp, port)
+	ts := startMain(t, dir, udp, port)
 	if code, body := ts.send(t, http.MethodPost, "/api/server/stop", `{}`); code != http.StatusAccepted {
 		t.Fatalf("stop = %d %s", code, body)
 	}
@@ -146,10 +168,10 @@ func TestStopRequestStopsTheServer(t *testing.T) {
 	if got := rec.got(); len(got) != 0 {
 		t.Errorf("a plain stop removed %v", got)
 	}
-	if _, err := os.Stat(filepath.Join(dir, "identity.json")); err != nil {
+	if _, err := os.Stat(inSettings(dir, "identity.json")); err != nil {
 		t.Errorf("the server folder changed: %v", err)
 	}
-	if log, _ := os.ReadFile(filepath.Join(dir, "server.log")); !strings.Contains(string(log), "stopped") {
+	if log, _ := os.ReadFile(inSettings(dir, "server.log")); !strings.Contains(string(log), "stopped") {
 		t.Errorf("the log does not say stopped:\n%s", log)
 	}
 }
@@ -157,9 +179,13 @@ func TestStopRequestStopsTheServer(t *testing.T) {
 func TestStopRequestRemovesAutostartOfTheMainServer(t *testing.T) {
 	for _, main := range []bool{true, false} {
 		dir := t.TempDir()
-		rec := recordExits(t, dir, main)
+		rec := recordExits(t, dir, true)
 		udp, port := freePorts(t)
-		ts := startServer(t, dir, udp, port)
+		start := startMain
+		if !main {
+			start = startServer // a release build too, but with run -dir
+		}
+		ts := start(t, dir, udp, port)
 		ts.send(t, http.MethodPost, "/api/server/stop", `{"removeAutostart":true}`)
 		if err := ts.exited(t); err != nil {
 			t.Fatal(err)
@@ -176,13 +202,12 @@ func TestStopRequestRemovesAutostartOfTheMainServer(t *testing.T) {
 
 func TestDeleteServerRemovesEverythingInOrder(t *testing.T) {
 	dir := t.TempDir()
-	dataDir := filepath.Join(t.TempDir(), "data")
 	rec := recordExits(t, dir, true)
 	rec.fail["program"] = errors.New("program file busy")
 	udp, port := freePorts(t)
-	writeConfig(t, dir, config.Config{Name: "Desk", UDPPort: udp, HTTPPort: port, DataDir: dataDir})
-	putData(t, dataDir, "todo", `{"a":1}`, 1)
-	ts := startServer(t, dir, 0, port)
+	putData(t, dir, "todo", `{"a":1}`, 1)
+	writeFile(t, filepath.Join(dir, "mine.txt"), "the user's")
+	ts := startMain(t, dir, udp, port)
 	if code, body := ts.send(t, http.MethodDelete, "/api/server", ""); code != http.StatusAccepted {
 		t.Fatalf("DELETE /api/server = %d %s", code, body)
 	}
@@ -191,16 +216,14 @@ func TestDeleteServerRemovesEverythingInOrder(t *testing.T) {
 	}
 	// The signal handlers go before Unregister: launchctl bootout sends
 	// this very process SIGTERM, which must end it rather than be ignored.
-	if got, want := rec.got(), []string{"data", "serverDir", "entry", "program", "signals", "autostart"}; !slices.Equal(got, want) {
+	if got, want := rec.got(), []string{"server", "entry", "program", "signals", "autostart"}; !slices.Equal(got, want) {
 		t.Errorf("calls %v, want %v", got, want)
 	}
-	if rec.dirExisted["entry"] {
-		t.Error("the server folder still existed when the program entry was removed")
+	if rec.existed["entry"] {
+		t.Error("the server still existed when the program entry was removed")
 	}
-	for _, p := range []string{dir, dataDir} {
-		if _, err := os.Stat(p); !errors.Is(err, os.ErrNotExist) {
-			t.Errorf("%s is still there", p)
-		}
+	if !missing(filepath.Join(dir, "WSSData")) || missing(filepath.Join(dir, "mine.txt")) {
+		t.Errorf("left: %v; want the user's file alone", tree(t, dir))
 	}
 	if !strings.Contains(ts.logs.String(), "program file busy") {
 		t.Errorf("the failed step is not reported:\n%s", ts.logs)
@@ -209,14 +232,14 @@ func TestDeleteServerRemovesEverythingInOrder(t *testing.T) {
 
 func TestDeleteSideServerKeepsTheMainServersThings(t *testing.T) {
 	dir := t.TempDir()
-	rec := recordExits(t, dir, false)
+	rec := recordExits(t, dir, true)
 	udp, port := freePorts(t)
 	ts := startServer(t, dir, udp, port)
 	ts.send(t, http.MethodDelete, "/api/server", "")
 	if err := ts.exited(t); err != nil {
 		t.Fatal(err)
 	}
-	if got, want := rec.got(), []string{"serverDir"}; !slices.Equal(got, want) {
+	if got, want := rec.got(), []string{"server"}; !slices.Equal(got, want) {
 		t.Errorf("calls %v, want %v", got, want)
 	}
 }
@@ -226,7 +249,7 @@ func TestResetStartsOverWithTheSameSettings(t *testing.T) {
 	recordExits(t, dir, false)
 	udp, port := freePorts(t)
 	writeConfig(t, dir, config.Config{Name: "Attic", UDPPort: udp, HTTPPort: port})
-	writeFile(t, filepath.Join(dir, "devices.json"), `{"devices":[{"id":"Q2xhdWRlUm9ja3Mx","app":"todo","name":"iPhone","tokenHash":"`+strings.Repeat("ab", 32)+`","pairedAt":"2026-11-08T10:00:00Z","lastSeen":"2026-11-08T10:00:00Z"}]}`)
+	writeFile(t, inSettings(dir, "devices.json"), `{"devices":[{"id":"Q2xhdWRlUm9ja3Mx","app":"todo","name":"iPhone","tokenHash":"`+strings.Repeat("ab", 32)+`","pairedAt":"2026-11-08T10:00:00Z","lastSeen":"2026-11-08T10:00:00Z"}]}`)
 	putData(t, dir, "todo", `{"a":1}`, 2)
 	ts := startServer(t, dir, 0, port)
 	before := ts.status(t)
@@ -252,136 +275,12 @@ func TestResetStartsOverWithTheSameSettings(t *testing.T) {
 	if !lockHeldElsewhere(t, dir) {
 		t.Error("the server folder is not locked after the reset")
 	}
-	log, _ := os.ReadFile(filepath.Join(dir, "server.log"))
-	if !strings.Contains(string(log), "resetting") || strings.Count(string(log), " starting; ") != 1 {
+	log, _ := os.ReadFile(inSettings(dir, "server.log"))
+	if !strings.Contains(string(log), "resetting") || strings.Count(string(log), "the server folder is") != 1 {
 		t.Errorf("the log after the reset:\n%s", log)
 	}
 	if readConfig(t, dir).Name != "Attic" {
 		t.Error("config.json changed")
-	}
-}
-
-func TestMoveDataToANewFolder(t *testing.T) {
-	dir := t.TempDir()
-	recordExits(t, dir, false)
-	udp, port := freePorts(t)
-	putData(t, dir, "todo", `{"a":1}`, 1)
-	ts := startServer(t, dir, udp, port)
-	target := filepath.Join(t.TempDir(), "new")
-
-	code, body := ts.send(t, http.MethodGet, "/api/data-dir?path="+target, "")
-	if code != http.StatusOK || !strings.Contains(body, `"verdict":"create"`) || !strings.Contains(body, `"id":"todo"`) {
-		t.Fatalf("check = %d %s", code, body)
-	}
-	if code, body := ts.send(t, http.MethodPut, "/api/config", dataDirBody(target, "create")); code != http.StatusAccepted {
-		t.Fatalf("PUT dataDir = %d %s", code, body)
-	}
-	st := ts.waitStatus(t, func(st web.Status) bool { return st.DataDir == filepath.Join(target, "WSSData") })
-	if st.LastError != "" {
-		t.Errorf("lastError %q", st.LastError)
-	}
-	if body, ok := ts.document(t, "todo"); !ok || body != `{"a":1}` {
-		t.Errorf("the document after the move: %v %q", ok, body)
-	}
-	if _, err := os.Stat(filepath.Join(dir, "WSSData")); !errors.Is(err, os.ErrNotExist) {
-		t.Error("the old WSSData folder is still there")
-	}
-	if b, err := os.ReadFile(filepath.Join(target, "WSSData", "README.txt")); err != nil || string(b) != readmeText {
-		t.Errorf("README.txt in the new folder: %q, %v", b, err)
-	}
-	if got := readConfig(t, dir).DataDir; got != target {
-		t.Errorf("config.json dataDir %q, want %q", got, target)
-	}
-}
-
-func TestMoveDataBackToTheServerFolderStoresNoPath(t *testing.T) {
-	dir := t.TempDir()
-	recordExits(t, dir, false)
-	other := t.TempDir()
-	udp, port := freePorts(t)
-	writeConfig(t, dir, config.Config{Name: "Desk", UDPPort: udp, HTTPPort: port, DataDir: other})
-	putData(t, other, "todo", `{"a":1}`, 0)
-	ts := startServer(t, dir, 0, port)
-	ts.send(t, http.MethodPut, "/api/config", dataDirBody(dir, "move"))
-	ts.waitStatus(t, func(st web.Status) bool { return st.DataDir == filepath.Join(dir, "WSSData") })
-	if got := readConfig(t, dir).DataDir; got != "" {
-		t.Errorf("config.json dataDir %q, want empty for the server folder", got)
-	}
-	if _, ok := ts.document(t, "todo"); !ok {
-		t.Error("the document did not come back")
-	}
-}
-
-func TestAdoptDataListsItsApps(t *testing.T) {
-	dir := t.TempDir()
-	recordExits(t, dir, false)
-	udp, port := freePorts(t)
-	ts := startServer(t, dir, udp, port)
-	target := t.TempDir()
-	putData(t, target, "notes", `{"n":1}`, 0)
-	if code, body := ts.send(t, http.MethodPut, "/api/config", dataDirBody(target, "adopt")); code != http.StatusAccepted {
-		t.Fatalf("PUT dataDir = %d %s", code, body)
-	}
-	ts.waitStatus(t, func(st web.Status) bool { return st.DataDir == filepath.Join(target, "WSSData") })
-	_, body := ts.send(t, http.MethodGet, "/api/apps", "")
-	if !strings.Contains(body, `"id":"notes"`) || !strings.Contains(body, `"id":"todo"`) {
-		t.Errorf("apps after adopting: %s, want notes added to todo", body)
-	}
-	if body, ok := ts.document(t, "notes"); !ok || body != `{"n":1}` {
-		t.Errorf("the adopted document: %v %q", ok, body)
-	}
-}
-
-func TestMoveDataRefusesAConflict(t *testing.T) {
-	dir := t.TempDir()
-	recordExits(t, dir, false)
-	udp, port := freePorts(t)
-	putData(t, dir, "todo", `{"a":1}`, 0)
-	ts := startServer(t, dir, udp, port)
-	before := ts.status(t)
-	target := t.TempDir()
-	putData(t, target, "todo", `{"b":2}`, 0)
-	code, body := ts.send(t, http.MethodPut, "/api/config", dataDirBody(target, "move"))
-	if code != http.StatusConflict || !strings.Contains(body, "dataExists") {
-		t.Fatalf("PUT dataDir = %d %s, want 409 dataExists", code, body)
-	}
-	if n := strings.Count(body, "already holds data"); n != 1 {
-		t.Errorf("the answer says it %d times: %s", n, body)
-	}
-	time.Sleep(200 * time.Millisecond)
-	if st := ts.status(t); st.ServerID != before.ServerID || st.DataDir != filepath.Join(dir, "WSSData") {
-		t.Errorf("the server changed: %+v", st)
-	}
-	if b, _ := os.ReadFile(filepath.Join(target, "WSSData", "apps", "todo", "data.json")); string(b) != `{"b":2}` {
-		t.Errorf("the target's data changed: %q", b)
-	}
-}
-
-func TestMoveDataFailureKeepsTheOldFolder(t *testing.T) {
-	dir := t.TempDir()
-	recordExits(t, dir, false)
-	saved := moveDataFn
-	moveDataFn = func(from, to string) error { return errors.New("disk full") }
-	t.Cleanup(func() { moveDataFn = saved })
-	udp, port := freePorts(t)
-	putData(t, dir, "todo", `{"a":1}`, 0)
-	ts := startServer(t, dir, udp, port)
-	target := t.TempDir()
-	if code, body := ts.send(t, http.MethodPut, "/api/config", dataDirBody(target, "move")); code != http.StatusAccepted {
-		t.Fatalf("PUT dataDir = %d %s", code, body)
-	}
-	st := ts.waitStatus(t, func(st web.Status) bool { return st.LastError != "" })
-	if st.DataDir != filepath.Join(dir, "WSSData") || !strings.Contains(st.LastError, "disk full") {
-		t.Errorf("after a failed move: dataDir %q, lastError %q", st.DataDir, st.LastError)
-	}
-	if _, ok := ts.document(t, "todo"); !ok {
-		t.Error("the document is gone")
-	}
-	if readConfig(t, dir).DataDir != "" {
-		t.Error("config.json points at the new folder")
-	}
-	if entries, _ := os.ReadDir(target); len(entries) != 0 {
-		t.Errorf("the target holds %v after a failed move", entries)
 	}
 }
 
@@ -401,26 +300,21 @@ func TestSecondRequestWhileStoppingIsHarmless(t *testing.T) {
 	}
 }
 
-func TestStatusNamesTheFolders(t *testing.T) {
+func TestStatusNamesTheFolder(t *testing.T) {
 	dir := t.TempDir()
 	recordExits(t, dir, true)
 	udp, port := freePorts(t)
-	st := startServer(t, dir, udp, port).status(t)
-	if st.ServerDir != dir || st.DataDir != filepath.Join(dir, "WSSData") || st.Program != "/opt/ws/workspace-server" || !st.MainServer || st.LastError != "" {
-		t.Errorf("status %+v", st)
-	}
-}
-
-func TestAlreadyRunningError(t *testing.T) {
-	dir := t.TempDir()
-	udp, port := freePorts(t)
-	startServer(t, dir, udp, port)
-	err := runServer(t.Context(), serverOptions{Dir: dir, UDPPort: freeUDPPort(t, udp, port), HTTPPort: freeTCPPort(t, udp, port)}, nil)
-	if !errors.Is(err, errAlreadyRunning) {
-		t.Errorf("err %v does not match errAlreadyRunning", err)
-	}
-	if err == nil || err.Error() != "another workspace-server is already using "+dir {
-		t.Errorf("text %q", err)
+	for _, main := range []bool{true, false} {
+		start := startMain
+		if !main {
+			start = startServer
+		}
+		ts := start(t, dir, udp, port)
+		st := ts.status(t)
+		if st.DataDir != filepath.Join(dir, "WSSData") || st.Program != "/opt/ws/workspace-server" || st.MainServer != main || st.LastError != "" || st.Wanted != nil {
+			t.Errorf("main %v: status %+v", main, st)
+		}
+		ts.stop(t)
 	}
 }
 
@@ -503,123 +397,5 @@ func TestRestartGivesUp(t *testing.T) {
 	}
 	if err := ts.exited(t); err == nil {
 		t.Error("runServer returned no error for a restart that never started")
-	}
-}
-
-// dataDirBody is the page's PUT /api/config for a data-folder change it
-// checked with verdict.
-func dataDirBody(path, verdict string) string {
-	return fmt.Sprintf(`{"dataDir":%q,"verdict":%q}`, path, verdict)
-}
-
-// The page saw a switch, but the server folder gained data before the PUT:
-// the change is refused, since it would leave that data behind unseen.
-func TestDataDirChangeRefusedWhenTheVerdictChanged(t *testing.T) {
-	dir := t.TempDir()
-	recordExits(t, dir, false)
-	udp, port := freePorts(t)
-	ts := startServer(t, dir, udp, port)
-	target := t.TempDir()
-	if _, body := ts.send(t, http.MethodGet, "/api/data-dir?path="+target, ""); !strings.Contains(body, `"verdict":"switch"`) {
-		t.Fatalf("check = %s, want switch", body)
-	}
-	putData(t, dir, "todo", `{"a":1}`, 0)
-	code, body := ts.send(t, http.MethodPut, "/api/config", dataDirBody(target, "switch"))
-	if code != http.StatusConflict || !strings.Contains(body, `"changed"`) {
-		t.Fatalf("PUT dataDir = %d %s, want 409 changed", code, body)
-	}
-	if readConfig(t, dir).DataDir != "" {
-		t.Error("config.json changed")
-	}
-}
-
-// A second change while one waits for its restart is refused.
-func TestSecondDataDirChangeIsRefused(t *testing.T) {
-	s, dir := newTestServer(t, io.Discard)
-	a, b := t.TempDir(), t.TempDir()
-	if restart, err := s.SetDataDir(a, "switch"); err != nil || !restart {
-		t.Fatalf("SetDataDir(a) = %v, %v", restart, err)
-	}
-	if _, err := s.SetDataDir(b, "switch"); !errors.Is(err, web.ErrBusy) {
-		t.Errorf("SetDataDir(b) = %v, want ErrBusy", err)
-	}
-	if s.pendingMove.dataDir != a {
-		t.Errorf("the recorded change is %s, want %s", s.pendingMove.dataDir, a)
-	}
-	_ = dir
-}
-
-// The move checks the folders a third time once the server has stopped; a
-// change since then is refused and nothing moves.
-func TestMoveDataChecksAgainAfterTheStop(t *testing.T) {
-	logger := log.New(io.Discard, "", 0)
-	t.Run("data appeared for a switch", func(t *testing.T) {
-		dir := t.TempDir()
-		putData(t, dir, "todo", `{"a":1}`, 0)
-		target := t.TempDir()
-		_, err := moveDataDir(dir, dir, action{kind: actMoveData, dataDir: target, verdict: verdictSwitch}, logger)
-		if err == nil || !strings.Contains(err.Error(), "changed") {
-			t.Fatalf("err = %v, want the folders changed", err)
-		}
-		if _, err := os.Stat(filepath.Join(dir, configFile)); !errors.Is(err, os.ErrNotExist) {
-			t.Errorf("config.json was written (%v)", err)
-		}
-		if _, err := os.Stat(filepath.Join(dir, "WSSData", "apps", "todo", "data.json")); err != nil {
-			t.Errorf("the data moved: %v", err)
-		}
-	})
-	t.Run("both hold data for an adopt", func(t *testing.T) {
-		dir := t.TempDir()
-		putData(t, dir, "todo", `{"a":1}`, 0)
-		target := t.TempDir()
-		putData(t, target, "notes", `{"n":1}`, 0)
-		if _, err := moveDataDir(dir, dir, action{kind: actMoveData, dataDir: target, verdict: verdictAdopt}, logger); err == nil {
-			t.Fatal("an adopt that became a conflict went ahead")
-		}
-	})
-}
-
-// After a move from a data folder of its own, that folder goes too once it
-// is empty; the server folder always stays.
-func TestMoveDataRemovesTheEmptiedOldFolder(t *testing.T) {
-	dir := t.TempDir()
-	recordExits(t, dir, false)
-	old := filepath.Join(t.TempDir(), "old")
-	udp, port := freePorts(t)
-	writeConfig(t, dir, config.Config{Name: "Desk", UDPPort: udp, HTTPPort: port, DataDir: old})
-	putData(t, old, "todo", `{"a":1}`, 0)
-	ts := startServer(t, dir, 0, port)
-	target := t.TempDir()
-	if code, body := ts.send(t, http.MethodPut, "/api/config", dataDirBody(target, "move")); code != http.StatusAccepted {
-		t.Fatalf("PUT dataDir = %d %s", code, body)
-	}
-	ts.waitStatus(t, func(st web.Status) bool { return st.DataDir == filepath.Join(target, "WSSData") })
-	if _, err := os.Stat(old); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("the emptied old folder is still there: %v", err)
-	}
-}
-
-// Moving data away deletes only the server's app folders from the old
-// folder, never a foreign file under its apps.
-func TestMoveDataLeavesForeignFilesInTheOldFolder(t *testing.T) {
-	dir := t.TempDir()
-	recordExits(t, dir, false)
-	old := t.TempDir()
-	udp, port := freePorts(t)
-	writeConfig(t, dir, config.Config{Name: "Desk", UDPPort: udp, HTTPPort: port, DataDir: old})
-	putData(t, old, "todo", `{"a":1}`, 0)
-	writeFileAll(t, filepath.Join(old, "WSSData", "apps", "MyTool", "notes.txt"), "the user's")
-	ts := startServer(t, dir, 0, port)
-	target := t.TempDir()
-	ts.send(t, http.MethodPut, "/api/config", dataDirBody(target, "move"))
-	ts.waitStatus(t, func(st web.Status) bool { return st.DataDir == filepath.Join(target, "WSSData") })
-	if _, err := os.Stat(filepath.Join(old, "WSSData", "apps", "MyTool", "notes.txt")); err != nil {
-		t.Errorf("the move deleted the user's file: %v", err)
-	}
-	if _, err := os.Stat(filepath.Join(old, "WSSData", "README.txt")); err != nil {
-		t.Errorf("README.txt went from a WSSData folder that still holds files: %v", err)
-	}
-	if _, err := os.Stat(filepath.Join(old, "WSSData", "apps", "todo")); !errors.Is(err, os.ErrNotExist) {
-		t.Error("the old copy of todo is still there")
 	}
 }

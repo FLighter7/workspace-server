@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"os/user"
+	"path/filepath"
 	"runtime"
 	"syscall"
 
@@ -24,7 +25,7 @@ func Install(binary, dir string, httpPort int) error {
 	if err := createTask(binary, dir); err != nil {
 		return err
 	}
-	if err := startDetached(binary, "run", "-background", "-dir", dir); err != nil {
+	if err := startDetached(binary, append(runArgs(dir), "-background")...); err != nil {
 		_ = runCommand("schtasks", "/Delete", "/TN", taskName, "/F")
 		return err
 	}
@@ -71,6 +72,31 @@ func taskExists() (bool, error) {
 	}
 	return taskInList(list, taskName), nil
 }
+
+// Read returns the logon task, or nil when there is none. It reads the file
+// Windows keeps the task in, always UTF-16: "schtasks /Query /XML" writes the
+// definition in the console's code page, which loses the letters of a path
+// that the page lacks.
+func Read() (*Entry, error) {
+	system, err := windows.GetSystemDirectory()
+	if err != nil {
+		return nil, err
+	}
+	return readEntry(filepath.Join(system, "Tasks", taskName), parseTaskXML)
+}
+
+// SetDir replaces the logon task's definition, which leaves a running
+// instance alone; see Read.
+func SetDir(dir string) error {
+	e, err := Read()
+	if err != nil || e == nil || e.Dir == dir {
+		return err
+	}
+	return createTask(e.Binary, dir)
+}
+
+// LoginDir is dir on Windows: the task runs its current definition.
+func LoginDir(dir string) string { return dir }
 
 // Unregister deletes the task without ending a running instance; see
 // unregisterSteps. Nothing registered is not an error.

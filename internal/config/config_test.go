@@ -1,6 +1,7 @@
 package config
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -124,21 +125,19 @@ func TestValidate(t *testing.T) {
 		c       Config
 		wantErr bool
 	}{
-		{"valid", Config{"Desk", 47800, 47801, ""}, false},
-		{"valid 64 runes", Config{strings.Repeat("é", 64), 1, 65535, ""}, false},
-		{"valid padded", Config{"  Desk  ", 1, 2, ""}, false},
-		{"empty name", Config{"", 47800, 47801, ""}, true},
-		{"blank name", Config{" \t ", 47800, 47801, ""}, true},
-		{"65 characters", Config{strings.Repeat("a", 65), 47800, 47801, ""}, true},
-		{"65 runes", Config{strings.Repeat("é", 65), 47800, 47801, ""}, true},
-		{"udp port 0", Config{"x", 0, 47801, ""}, true},
-		{"http port 0", Config{"x", 47800, 0, ""}, true},
-		{"port 70000", Config{"x", 70000, 47801, ""}, true},
-		{"http port 70000", Config{"x", 47800, 70000, ""}, true},
-		{"negative port", Config{"x", -1, 47801, ""}, true},
-		{"equal ports", Config{"x", 5000, 5000, ""}, true},
-		{"absolute data folder", Config{"x", 1, 2, filepath.Join(os.TempDir(), "data", "ws")}, false},
-		{"relative data folder", Config{"x", 1, 2, "data/ws"}, true},
+		{"valid", Config{"Desk", 47800, 47801, false}, false},
+		{"valid 64 runes", Config{strings.Repeat("é", 64), 1, 65535, false}, false},
+		{"valid padded", Config{"  Desk  ", 1, 2, false}, false},
+		{"empty name", Config{"", 47800, 47801, false}, true},
+		{"blank name", Config{" \t ", 47800, 47801, false}, true},
+		{"65 characters", Config{strings.Repeat("a", 65), 47800, 47801, false}, true},
+		{"65 runes", Config{strings.Repeat("é", 65), 47800, 47801, false}, true},
+		{"udp port 0", Config{"x", 0, 47801, false}, true},
+		{"http port 0", Config{"x", 47800, 0, false}, true},
+		{"port 70000", Config{"x", 70000, 47801, false}, true},
+		{"http port 70000", Config{"x", 47800, 70000, false}, true},
+		{"negative port", Config{"x", -1, 47801, false}, true},
+		{"equal ports", Config{"x", 5000, 5000, false}, true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -189,32 +188,32 @@ func TestWithOverridesDoesNotTouchFile(t *testing.T) {
 	}
 }
 
-func TestDataDirRoundTrips(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "config.json")
-	dataDir := filepath.Join(t.TempDir(), "data")
-	c := Config{Name: "Desk", UDPPort: 1, HTTPPort: 2, DataDir: dataDir}
-	if err := c.Save(path); err != nil {
-		t.Fatal(err)
+func TestReadCreatesNothing(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "sub", "config.json")
+	if _, err := Read(path); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("Read of a missing file = %v, want os.ErrNotExist", err)
 	}
-	got, err := Load(path, "x")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if *got != c {
-		t.Errorf("got %+v, want %+v", *got, c)
+	if _, err := os.Stat(filepath.Dir(path)); !errors.Is(err, os.ErrNotExist) {
+		t.Error("Read created the folder")
 	}
 }
 
-func TestEmptyDataDirIsOmitted(t *testing.T) {
+func TestDevMarkIsWrittenOnlyWhenSet(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.json")
-	if err := (&Config{Name: "Desk", UDPPort: 1, HTTPPort: 2}).Save(path); err != nil {
-		t.Fatal(err)
-	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(string(data), "dataDir") {
-		t.Errorf("config.json names an empty dataDir:\n%s", data)
+	for _, dev := range []bool{true, false} {
+		if err := (&Config{Name: "Desk", UDPPort: 1, HTTPPort: 2, Dev: dev}).Save(path); err != nil {
+			t.Fatal(err)
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Contains(string(data), `"dev"`); got != dev {
+			t.Errorf("Dev %v: config.json is\n%s", dev, data)
+		}
+		c, err := Read(path)
+		if err != nil || c.Dev != dev {
+			t.Errorf("Dev %v read back as %+v, %v", dev, c, err)
+		}
 	}
 }

@@ -10,14 +10,11 @@ import (
 	"net"
 	"net/http"
 	"os"
-	"os/signal"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
-	"syscall"
 	"time"
 
 	"github.com/pion/webrtc/v4"
@@ -25,15 +22,12 @@ import (
 	"github.com/FLighter7/workspace-server/internal/apps"
 	"github.com/FLighter7/workspace-server/internal/autostart"
 	"github.com/FLighter7/workspace-server/internal/config"
-	"github.com/FLighter7/workspace-server/internal/datadir"
 	"github.com/FLighter7/workspace-server/internal/devices"
-	"github.com/FLighter7/workspace-server/internal/folderpick"
 	"github.com/FLighter7/workspace-server/internal/hub"
 	"github.com/FLighter7/workspace-server/internal/identity"
 	"github.com/FLighter7/workspace-server/internal/mdns"
 	"github.com/FLighter7/workspace-server/internal/netaddr"
 	"github.com/FLighter7/workspace-server/internal/pairing"
-	"github.com/FLighter7/workspace-server/internal/program"
 	"github.com/FLighter7/workspace-server/internal/protocol"
 	"github.com/FLighter7/workspace-server/internal/rtc"
 	"github.com/FLighter7/workspace-server/internal/store"
@@ -42,21 +36,23 @@ import (
 	"github.com/FLighter7/workspace-server/internal/wsclient"
 )
 
-// Files in the server folder. The apps' data is in the WSSData folder
-// (wssDirName) of the data folder, which is the server folder unless
-// config.json names another; see wssDir. WSSData holds storeDir and
-// readmeFile.
+// A server lives in one folder, WSSData (wssDirName): settingsDir holds the
+// server's own files, storeDir the apps' data, and readmeFile says what it is.
+// A server moves to another computer with that folder.
 const (
+	wssDirName  = "WSSData"
+	settingsDir = "settings"
+	storeDir    = "apps"
+	wssFolder   = ".wss" // the store's own folder in each app folder
+	readmeFile  = "README.txt"
+
+	// In settingsDir:
 	identityFile = "identity.json"
 	configFile   = "config.json"
 	appsFile     = "apps.json"
 	devicesFile  = "devices.json"
 	upstreamFile = "upstream.json"
 	familyFile   = "family.json"
-	wssDirName   = "WSSData"
-	storeDir     = "apps"
-	wssFolder    = ".wss" // the store's own folder in each app folder
-	readmeFile   = "README.txt"
 	logName      = "server.log"
 	lockFile     = "server.lock"
 )
@@ -80,421 +76,55 @@ const (
 	maxNameRunes = 64
 )
 
-// serverOptions are the flags of run. Dir is the server folder. A zero port
-// means the one in config.json.
+// serverOptions are the flags of run. A zero port means the one in
+// config.json.
 type serverOptions struct {
-	Dir        string
+	Dir        string // the server folder; "": the page asks for one
 	UDPPort    int
 	HTTPPort   int
 	Background bool // -background: the console was released (Windows)
+	Login      bool // -login: started by autostart
 	// OnReady, if set, is called once in a goroutine with the HTTP port, when
-	// the server first serves; interactive mode opens the browser with it.
+	// the page first answers; interactive mode opens the browser with it.
 	OnReady func(httpPort int)
 }
 
-// errAlreadyRunning matches the error runServer returns when another server
-// uses the server folder.
-var errAlreadyRunning = errors.New("another workspace-server is already running")
-
-// alreadyRunningError says which folder is in use; errors.Is matches it to
-// errAlreadyRunning.
-type alreadyRunningError struct{ dir string }
-
-func (e alreadyRunningError) Error() string {
-	return "another workspace-server is already using " + e.dir
-}
-
-func (e alreadyRunningError) Is(target error) bool { return target == errAlreadyRunning }
-
-// actionKind is what the server does when it stops serving.
-type actionKind int
-
-const (
-	actStop         actionKind = iota // exit; a signal or a stop request
-	actReset                          // forget identity, apps, devices and data; serve again
-	actMoveData                       // move to another data folder; serve again
-	actDeleteServer                   // exit and remove the server from the machine
-)
-
-// action is the request that ended a run of serveOnce.
-type action struct {
-	kind            actionKind
-	removeAutostart bool    // actStop
-	dataDir         string  // actMoveData: the new folder
-	verdict         verdict // actMoveData: what the move does
-}
-
-// The removals of a server that deletes itself, and what they need; tests
-// replace them.
-var (
-	removeDataFn        = removeData
-	removeServerDirFn   = removeServerDir
-	unregisterEntry     = program.Unregister
-	removeProgram       = program.Remove
-	unregisterAutostart = autostart.Unregister
-	binaryPath          = autostart.BinaryPath
-	defaultServerDir    = datadir.Default
-	moveDataFn          = moveData
-	// resetSignals gives SIGINT, SIGTERM and SIGHUP back their default
-	// action: launchctl bootout, in Unregister, ends the agent it unloads
-	// with SIGTERM, and that may be this very process, which main's
-	// signal.NotifyContext would otherwise catch and ignore until launchd
-	// kills it.
-	resetSignals = func() { signal.Reset(os.Interrupt, syscall.SIGTERM, syscall.SIGHUP) }
-)
-
-// runServer runs the server on the server folder opts.Dir until ctx is
-// cancelled or the web page asks it to stop, and returns nil. A reset or a
-// data-folder move restarts it in this process, with the folder's lock and
-// log held throughout. After a requested stop it removes what was asked
-// (autostart, or the whole server), once its files are closed. Logs go to
-// logw and to server.log in the server folder. An error means the server
-// could not start; another server using the folder is errAlreadyRunning.
-func runServer(ctx context.Context, opts serverOptions, logw io.Writer) error {
-	act, dataDir, err := runOwned(ctx, opts, logw)
-	if err != nil {
-		return err
-	}
-	exit(act, opts.Dir, dataDir, logw)
-	return nil
-}
-
-// runOwned owns the server folder: it locks it, opens the log, and runs
-// serveOnce until a run ends with something other than a restart. It
-// returns that action and the data folder in effect at the end. Its deferred
-// cleanups close the log and release the lock before the caller removes
-// anything.
-func runOwned(ctx context.Context, opts serverOptions, logw io.Writer) (action, string, error) {
-	// Before anything is created, locked or logged.
-	if err := checkDevDirsHere(opts.Dir, readDataDir(opts.Dir)); err != nil {
-		return action{}, "", err
-	}
-	if err := os.MkdirAll(opts.Dir, 0o700); err != nil {
-		return action{}, "", fmt.Errorf("create the server folder: %w", err)
-	}
-	// Before anything in the folder is touched, the log included.
-	unlock, lockErr := lockServerDir(opts.Dir)
-	if errors.Is(lockErr, errLocked) {
-		return action{}, "", alreadyRunningError{opts.Dir}
-	}
-	if lockErr == nil {
-		defer unlock()
-	}
-	f, err := openLogFile(filepath.Join(opts.Dir, logName), maxLogBytes, logKeepBytes)
-	if err != nil {
-		return action{}, "", fmt.Errorf("open the log: %w", err)
-	}
-	defer f.Close()
-	if logw == nil {
-		logw = io.Discard
-	}
-	sink := &logSink{to: []io.Writer{f, logw}}
-	logger := log.New(sink, "", log.LstdFlags)
-	logger.Printf("workspace-server %s starting; server folder %s", version, opts.Dir)
-	if lockErr != nil {
-		logger.Printf("%v; nothing keeps a second server off the server folder", lockErr)
-	}
-
-	// The registries report the few errors they cannot return through the
-	// standard logger.
-	prevOut, prevFlags, prevPrefix := log.Writer(), log.Flags(), log.Prefix()
-	log.SetOutput(sink)
-	log.SetFlags(log.LstdFlags)
-	log.SetPrefix("")
-	defer func() {
-		log.SetOutput(prevOut)
-		log.SetFlags(prevFlags)
-		log.SetPrefix(prevPrefix)
-	}()
-
-	var lastErr string
-	var adopt []string
-	ready := opts.OnReady
-	restart := false
-	for {
-		if restart {
-			beforeRestart()
-		}
-		act, dataDir, ports, err := serveOnce(ctx, opts, logger, lastErr, adopt, ready)
-		if err != nil && restart {
-			// The process lives on with the lock and the log; only autostart
-			// would bring back a server that exited here. A port taken in the
-			// gap, say, is often free again a moment later.
-			act, dataDir, ports, err = retryRestart(ctx, opts, logger, lastErr, adopt, err)
-			if err == nil && act.kind == actStop && ctx.Err() != nil {
-				return act, dataDir, nil
-			}
-		}
-		ready = nil
-		if err != nil {
-			// The caller shows the error; the log keeps it for a server
-			// started at login, which has no terminal.
-			log.New(f, "", log.LstdFlags).Printf("cannot start: %v", err)
-			return action{}, "", err
-		}
-		lastErr, adopt, restart = "", nil, true
-		// A port changed on the page outlives the restart, even where a flag
-		// set it: newServer would otherwise apply the flag again.
-		if opts.UDPPort != 0 {
-			opts.UDPPort = ports.udp
-		}
-		if opts.HTTPPort != 0 {
-			opts.HTTPPort = ports.http
-		}
-		switch act.kind {
-		case actReset:
-			logger.Printf("resetting: the identity, the apps, the devices and the data in %s go; the settings stay", wssDir(dataDir))
-			if err := resetServerDir(opts.Dir, dataDir); err != nil {
-				lastErr = "reset: " + err.Error()
-				logger.Printf("the reset failed: %v", err)
-			}
-		case actMoveData:
-			if adopt, err = moveDataDir(opts.Dir, dataDir, act, logger); err != nil {
-				lastErr = "move the data: " + err.Error()
-				logger.Printf("the data folder stays %s: %v", dataDir, err)
-			}
-		default:
-			return act, dataDir, nil
-		}
-		if ctx.Err() != nil {
-			// A signal arrived during the restart.
-			return action{kind: actStop}, dataDir, nil
-		}
-	}
-}
-
-// The retries of a restart that cannot start; variables for tests.
-var (
-	restartRetryEvery = 2 * time.Second
-	restartRetryFor   = time.Minute
-	// beforeRestart runs before each in-process restart.
-	beforeRestart = func() {}
-)
-
-// retryRestart retries a restart that failed with err, every
-// restartRetryEvery for restartRetryFor, until it starts or ctx is done (an
-// actStop then). The page shows why the first attempt failed once it is
-// back. It returns the last error when the server never starts.
-func retryRestart(ctx context.Context, opts serverOptions, logger *log.Logger, lastErr string, adopt []string, err error) (action, string, servedPorts, error) {
-	logger.Printf("cannot start again: %v; retrying every %s for %s", err, restartRetryEvery, restartRetryFor)
-	shown := "the server could not start again at first: " + err.Error()
-	if lastErr != "" {
-		shown = lastErr + "; " + shown
-	}
-	deadline := time.Now().Add(restartRetryFor)
-	for time.Now().Before(deadline) {
-		select {
-		case <-ctx.Done():
-			return action{kind: actStop}, "", servedPorts{}, nil
-		case <-time.After(restartRetryEvery):
-		}
-		var act action
-		var dataDir string
-		var ports servedPorts
-		act, dataDir, ports, err = serveOnce(ctx, opts, logger, shown, adopt, nil)
-		if err == nil {
-			return act, dataDir, ports, nil
-		}
-	}
-	return action{}, "", servedPorts{}, err
-}
-
-// moveDataDir switches the data folder from the current one to act.dataDir:
-// it copies the data there when there is any, saves config.json, and only
-// then writes README.txt there and deletes the old copy, so a crash leaves
-// either the old folder in use or the new one with a stale copy behind. A
-// failure before the save adds nothing to the new folder (it creates the
-// folder for a create, and removes it again when it is still empty). It
-// returns the apps to add to the list when the new folder's data is adopted.
-func moveDataDir(serverDir, current string, act action, logger *log.Logger) (adopt []string, err error) {
-	to := act.dataDir
-	logger.Printf("moving the data from %s to %s", current, to)
-	// The server has stopped since the page's request was checked, and the
-	// folders may have changed again: a switch would leave data that
-	// appeared meanwhile behind, unseen.
-	c, err := checkDataDir(current, to)
-	if err != nil {
-		return nil, err
-	}
-	if c.Verdict != act.verdict {
-		return nil, fmt.Errorf("the folders changed after the change was asked (it was %q, it is %q now); nothing was changed", act.verdict, c.Verdict)
-	}
-	// The WSSData folders as the check resolved them: what wssDir makes of
-	// a folder depends on what it holds, and the move writes into them.
-	curWSS, tgtWSS := c.curWSS, c.tgtWSS
-	_, statErr := os.Stat(to)
-	madeTo := errors.Is(statErr, os.ErrNotExist)
-	if err := ensureFolder(to); err != nil {
-		return nil, err
-	}
-	undo := func() {
-		if madeTo {
-			_ = os.Remove(to) // only while it is empty
-		}
-	}
-	moved := false
-	var undoCopy func()
-	if act.verdict == verdictMove || act.verdict == verdictCreate && c.curData {
-		ids, err := appDirs(curWSS)
-		if err != nil {
-			undo()
-			return nil, err
-		}
-		undoCopy = copyUndoer(tgtWSS, ids)
-		// moveData fails, rather than leaving the data behind, when the
-		// source holds none now.
-		if err := moveDataFn(curWSS, tgtWSS); err != nil {
-			undo()
-			return nil, err
-		}
-		moved = true
-	}
-	// A failure from here on takes back the copy, and only what the move
-	// added: a WSSData or apps folder that was there stays.
-	fail := func(err error) ([]string, error) {
-		if moved {
-			undoCopy()
-		}
-		undo()
-		return nil, err
-	}
-	cfgPath := filepath.Join(serverDir, configFile)
-	host, _ := os.Hostname()
-	cfg, err := config.Load(cfgPath, defaultName(host))
-	if err != nil {
-		return fail(err)
-	}
-	cfg.DataDir = to
-	if filepath.Clean(to) == filepath.Clean(serverDir) {
-		cfg.DataDir = ""
-	}
-	if err := cfg.Save(cfgPath); err != nil {
-		return fail(fmt.Errorf("save %s: %w", cfgPath, err))
-	}
-	// The start that follows writes it too; a failure here is only logged.
-	if err := ensureWSS(tgtWSS); err != nil {
-		logger.Printf("write %s in %s: %v", readmeFile, tgtWSS, err)
-	}
-	if moved {
-		// The server folder stays whatever happens; another data folder goes
-		// too once nothing is left in it, as the user would expect after a
-		// move.
-		var err error
-		if filepath.Clean(current) == filepath.Clean(serverDir) {
-			err = removeApps(curWSS)
-		} else {
-			err = removeDataIn(current, curWSS)
-		}
-		if err != nil {
-			logger.Printf("the data is in %s now, but its old copy in %s stays: %v", tgtWSS, curWSS, err)
-		}
-	}
-	if act.verdict == verdictAdopt {
-		adopt = adoptableApps(tgtWSS)
-	}
-	return adopt, nil
-}
-
-// copyUndoer returns what takes back a copy of the apps ids into the
-// WSSData folder wss: it removes their folders, then apps and wss only if
-// they were missing before the copy (it looks now) and are empty then.
-func copyUndoer(wss string, ids []string) func() {
-	root := filepath.Join(wss, storeDir)
-	_, err := os.Stat(wss)
-	madeWSS := errors.Is(err, os.ErrNotExist)
-	_, err = os.Stat(root)
-	madeApps := errors.Is(err, os.ErrNotExist)
-	return func() {
-		for _, id := range ids {
-			_ = os.RemoveAll(filepath.Join(root, id))
-		}
-		if madeApps {
-			_ = os.Remove(root) // only while it is empty
-		}
-		if madeWSS {
-			_ = os.Remove(wss)
-		}
-	}
-}
-
-// exit performs what a requested stop asked for, after the server's files
-// are closed: removing the server deletes its data, its folder, then (main
-// server only) the program entry, the program file and autostart, which
-// comes last because on some systems it ends the calling process. Each step
-// runs even if an earlier one failed; failures go to logw, since the log
-// file may be gone.
-func exit(act action, serverDir, dataDir string, logw io.Writer) {
-	if logw == nil {
-		logw = io.Discard
-	}
-	report := func(what string, err error) {
-		if err != nil {
-			fmt.Fprintf(logw, "workspace-server: %s: %v\n", what, err)
-		}
-	}
-	main := isMainServer(serverDir)
-	switch {
-	case act.kind == actDeleteServer:
-		if filepath.Clean(dataDir) != filepath.Clean(serverDir) {
-			report("delete the data", removeDataFn(dataDir))
-		}
-		report("delete the server folder", removeServerDirFn(serverDir))
-		if !main {
-			return
-		}
-		report("remove the program from the list of installed programs", unregisterEntry())
-		if exe, err := binaryPath(); err != nil {
-			report("find the program file", err)
-		} else if err := removeProgram(exe); err != nil {
-			fmt.Fprintf(logw, "workspace-server: could not delete the program file %s; delete it by hand: %v\n", exe, err)
-		}
-		resetSignals()
-		report("remove autostart", unregisterAutostart())
-	case act.kind == actStop && act.removeAutostart && main:
-		resetSignals()
-		report("remove autostart", unregisterAutostart())
-	}
-}
-
-// isMainServer reports whether dir is the default server folder, the one
-// autostart, the program file and the Windows program entry belong to.
-func isMainServer(dir string) bool {
-	def, err := defaultServerDir()
-	return err == nil && filepath.Clean(def) == filepath.Clean(dir)
+// main reports whether this is the computer's own server, the one that
+// autostart, the program file and the Windows program entry belong to: every
+// one but a development build's, and one whose folder the user named in the
+// command.
+func (o serverOptions) main() bool {
+	return version != devVersion && (o.Dir == "" || o.Login)
 }
 
 // servedPorts are the ports a run ended with, the page's changes included.
 type servedPorts struct{ udp, http int }
 
-// serveOnce loads the server folder and serves until ctx is cancelled or a
-// request stops or restarts the server. It returns the request (actStop for
-// a cancelled ctx), the data folder it served and the ports in effect at the
-// end. lastErr is shown on the page as the reason the previous restart
-// failed; adopt lists apps to add to the app list first; ready, if set, is
-// called once the server serves.
-func serveOnce(ctx context.Context, opts serverOptions, logger *log.Logger, lastErr string, adopt []string, ready func(int)) (action, string, servedPorts, error) {
+// spellInput is what serveOnce needs to know from its runner.
+type spellInput struct {
+	ln       net.Listener  // the page's port, bound already, taken over once the server starts; nil: bind it
+	main     bool          // the computer's own server
+	lastErr  string        // shown on the page: why the last restart or change failed
+	freePort func()        // see requests
+	started  func(*server) // called once the server serves
+}
+
+// serveOnce loads the server in the WSSData folder wss and serves until ctx
+// is cancelled or a request ends the spell. It returns the request (actStop
+// for a cancelled ctx) and the ports in effect at the end.
+func serveOnce(ctx context.Context, wss string, opts serverOptions, logger *log.Logger, in spellInput) (action, servedPorts, error) {
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	s, err := newServer(opts, logger)
+	s, err := newServer(wss, opts, logger)
 	if err != nil {
-		return action{}, "", servedPorts{}, err
+		return action{}, servedPorts{}, err
 	}
-	s.cancel, s.lastErr = cancel, lastErr
-	for _, id := range adopt {
-		if _, ok := s.apps.Get(id); ok {
-			continue
-		}
-		if err := s.apps.Add(apps.App{ID: id}); err != nil {
-			logger.Printf("add the app %q found in the data folder: %v", id, err)
-		} else {
-			logger.Printf("app %q found in the data folder; added", id)
-		}
+	s.cancel, s.freePort, s.main, s.lastErr = cancel, in.freePort, in.main, in.lastErr
+	if err := s.start(in.ln); err != nil {
+		return action{}, servedPorts{}, err
 	}
-	if err := s.start(); err != nil {
-		return action{}, "", servedPorts{}, err
-	}
-	if ready != nil {
-		go ready(s.httpPort())
+	if in.started != nil {
+		in.started(s)
 	}
 	s.watch(runCtx)
 	<-runCtx.Done()
@@ -502,13 +132,9 @@ func serveOnce(ctx context.Context, opts serverOptions, logger *log.Logger, last
 	s.stop()
 	s.logf("stopped")
 	s.mu.Lock()
-	act := s.pending
 	ports := servedPorts{udp: s.cfg.UDPPort, http: s.cfg.HTTPPort}
 	s.mu.Unlock()
-	if act == nil {
-		return action{kind: actStop}, s.dataDir, ports, nil
-	}
-	return *act, s.dataDir, ports, nil
+	return s.outcome(), ports, nil
 }
 
 // server is the running server: the registries and the hub, which last
@@ -520,6 +146,7 @@ func serveOnce(ctx context.Context, opts serverOptions, logger *log.Logger, last
 // mu guards the live settings that the hub and the web page read; it is
 // never held while calling out. Lock order: ctl, then mu.
 type server struct {
+	requests
 	id             *identity.Identity
 	cert           webrtc.Certificate
 	fingerprint    string // base64url of the certificate's SHA-256, for pairing codes
@@ -533,16 +160,10 @@ type server struct {
 	hub            *hub.Hub
 	link           *upstream.Link // the link to an upstream server; idle on a main
 	handler        http.Handler
-	logger         *log.Logger
-	pageLog        *log.Logger // the web server's own errors
 
 	appsErr string // the apps.json failure last logged; only the apps watcher uses it
 
-	serverDir string             // the server folder
-	dataDir   string             // the data folder in effect, as the user chose it
-	dataWSS   string             // its WSSData folder, which holds the data
-	cancel    context.CancelFunc // ends this run; set by serveOnce
-	lastErr   string             // why the previous restart failed
+	main bool // the computer's own server; see serverOptions.main
 
 	bg     sync.WaitGroup // the watchers
 	httpWG sync.WaitGroup // web servers serving or stopping
@@ -564,40 +185,33 @@ type server struct {
 	// openFolder shows a folder in the system's file manager
 	// (autostart.OpenFolder); tests replace it.
 	openFolder func(path string) error
-	// pickFolder shows the system's window to choose a folder in
-	// (folderpick.Pick), and folderPicker says whether there is one
-	// (folderpick.Available); tests replace both.
-	pickFolder   func(ctx context.Context, title, start string) (string, error)
-	folderPicker func() bool
-	picking      atomic.Bool // the window to choose a folder in is open
 
 	mu          sync.Mutex
 	cfg         config.Config // in effect: fileCfg with the flags' ports
 	addrs       []net.IP      // the LAN IPv4 addresses
 	mdnsRunning bool
-	listening   bool    // the UDP listener is open: devices can connect
-	pending     *action // what a stop request asked for; the first one wins
-	pendingMove *action // a data-folder change waiting for Restart
+	listening   bool   // the UDP listener is open: devices can connect
+	lastErr     string // why the last restart or change failed, for the page
 }
 
 var _ web.Backend = (*server)(nil)
 
-// newServer loads the files of the server folder, makes sure the data folder
-// exists, and builds the registries and the hub. It opens no socket.
-func newServer(opts serverOptions, logger *log.Logger) (*server, error) {
-	dir := opts.Dir
-	s := &server{
-		cfgPath:      filepath.Join(dir, configFile),
-		logger:       logger,
-		pageLog:      log.New(logger.Writer(), "web: ", logger.Flags()|log.Lmsgprefix),
-		lanAddrs:     netaddr.LANIPv4,
-		lanIfaces:    netaddr.LANInterfaces,
-		openFolder:   autostart.OpenFolder,
-		pickFolder:   folderpick.Pick,
-		folderPicker: folderpick.Available,
+// newServer loads the server in the WSSData folder wss and builds the
+// registries and the hub. It opens no socket.
+func newServer(wss string, opts serverOptions, logger *log.Logger) (*server, error) {
+	if err := ensureWSS(wss); err != nil {
+		return nil, fmt.Errorf("the server folder %s is not available: %w", wss, err)
 	}
+	s := &server{
+		cfgPath:    settingsPath(wss, configFile),
+		lanAddrs:   netaddr.LANIPv4,
+		lanIfaces:  netaddr.LANInterfaces,
+		openFolder: autostart.OpenFolder,
+	}
+	s.init(logger, wss)
+	s.fixedPort = opts.HTTPPort != 0
 
-	id, err := identity.LoadOrCreate(filepath.Join(dir, identityFile))
+	id, err := identity.LoadOrCreate(settingsPath(wss, identityFile))
 	if err != nil {
 		return nil, err
 	}
@@ -614,8 +228,7 @@ func newServer(opts serverOptions, logger *log.Logger) (*server, error) {
 		return nil, err
 	}
 
-	host, _ := os.Hostname()
-	fileCfg, err := config.Load(s.cfgPath, defaultName(host))
+	fileCfg, err := loadConfig(s.cfgPath)
 	if err != nil {
 		return nil, err
 	}
@@ -624,21 +237,19 @@ func newServer(opts serverOptions, logger *log.Logger) (*server, error) {
 		return nil, fmt.Errorf("the ports of %s with -udp-port and -http-port: %w", s.cfgPath, err)
 	}
 	s.fileCfg, s.cfg = *fileCfg, eff
-	dataDir := effectiveDataDir(dir, *fileCfg)
-	s.serverDir, s.dataDir = dir, dataDir
-	if err := ensureDataDir(dataDir); err != nil {
-		return nil, err
-	}
-	s.dataWSS = wssDir(dataDir)
-	logger.Printf("the apps' data is in %s", s.dataWSS)
 
-	if s.apps, err = apps.Open(filepath.Join(dir, appsFile)); err != nil {
+	appsPath := settingsPath(wss, appsFile)
+	newList := !exists(appsPath)
+	if s.apps, err = apps.Open(appsPath); err != nil {
 		return nil, err
 	}
-	if s.devices, err = devices.Open(filepath.Join(dir, devicesFile), time.Now); err != nil {
+	if newList {
+		s.addFoundApps()
+	}
+	if s.devices, err = devices.Open(settingsPath(wss, devicesFile), time.Now); err != nil {
 		return nil, err
 	}
-	s.store = store.New(filepath.Join(s.dataWSS, storeDir), time.Now, func(app string) int64 {
+	s.store = store.New(filepath.Join(wss, storeDir), time.Now, func(app string) int64 {
 		a, _ := s.apps.Get(app)
 		return a.Quota
 	})
@@ -697,8 +308,8 @@ func newServer(opts serverOptions, logger *log.Logger) (*server, error) {
 		AppListChanged: func() { s.link.AppListChanged() },
 	})
 	s.link, err = upstream.Open(upstream.Deps{
-		Path:       filepath.Join(dir, upstreamFile),
-		FamilyPath: filepath.Join(dir, familyFile),
+		Path:       settingsPath(wss, upstreamFile),
+		FamilyPath: settingsPath(wss, familyFile),
 		Devices:    s.devices,
 		ServerID:   id.ServerID,
 		Name:       s.name,
@@ -718,6 +329,32 @@ func newServer(opts serverOptions, logger *log.Logger) (*server, error) {
 	return s, nil
 }
 
+// loadConfig reads the settings at path, and writes a new server's there when
+// the file is missing.
+func loadConfig(path string) (*config.Config, error) {
+	c, err := config.Read(path)
+	if errors.Is(err, os.ErrNotExist) {
+		cfg := newConfig()
+		return &cfg, cfg.Save(path)
+	}
+	return c, err
+}
+
+// addFoundApps lists the apps whose data the folder of a server without an
+// app list holds: a new server made around it takes it in.
+func (s *server) addFoundApps() {
+	for _, id := range adoptableApps(s.wss) {
+		if _, ok := s.apps.Get(id); ok {
+			continue
+		}
+		if err := s.apps.Add(apps.App{ID: id}); err != nil {
+			s.logf("add the app %q found in the server folder: %v", id, err)
+		} else {
+			s.logf("app %q found in the server folder; added", id)
+		}
+	}
+}
+
 // dialUpstream opens a session to the upstream server, resolving its .local
 // name over mDNS on the LAN interfaces.
 func (s *server) dialUpstream(ctx context.Context, t wsclient.Target, app string) (*wsclient.Client, error) {
@@ -728,11 +365,21 @@ func (s *server) dialUpstream(ctx context.Context, t wsclient.Target, app string
 	})
 }
 
-func (s *server) logf(format string, args ...any) { s.logger.Printf(format, args...) }
+// addLastErr shows msg on the page, after what it shows already, and logs it.
+func (s *server) addLastErr(msg string) {
+	s.logf("%s", msg)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.lastErr != "" {
+		msg = s.lastErr + "; " + msg
+	}
+	s.lastErr = msg
+}
 
-// start opens the UDP listener, the mDNS responder and the web page. Only
-// the responder may fail to start: the server then works by IP alone.
-func (s *server) start() error {
+// start opens the UDP listener, the mDNS responder and the web page, on ln
+// when it is given. Only the responder may fail to start: the server then
+// works by IP alone. After a failure ln is still the caller's.
+func (s *server) start(ln net.Listener) error {
 	s.ctl.Lock()
 	defer s.ctl.Unlock()
 	addrs, err := s.lanAddrs()
@@ -749,10 +396,11 @@ func (s *server) start() error {
 	if err != nil {
 		return err
 	}
-	ln, err := listenHTTP(httpPort)
-	if err != nil {
-		_ = l.Close()
-		return fmt.Errorf("web page: %w", err)
+	if ln == nil {
+		if ln, err = listenHTTP(httpPort); err != nil {
+			_ = l.Close()
+			return fmt.Errorf("web page: %w", err)
+		}
 	}
 	s.listener = l
 	s.setListening(true)
@@ -779,20 +427,6 @@ func (s *server) sweepStaging() {
 	}
 }
 
-// every calls f every d until ctx is cancelled.
-func every(ctx context.Context, d time.Duration, f func()) {
-	t := time.NewTicker(d)
-	defer t.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-t.C:
-			f()
-		}
-	}
-}
-
 // stop waits for the watchers, whose context the caller has cancelled, and
 // then closes the web page, the listener and the responder. It returns once
 // all of them have stopped.
@@ -809,7 +443,7 @@ func (s *server) stop() {
 	// Not under ctl: a SetConfig in flight waits for it, and the web server
 	// waits for that request.
 	if srv != nil {
-		s.stopHTTP(srv)
+		stopPage(srv)
 	}
 	s.httpWG.Wait()
 	if l != nil {
@@ -1012,24 +646,33 @@ func listenHTTP(port int) (net.Listener, error) {
 	return net.Listen("tcp4", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
 }
 
-// serveHTTP serves the web page on ln until the returned server stops.
-func (s *server) serveHTTP(ln net.Listener) *http.Server {
-	srv := &http.Server{Handler: s.handler, ReadHeaderTimeout: 10 * time.Second, ErrorLog: s.pageLog}
-	s.httpWG.Go(func() {
+// servePage serves handler on ln until the returned web server stops; wg
+// counts it. Its errors go to logger.
+func servePage(wg *sync.WaitGroup, ln net.Listener, handler http.Handler, logger *log.Logger) *http.Server {
+	srv := &http.Server{
+		Handler: handler, ReadHeaderTimeout: 10 * time.Second,
+		ErrorLog: log.New(logger.Writer(), "web: ", logger.Flags()|log.Lmsgprefix),
+	}
+	wg.Go(func() {
 		if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			s.logf("the web page on %s stopped: %v", ln.Addr(), err)
+			logger.Printf("the web page on %s stopped: %v", ln.Addr(), err)
 		}
 	})
 	return srv
 }
 
-// stopHTTP stops srv, letting the requests in flight finish for a while.
-func (s *server) stopHTTP(srv *http.Server) {
+// stopPage stops srv, letting the requests in flight finish for a while.
+func stopPage(srv *http.Server) {
 	ctx, cancel := context.WithTimeout(context.Background(), httpStopTimeout)
 	defer cancel()
 	if err := srv.Shutdown(ctx); err != nil {
 		_ = srv.Close()
 	}
+}
+
+// serveHTTP serves the web page on ln until the returned server stops.
+func (s *server) serveHTTP(ln net.Listener) *http.Server {
+	return servePage(&s.httpWG, ln, s.handler, s.logger)
 }
 
 // name, hosts and httpPort are the live settings the hub and the web page
@@ -1074,54 +717,6 @@ func (s *server) httpPort() int {
 	return s.cfg.HTTPPort
 }
 
-// effectiveDataDir is the data folder: the one config.json names, or the
-// server folder serverDir.
-func effectiveDataDir(serverDir string, cfg config.Config) string {
-	if cfg.DataDir == "" {
-		return serverDir
-	}
-	return cfg.DataDir
-}
-
-// ensureDataDir creates the data folder path when it is missing and its
-// parent exists (see ensureFolder), then its WSSData folder, and writes
-// WSSData's README.txt when it is missing.
-func ensureDataDir(path string) error {
-	if err := ensureFolder(path); err != nil {
-		return err
-	}
-	if err := ensureWSS(wssDir(path)); err != nil {
-		return fmt.Errorf("the data folder %s is not available: %w", path, err)
-	}
-	return nil
-}
-
-// ensureFolder creates the data folder path when it is missing and its
-// parent exists. A missing parent means an unmounted disk or a vanished
-// share: creating the folder there would show the user an empty server where
-// their data used to be, so it is an error instead.
-func ensureFolder(path string) error {
-	unavailable := func(err error) error {
-		return fmt.Errorf("the data folder %s is not available: %w", path, err)
-	}
-	fi, err := os.Stat(path)
-	switch {
-	case err == nil && !fi.IsDir():
-		return unavailable(errors.New("not a folder"))
-	case err == nil:
-		return nil
-	case !errors.Is(err, os.ErrNotExist):
-		return unavailable(err)
-	}
-	if _, err := os.Stat(filepath.Dir(path)); err != nil {
-		return unavailable(err)
-	}
-	if err := os.Mkdir(path, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
-		return unavailable(err)
-	}
-	return nil
-}
-
 // defaultName turns the computer's host name into the server's first name:
 // trimmed, without the ".local" macOS adds, at most 64 characters, and
 // "workspace-server" when nothing is left.
@@ -1140,19 +735,29 @@ func defaultName(host string) string {
 	return n
 }
 
-// logSink copies every log line to each writer. A writer that fails, such
-// as a closed terminal, does not keep the line from the others.
+// logSink copies every log line to out and to the open folder's log. A
+// writer that fails, such as a closed terminal, does not keep the line from
+// the other.
 type logSink struct {
-	mu sync.Mutex
-	to []io.Writer
+	out io.Writer
+
+	mu   sync.Mutex
+	file *logFile // nil without an open folder
+}
+
+func (l *logSink) setFile(f *logFile) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.file = f
 }
 
 func (l *logSink) Write(p []byte) (int, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	for _, w := range l.to {
-		_, _ = w.Write(p)
+	if l.file != nil {
+		_, _ = l.file.Write(p)
 	}
+	_, _ = l.out.Write(p)
 	return len(p), nil
 }
 

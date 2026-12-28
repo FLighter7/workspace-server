@@ -60,11 +60,10 @@ type fakeBackend struct {
 	check      DataDirCheck
 	checkErr   error
 	checked    []string
-	addErr     error // AddApp fails with it
-	dataDirs   []string
-	verdicts   []string
+	addErr     error    // AddApp fails with it
+	dataDirs   []string // "<path> <verdict> <action>", per SetDataDir
 	dataDirErr error
-	sameDir    bool
+	change     DataDirChange // what SetDataDir answers
 
 	upstream  UpstreamStatus
 	linkErr   error
@@ -176,13 +175,9 @@ func (f *fakeBackend) CheckDataDir(path string) (DataDirCheck, error) {
 	return f.check, f.checkErr
 }
 
-func (f *fakeBackend) SetDataDir(path, verdict string) (bool, error) {
-	f.dataDirs = append(f.dataDirs, path)
-	f.verdicts = append(f.verdicts, verdict)
-	if f.dataDirErr != nil {
-		return false, f.dataDirErr
-	}
-	return !f.sameDir, nil
+func (f *fakeBackend) SetDataDir(path, verdict, action string) (DataDirChange, error) {
+	f.dataDirs = append(f.dataDirs, path+" "+verdict+" "+action)
+	return f.change, f.dataDirErr
 }
 
 func newFake() *fakeBackend {
@@ -192,8 +187,8 @@ func newFake() *fakeBackend {
 			Name: "Studio", ServerID: "AbCdEfGhIjKl",
 			MDNSName: "0b7c2f1e-8d4a-4c7b-9a51-3f2e6d8c9b10.local", MDNSRunning: true,
 			Addresses: []string{"192.168.1.20"}, UDPPort: 47800, HTTPPort: testPort,
-			Program: "/Applications/ws/workspace-server", ServerDir: "/Users/a/Library/Application Support/workspace-server",
-			DataDir: "/Users/a/Data", MainServer: true, Role: "main",
+			Program: "/Applications/ws/workspace-server",
+			DataDir: "/Users/a/Data/WSSData", MainServer: true, Role: "main",
 		},
 		apps: []AppInfo{{
 			App:   apps.App{ID: "todo", Name: "Todo", Quota: apps.DefaultQuota},
@@ -581,7 +576,7 @@ func TestGuardMutatingNeedsHeader(t *testing.T) {
 		{http.MethodPost, "/api/server/stop", `{"removeAutostart":true}`},
 		{http.MethodDelete, "/api/data", ""},
 		{http.MethodDelete, "/api/server", ""},
-		{http.MethodPut, "/api/config", `{"dataDir":"/x"}`},
+		{http.MethodPut, "/api/data-dir", `{"path":"/x","verdict":"empty","action":"new"}`},
 		{http.MethodPost, "/api/upstream", `{"code":"wsrv1.x"}`},
 		{http.MethodDelete, "/api/upstream", ""},
 		{http.MethodPost, "/api/upstream/resume", `{"app":"todo"}`},
@@ -640,7 +635,7 @@ func TestGuardOrigin(t *testing.T) {
 		{http.MethodPost, "/api/server/stop", `{}`},
 		{http.MethodDelete, "/api/data", ""},
 		{http.MethodDelete, "/api/server", ""},
-		{http.MethodPut, "/api/config", `{"dataDir":"/x"}`},
+		{http.MethodPut, "/api/data-dir", `{"path":"/x","verdict":"empty","action":"new"}`},
 		{http.MethodPost, "/api/upstream", `{"code":"wsrv1.x"}`},
 		{http.MethodPost, "/api/upstream/resume", `{"app":"todo"}`},
 	} {
@@ -731,13 +726,14 @@ func TestResetAndDeleteServer(t *testing.T) {
 func TestCheckDataDir(t *testing.T) {
 	f := newFake()
 	f.check = DataDirCheck{
-		Path: "/Users/a/New", Verdict: "move", Message: "",
+		Path: "/Users/a/New", Folder: "/Users/a/New/WSSData", Verdict: "server",
 		Current: []AppData{{ID: "todo", Size: 12}}, Target: []AppData{},
+		Server: &FoundServer{Name: "Attic", Devices: 3, Copy: true},
 	}
 	h := newTestHandler(f)
 	w := serve(h, withMarker(request(http.MethodGet, "/api/data-dir?path=%2FUsers%2Fa%2FNew", "")))
 	wantStatus(t, w, http.StatusOK)
-	wantJSONBody(t, w, `{"path":"/Users/a/New","verdict":"move","message":"","current":[{"id":"todo","size":12}],"target":[]}`)
+	wantJSONBody(t, w, `{"path":"/Users/a/New","folder":"/Users/a/New/WSSData","verdict":"server","message":"","current":[{"id":"todo","size":12}],"target":[],"server":{"name":"Attic","devices":3,"copy":true}}`)
 	if !slices.Equal(f.checked, []string{"/Users/a/New"}) {
 		t.Errorf("checked %v", f.checked)
 	}
@@ -757,31 +753,27 @@ func TestCheckDataDir(t *testing.T) {
 	wantError(t, serve(h, withMarker(request(http.MethodGet, "/api/data-dir?path=%2Fx", ""))), http.StatusInternalServerError, "internal")
 
 	// Nil lists are [] in JSON.
-	f.check, f.checkErr = DataDirCheck{Path: "/x", Verdict: "switch"}, nil
+	f.check, f.checkErr = DataDirCheck{Path: "/x", Verdict: "empty"}, nil
 	w = serve(h, withMarker(request(http.MethodGet, "/api/data-dir?path=%2Fx", "")))
-	wantJSONBody(t, w, `{"path":"/x","verdict":"switch","message":"","current":[],"target":[]}`)
+	wantJSONBody(t, w, `{"path":"/x","folder":"","verdict":"empty","message":"","current":[],"target":[],"server":null}`)
 }
 
 func TestSetDataDir(t *testing.T) {
 	f := newFake()
-	w, answered := controlCall(t, f, http.MethodPut, "/api/config", `{"dataDir":"/Users/a/New","verdict":"move"}`)
+	f.change = DataDirChange{Restarting: true, HTTPPort: 5000}
+	w, answered := controlCall(t, f, http.MethodPut, "/api/data-dir", `{"path":"/Users/a/New","verdict":"server","action":"open"}`)
 	wantStatus(t, w, http.StatusAccepted)
-	wantJSONBody(t, w, `{"restarting":true}`)
-	if !slices.Equal(f.verdicts, []string{"move"}) {
-		t.Errorf("verdicts %v, want the page's", f.verdicts)
-	}
-	if !slices.Equal(f.dataDirs, []string{"/Users/a/New"}) || !slices.Equal(f.calls, []string{"restart"}) || !slices.Equal(answered, []bool{true}) {
+	wantJSONBody(t, w, `{"restarting":true,"httpPort":5000}`)
+	if !slices.Equal(f.dataDirs, []string{"/Users/a/New server open"}) || !slices.Equal(f.calls, []string{"restart"}) || !slices.Equal(answered, []bool{true}) {
 		t.Errorf("dataDirs %v, calls %v (answered first %v); want the change, then the restart after the answer", f.dataDirs, f.calls, answered)
 	}
-	if len(f.configCalls) != 0 {
-		t.Errorf("SetConfig was called too")
-	}
 
-	// The current folder: nothing to do, no restart.
+	// The open folder: nothing to do, no restart.
 	f = newFake()
-	f.sameDir = true
-	w, _ = controlCall(t, f, http.MethodPut, "/api/config", `{"dataDir":"/Users/a/Data","verdict":"same"}`)
-	wantStatus(t, w, http.StatusNoContent)
+	f.change = DataDirChange{HTTPPort: testPort}
+	w, _ = controlCall(t, f, http.MethodPut, "/api/data-dir", `{"path":"/Users/a/Data","verdict":"same","action":"open"}`)
+	wantStatus(t, w, http.StatusOK)
+	wantJSONBody(t, w, `{"restarting":false,"httpPort":47801}`)
 	if len(f.calls) != 0 {
 		t.Errorf("calls %v, want none", f.calls)
 	}
@@ -791,7 +783,6 @@ func TestSetDataDir(t *testing.T) {
 		status int
 		code   string
 	}{
-		{fmt.Errorf("%w: both hold data", ErrDataConflict), http.StatusConflict, "dataExists"},
 		{fmt.Errorf("%w: it now holds data", ErrDataChanged), http.StatusConflict, "changed"},
 		{fmt.Errorf("%w: not absolute", ErrDataInvalid), http.StatusBadRequest, "invalid"},
 		{fmt.Errorf("%w: a change is under way", ErrBusy), http.StatusConflict, "busy"},
@@ -799,26 +790,68 @@ func TestSetDataDir(t *testing.T) {
 	} {
 		f := newFake()
 		f.dataDirErr = tc.err
-		w, _ := controlCall(t, f, http.MethodPut, "/api/config", `{"dataDir":"/x","verdict":"switch"}`)
+		w, _ := controlCall(t, f, http.MethodPut, "/api/data-dir", `{"path":"/x","verdict":"empty","action":"new"}`)
 		wantError(t, w, tc.status, tc.code)
 		if len(f.calls) != 0 {
 			t.Errorf("%v: calls %v, want no restart", tc.err, f.calls)
 		}
 	}
 
-	// The data folder changes on its own, and with the verdict the page saw.
+	// The page names the folder, what it saw there, and what to do with it.
 	for _, body := range []string{
-		`{"dataDir":"/x","verdict":"switch","name":"Attic"}`,
-		`{"dataDir":"/x"}`,
-		`{"verdict":"switch"}`,
-		`{"name":"Attic","verdict":"switch"}`,
+		`{"path":"/x","verdict":"empty"}`,
+		`{"path":"/x","action":"new"}`,
+		`{"verdict":"empty","action":"new"}`,
+		`{"path":"/x","verdict":"empty","action":"new","name":"Attic"}`,
+		``,
 	} {
 		f = newFake()
-		w, _ = controlCall(t, f, http.MethodPut, "/api/config", body)
+		w, _ = controlCall(t, f, http.MethodPut, "/api/data-dir", body)
 		wantError(t, w, http.StatusBadRequest, "invalid")
-		if len(f.dataDirs)+len(f.configCalls)+len(f.calls) != 0 {
+		if len(f.dataDirs)+len(f.calls) != 0 {
 			t.Errorf("%s reached the backend", body)
 		}
+	}
+}
+
+// Without a server folder the page and the choice of one work, behind the
+// same guard; everything about a server says that there is none.
+func TestFolderHandler(t *testing.T) {
+	f := newFake()
+	f.status = Status{HTTPPort: testPort, Wanted: &WantedFolder{Path: "/x/WSSData", Reason: "not there"}, Suggested: "/Users/a/workspace-server"}
+	f.change = DataDirChange{Restarting: true, HTTPPort: testPort}
+	h := newFolderHandler(f, func() int { return testPort }, testUI)
+
+	wantStatus(t, serve(h, request(http.MethodGet, "/", "")), http.StatusOK)
+	w := serve(h, request(http.MethodGet, "/api/status", ""))
+	wantStatus(t, w, http.StatusOK)
+	var st map[string]any
+	if err := json.Unmarshal(w.Body.Bytes(), &st); err != nil {
+		t.Fatal(err)
+	}
+	if want := map[string]any{"path": "/x/WSSData", "reason": "not there"}; st["dataDir"] != "" || !reflect.DeepEqual(st["wanted"], want) {
+		t.Errorf("status %v, want no dataDir and the wanted folder", st)
+	}
+	wantStatus(t, serve(h, withMarker(request(http.MethodGet, "/api/data-dir?path=%2Fx", ""))), http.StatusOK)
+	wantStatus(t, serve(h, request(http.MethodPost, "/api/data-dir/pick", `{"title":"x"}`)), http.StatusOK)
+	wantStatus(t, serve(h, request(http.MethodPut, "/api/data-dir", `{"path":"/x","verdict":"empty","action":"new"}`)), http.StatusAccepted)
+	wantStatus(t, serve(h, request(http.MethodPost, "/api/server/stop", `{}`)), http.StatusAccepted)
+	if !slices.Equal(f.calls, []string{"restart", "stop"}) {
+		t.Errorf("calls %v", f.calls)
+	}
+
+	for _, tc := range []struct{ method, path string }{
+		{http.MethodGet, "/api/apps"}, {http.MethodGet, "/api/devices"}, {http.MethodPost, "/api/pairing"},
+		{http.MethodPut, "/api/config"}, {http.MethodDelete, "/api/server"}, {http.MethodDelete, "/api/data"},
+	} {
+		wantError(t, serve(h, request(tc.method, tc.path, "{}")), http.StatusConflict, "noFolder")
+	}
+	r := request(http.MethodPut, "/api/data-dir", `{"path":"/x","verdict":"empty","action":"new"}`)
+	r.Header.Set("Origin", "https://evil.example")
+	wantError(t, serve(h, r), http.StatusForbidden, "forbidden")
+	wantError(t, serve(h, request(http.MethodGet, "/nope", "")), http.StatusNotFound, "notFound")
+	if len(f.dataDirs) != 1 {
+		t.Errorf("changes %v, want the one from the page", f.dataDirs)
 	}
 }
 
@@ -1283,7 +1316,7 @@ func TestJSONShape(t *testing.T) {
 	}
 
 	for path, want := range map[string][]string{
-		"/api/status":   {"addresses", "dataDir", "dataFree", "folderPicker", "httpPort", "lastError", "listening", "mainServer", "mdnsName", "mdnsRunning", "name", "program", "role", "serverDir", "serverId", "term", "udpPort"},
+		"/api/status":   {"addresses", "dataDir", "dataFree", "folderPicker", "httpPort", "lastError", "listening", "mainServer", "mdnsName", "mdnsRunning", "name", "program", "role", "serverId", "suggested", "term", "udpPort", "wanted"},
 		"/api/upstream": {"apps", "connected", "halted", "linked", "subordinates", "term"},
 	} {
 		if got := keysOf(t, getObject(path)); !reflect.DeepEqual(got, want) {

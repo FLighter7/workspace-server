@@ -3,7 +3,6 @@ package main
 import (
 	"bufio"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -13,7 +12,6 @@ import (
 	"time"
 
 	"github.com/FLighter7/workspace-server/internal/autostart"
-	"github.com/FLighter7/workspace-server/internal/config"
 )
 
 // stopWait is how long start, stop and delete wait for a server to go after
@@ -40,11 +38,68 @@ func showPage(d deps, port int, wait time.Duration, done, open string) {
 	}
 }
 
+// target is the server a command means.
+type target struct {
+	wss  string // its WSSData folder; "" when it is not known
+	main bool   // the computer's own server, which autostart and the program file belong to
+	up   bool   // its page answers, on port
+	port int
+	// other is a server that is not the computer's own but answers on the
+	// default port, when the computer's own was meant and does not answer.
+	other *running
+}
+
+// locate finds the server a command means: the one of the folder dir, or,
+// when dir is "", the computer's own. That one's folder is in the autostart
+// entry, the only place on the computer that keeps it; a server started by
+// hand is found on the default port of the page.
+func locate(d deps, dir string) target {
+	entry, err := d.readEntry()
+	if err != nil {
+		fmt.Fprintf(d.stderr, "workspace-server: warning: %v\n", err)
+	}
+	entryWSS := ""
+	if entry != nil && entry.Dir != "" {
+		entryWSS = wssDir(entry.Dir)
+	}
+	t := target{main: dir == "", wss: entryWSS}
+	if dir != "" {
+		t.wss = wssDir(dir)
+		t.main = sameFolder(t.wss, entryWSS)
+	}
+	if t.wss != "" {
+		if r, ok := d.find(t.wss); ok {
+			t.up, t.port, t.main = true, r.port, t.main || r.main
+			return t
+		}
+	}
+	if dir != "" {
+		return t
+	}
+	if r, ok := d.find(""); ok && r.main {
+		t.up, t.port = true, r.port
+		if r.folder != "" {
+			t.wss = r.folder
+		}
+	} else if ok {
+		t.other = &r
+	}
+	return t
+}
+
 // interactive is what opening the program file does: it runs the server in
-// this console and opens its page, or, when the folder's server already
-// runs, opens that one's page and exits.
+// this console and opens its page, or, when a server already runs, opens
+// that one's page and exits. Without -dir any server that answers counts:
+// they run one at a time.
 func interactive(ctx context.Context, d deps, opts serverOptions) int {
-	if port, ok := d.probe(opts.Dir); ok {
+	runs := func() (int, bool) {
+		t := locate(d, opts.Dir)
+		if t.other != nil {
+			return t.other.port, true
+		}
+		return t.port, t.up
+	}
+	if port, ok := runs(); ok {
 		alreadyRunning(d, port)
 		return 0
 	}
@@ -52,12 +107,12 @@ func interactive(ctx context.Context, d deps, opts serverOptions) int {
 		showPage(d, port, autostart.PageWait, "Opened the web page: ", "Open the web page: ")
 	}
 	err := d.serve(ctx, opts, d.stderr)
-	if errors.Is(err, errAlreadyRunning) {
-		// A server the probe missed holds the folder: one that was still
-		// starting, or one on a port config.json does not name.
+	if errors.Is(err, errAlreadyRunning) || errors.Is(err, errPageBusy) {
+		// A server the search missed holds the folder or the port: one that
+		// was still starting, or one on a port config.json does not name.
 		deadline := time.Now().Add(d.retryFor)
 		for {
-			if port, ok := d.probe(opts.Dir); ok {
+			if port, ok := runs(); ok {
 				alreadyRunning(d, port)
 				return 0
 			}
@@ -77,11 +132,13 @@ func alreadyRunning(d deps, port int) {
 	showPage(d, port, autostart.PageWait, "workspace-server is already running; opened ", "workspace-server is already running; open ")
 }
 
-// start registers this program file to start at login on the default server
-// folder, runs it now (restarting a running server so that this file is the
-// one that runs), lists it among the installed programs on Windows, and
-// opens the page.
-func start(d deps) int {
+// start registers this program file to start at login on a server folder,
+// runs it now (restarting a running server so that this file is the one that
+// runs), lists it among the installed programs on Windows, and opens the
+// page. The folder is dir, where it makes a server when there is none, or
+// else the one the computer's own server has now; with neither, the page
+// asks for one.
+func start(d deps, dir string) int {
 	// First: the installed server keeps running and autostart stays as it is.
 	if d.version == devVersion {
 		return fail(d, errDevStart)
@@ -90,68 +147,107 @@ func start(d deps) int {
 	if err != nil {
 		return fail(d, err)
 	}
-	dir, err := d.defaultDir()
-	if err != nil {
-		return fail(d, err)
+	t := locate(d, "")
+	wss := t.wss
+	if dir != "" {
+		if wss, err = d.prepareFolder(dir); err != nil {
+			return fail(d, err)
+		}
 	}
-	if port, ok := d.probe(dir); ok {
+	port := savedHTTPPort(wss, d.stderr)
+	if t.other != nil && t.other.port == port && !sameFolder(t.other.folder, wss) {
+		return fail(d, fmt.Errorf("another server, in %s, has its web page on port %d; stop it first: workspace-server stop -dir \"%s\"",
+			t.other.folder, port, t.other.folder))
+	}
+	stop := []target{}
+	if t.up {
+		stop = append(stop, t)
+	}
+	if wss != "" {
+		if side, ok := d.find(wss); ok && !(t.up && side.port == t.port) {
+			stop = append(stop, target{wss: wss, up: true, port: side.port}) // run -dir on that folder
+		}
+	}
+	for _, old := range stop {
 		fmt.Fprintln(d.stdout, "Stopping the running server…")
-		if err := d.requestStop(port); err != nil {
+		if err := d.requestStop(old.port); err != nil {
 			fmt.Fprintf(d.stderr, "workspace-server: %v\n", err)
 		}
-		if !d.waitStopped(dir, stopWait) {
+		if d.waitStopped(old.port, old.wss, stopWait) {
+			continue
+		}
+		if old.main {
 			// As stop does: through the OS, for a server that does not answer.
 			if _, err := d.uninstall(); err != nil {
 				fmt.Fprintf(d.stderr, "workspace-server: %v\n", err)
 			}
-			if !d.waitStopped(dir, stopWait) {
-				return fail(d, errors.New("the running server did not stop; close its window, or run \"workspace-server stop\", and try again"))
-			}
+		}
+		if !d.waitStopped(old.port, old.wss, stopWait) {
+			return fail(d, errors.New("the running server did not stop; close its window, or run \"workspace-server stop\", and try again"))
 		}
 	}
-	port := installHTTPPort(dir, d.stderr)
-	if err := d.install(binary, dir, port); err != nil {
+	if err := d.install(binary, wss, port); err != nil {
 		return fail(d, err)
 	}
 	if err := d.registerEntry(binary, d.version); err != nil {
 		fmt.Fprintf(d.stderr, "workspace-server: warning: %v\n", err)
 	}
-	showPage(d, port, startPageWait, "Opened the web page: ", "Open the web page: ")
+	// Not only on port: a server whose folder does not open shows why on the
+	// default one.
+	for deadline := time.Now().Add(d.pageWait); ; time.Sleep(250 * time.Millisecond) {
+		if r, ok := d.find(wss); ok {
+			port = r.port
+			break
+		}
+		if time.Now().After(deadline) {
+			break
+		}
+	}
+	showPage(d, port, 0, "Opened the web page: ", "Open the web page: ")
 	return 0
 }
 
-// stopServer asks the server of dir to stop and, for the main server,
-// removes autostart, which also stops through the OS a server that did not
-// answer. It reports whether a server answered, whether autostart was
-// there, and whether a server still answers afterwards.
-func stopServer(d deps, dir string, main bool) (wasRunning, wasRegistered, stillRunning bool, err error) {
-	if port, ok := d.probe(dir); ok {
-		wasRunning = true
-		if err := d.requestStop(port); err != nil {
+// prepareFolder makes sure that the folder dir holds a server, a new one
+// when there is none, and returns its WSSData folder. A server started at
+// login makes none itself.
+func prepareFolder(dir string) (string, error) {
+	wss := wssDir(dir)
+	if hasServer(wss) {
+		return wss, nil
+	}
+	if err := os.MkdirAll(filepath.Dir(wss), 0o700); err != nil {
+		return "", fmt.Errorf("create the server folder: %w", err)
+	}
+	if _, err := createServer(dir, wss, newConfig()); err != nil {
+		return "", err
+	}
+	return wss, nil
+}
+
+// stopServer asks the server t to stop and, for the computer's own, removes
+// autostart, which also stops through the OS a server that did not answer. It
+// reports whether autostart was there, and whether a server still runs
+// afterwards.
+func stopServer(d deps, t target) (wasRegistered, stillRunning bool, err error) {
+	if t.up {
+		if err := d.requestStop(t.port); err != nil {
 			fmt.Fprintf(d.stderr, "workspace-server: %v\n", err)
 		}
-		d.waitStopped(dir, stopWait)
+		d.waitStopped(t.port, t.wss, stopWait)
 	}
-	if main {
+	if t.main {
 		if wasRegistered, err = d.uninstall(); err != nil {
-			return wasRunning, wasRegistered, false, err
+			return wasRegistered, false, err
 		}
 	}
 	// The OS-level stop of Uninstall ends a server asynchronously, and it
-	// may stop one the probe did not find: wait until the folder is free.
-	stillRunning = !d.waitStopped(dir, stopWait)
-	return wasRunning, wasRegistered, stillRunning, nil
-}
-
-// isMain reports whether dir is the default server folder.
-func isMain(d deps, dir string) bool {
-	def, err := d.defaultDir()
-	return err == nil && filepath.Clean(def) == filepath.Clean(dir)
+	// may stop one the search did not find: wait until the folder is free.
+	return wasRegistered, !d.waitStopped(t.port, t.wss, stopWait), nil
 }
 
 func stopCommand(d deps, dir string) int {
-	main := isMain(d, dir)
-	running, registered, still, err := stopServer(d, dir, main)
+	t := locate(d, dir)
+	registered, still, err := stopServer(d, t)
 	if err != nil {
 		return fail(d, err)
 	}
@@ -159,20 +255,35 @@ func stopCommand(d deps, dir string) int {
 		return fail(d, errors.New("the server is still running; close its window and try again"))
 	}
 	switch {
-	case !main && running:
+	case !t.main && t.up:
 		fmt.Fprintln(d.stdout, "Stopped the server.")
-	case !main:
+	case !t.main:
 		fmt.Fprintln(d.stdout, "Nothing to stop: the server is not running.")
-	case running && registered:
+	case t.up && registered:
 		fmt.Fprintln(d.stdout, "Stopped the server and removed autostart.")
-	case running:
+	case t.up:
 		fmt.Fprintln(d.stdout, "Stopped the server; autostart was not installed.")
 	case registered:
 		fmt.Fprintln(d.stdout, "Removed autostart; the server was not running.")
 	default:
 		fmt.Fprintln(d.stdout, "Nothing to stop: the server is not running and autostart is not installed.")
 	}
+	if !t.up && t.main {
+		describeOther(d, t, "stop")
+	}
 	return 0
+}
+
+// describeOther says how to name a server that a command without -dir did
+// not find: the one that answers on the default port but was started with
+// -dir, or one that may run on another port.
+func describeOther(d deps, t target, command string) {
+	switch {
+	case t.other != nil && t.other.folder != "":
+		fmt.Fprintf(d.stdout, "Another server runs on %s; for that one: workspace-server %s -dir \"%s\"\n", t.other.folder, command, t.other.folder)
+	case t.wss == "":
+		fmt.Fprintf(d.stdout, "If a server runs on another port, name its folder: workspace-server %s -dir <folder>\n", command)
+	}
 }
 
 // readLine reads one line of in, or gives up when ctx is done, as when the
@@ -192,7 +303,7 @@ func readLine(ctx context.Context, in *bufio.Reader) (string, bool) {
 	}
 }
 
-func deleteCommand(ctx context.Context, d deps, o stopOptions) int {
+func deleteCommand(ctx context.Context, d deps, o controlOptions) int {
 	in := bufio.NewReader(d.stdin)
 	if o.pause {
 		// The Windows uninstaller's window closes when this exits; keep it
@@ -205,26 +316,28 @@ func deleteCommand(ctx context.Context, d deps, o stopOptions) int {
 			readLine(ctx, in)
 		}()
 	}
-	if def, err := d.defaultDir(); err == nil {
-		if err := checkDevDirs(d.version, def, o.dir, readDataDir(o.dir)); err != nil {
-			fmt.Fprintln(d.stdout, "Nothing was deleted.")
-			return fail(d, err)
-		}
+	t := locate(d, o.dir)
+	err := error(nil)
+	if t.main && d.version == devVersion {
+		err = errDevDelete
+	} else if t.wss != "" {
+		err = checkDev(d.version, t.wss)
 	}
-	main := isMain(d, o.dir)
+	if err != nil {
+		fmt.Fprintln(d.stdout, "Nothing was deleted.")
+		return fail(d, err)
+	}
 	if !o.yes && !d.isTerminal() {
 		fmt.Fprintln(d.stderr, "workspace-server: delete asks for confirmation; run it in a terminal, or add --yes")
 		return 2
 	}
 	exe := ""
-	if main {
-		var err error
+	if t.main {
 		if exe, err = d.binaryPath(); err != nil {
 			fmt.Fprintf(d.stderr, "workspace-server: warning: %v\n", err)
 		}
 	}
-	dataDir := readDataDir(o.dir)
-	if !describeDeletion(d, o.dir, dataDir, exe, main) {
+	if !describeDeletion(d, t, exe) {
 		return 0
 	}
 	if !o.yes {
@@ -238,7 +351,8 @@ func deleteCommand(ctx context.Context, d deps, o stopOptions) int {
 			return 1
 		}
 	}
-	_, _, still, err := stopServer(d, o.dir, main)
+	hasFiles := t.wss != "" && hasServer(t.wss)
+	_, still, err := stopServer(d, t)
 	if err != nil {
 		return fail(d, fmt.Errorf("%w; nothing was deleted", err))
 	}
@@ -253,11 +367,10 @@ func deleteCommand(ctx context.Context, d deps, o stopOptions) int {
 			fmt.Fprintf(d.stderr, "workspace-server: %s: %v\n", what, err)
 		}
 	}
-	if filepath.Clean(dataDir) != filepath.Clean(o.dir) {
-		step("delete the data in "+dataDir, d.removeData(dataDir))
+	if hasFiles {
+		step("delete the server in "+t.wss, d.removeServer(t.wss))
 	}
-	step("delete "+o.dir, d.removeServerDir(o.dir))
-	if main {
+	if t.main {
 		step("remove the program from the list of installed programs", d.unregisterEntry())
 		if exe != "" {
 			if err := d.removeProgram(exe); err != nil {
@@ -276,54 +389,38 @@ func deleteCommand(ctx context.Context, d deps, o stopOptions) int {
 	return 0
 }
 
-// readDataDir returns the data folder config.json in the server folder dir
-// names, or dir itself; it never creates the file.
-func readDataDir(dir string) string {
-	data, err := os.ReadFile(filepath.Join(dir, configFile))
-	if err != nil {
-		return dir
-	}
-	var c config.Config
-	if json.Unmarshal(data, &c) != nil || c.DataDir == "" || !filepath.IsAbs(c.DataDir) {
-		return dir
-	}
-	return c.DataDir
-}
-
 // describeDeletion prints what delete removes, and reports false when
-// there is nothing at all: a side server whose folder does not exist. The
-// numbers are best effort.
-func describeDeletion(d deps, dir, dataDir, exe string, main bool) bool {
-	if _, err := os.Stat(dir); errors.Is(err, os.ErrNotExist) {
-		fmt.Fprintf(d.stdout, "Nothing to delete in %s: it does not exist.\n", dir)
-		if !main {
+// there is nothing at all: a folder without a server that is not the
+// computer's own. The numbers are best effort.
+func describeDeletion(d deps, t target, exe string) bool {
+	found := t.wss != "" && hasServer(t.wss)
+	switch {
+	case t.wss == "":
+		fmt.Fprintln(d.stdout, "The server's folder is not known, so its data stays where it is.")
+		describeOther(d, t, "delete")
+	case !found:
+		fmt.Fprintf(d.stdout, "Nothing to delete in %s: it holds no server.\n", t.wss)
+		if !t.main {
 			return false
 		}
-		// The program file and autostart may still be there.
-		fmt.Fprintln(d.stdout, "This deletes:")
-		if exe != "" {
-			fmt.Fprintf(d.stdout, "  the program file: %s\n", exe)
-		}
-		fmt.Fprintln(d.stdout, "  autostart at login")
-		return true
 	}
 	fmt.Fprintln(d.stdout, "This deletes:")
-	fmt.Fprintf(d.stdout, "  the server folder: %s\n", dir)
-	apps, _ := listAppData(wssDir(dataDir))
-	fmt.Fprintf(d.stdout, "  the apps' data: %s, %s in files",
-		plural(len(apps), "app", "apps"), byteCount(treeSize(appsRoot(dataDir))))
-	if filepath.Clean(dataDir) != filepath.Clean(dir) {
-		fmt.Fprintf(d.stdout, ", in %s", wssDir(dataDir))
+	if found {
+		fmt.Fprintf(d.stdout, "  the server folder: %s\n", t.wss)
+		apps, _ := listAppData(t.wss)
+		fmt.Fprintf(d.stdout, "  the apps' data: %s, %s in files\n",
+			plural(len(apps), "app", "apps"), byteCount(treeSize(filepath.Join(t.wss, storeDir))))
+		fmt.Fprintf(d.stdout, "  %s\n", plural(countDevices(t.wss), "paired device", "paired devices"))
 	}
-	fmt.Fprintln(d.stdout)
-	fmt.Fprintf(d.stdout, "  %s\n", plural(countDevices(dir), "paired device", "paired devices"))
-	if main {
+	if t.main {
 		if exe != "" {
 			fmt.Fprintf(d.stdout, "  the program file: %s\n", exe)
 		}
 		fmt.Fprintln(d.stdout, "  autostart at login")
 	}
-	fmt.Fprintln(d.stdout, "Every device will have to pair again.")
+	if found {
+		fmt.Fprintln(d.stdout, "Every device will have to pair again.")
+	}
 	return true
 }
 
@@ -356,19 +453,4 @@ func treeSize(dir string) int64 {
 		return nil
 	})
 	return total
-}
-
-// countDevices counts the entries of devices.json in dir.
-func countDevices(dir string) int {
-	data, err := os.ReadFile(filepath.Join(dir, devicesFile))
-	if err != nil {
-		return 0
-	}
-	var f struct {
-		Devices []json.RawMessage `json:"devices"`
-	}
-	if json.Unmarshal(data, &f) != nil {
-		return 0
-	}
-	return len(f.Devices)
 }

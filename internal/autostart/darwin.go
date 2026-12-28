@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"time"
+
+	"github.com/FLighter7/workspace-server/internal/fsutil"
 )
 
 // Install writes the LaunchAgent that runs binary on the server folder dir
@@ -49,6 +51,40 @@ func Install(binary, dir string, httpPort int) error {
 	}
 	fmt.Fprintf(Out, "Wrote %s and started the server; it starts at login.\n", plist)
 	return nil
+}
+
+// Read returns the LaunchAgent, or nil when there is none.
+func Read() (*Entry, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return nil, fmt.Errorf("find the home directory: %w", err)
+	}
+	return readEntry(launchdPlistPath(home), parsePlist)
+}
+
+// SetDir rewrites the plist and loads nothing: launchd reads it at the next
+// login. Until then it restarts a crashed server with the old one, which is
+// what LoginDir is for.
+func SetDir(dir string) error {
+	e, err := Read()
+	if err != nil || e == nil || e.Dir == dir {
+		return err
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return fmt.Errorf("find the home directory: %w", err)
+	}
+	return fsutil.WriteFileAtomic(launchdPlistPath(home), []byte(LaunchdPlist(e.Binary, dir)), 0o644)
+}
+
+// LoginDir returns the folder a server that launchd started with dir opens:
+// the plist's, since launchd may still run the definition it read at login,
+// from before a SetDir. A plist that cannot be read leaves dir.
+func LoginDir(dir string) string {
+	if e, err := Read(); err == nil && e != nil {
+		return e.Dir
+	}
+	return dir
 }
 
 // Unregister deletes the plist and then unloads the agent, without stopping

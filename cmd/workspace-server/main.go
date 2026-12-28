@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -15,8 +14,6 @@ import (
 	"time"
 
 	"github.com/FLighter7/workspace-server/internal/autostart"
-	"github.com/FLighter7/workspace-server/internal/config"
-	"github.com/FLighter7/workspace-server/internal/datadir"
 	"github.com/FLighter7/workspace-server/internal/program"
 )
 
@@ -24,34 +21,37 @@ import (
 var version = "dev"
 
 const usage = `usage: workspace-server [-dir <dir>] [-udp-port <n>] [-http-port <n>]
-       workspace-server run [-dir <dir>] [-udp-port <n>] [-http-port <n>] [-background]
-       workspace-server start
+       workspace-server run [-dir <dir>] [-udp-port <n>] [-http-port <n>] [-background] [-login]
+       workspace-server start [-dir <dir>]
        workspace-server stop [-dir <dir>]
        workspace-server delete [-dir <dir>] [--yes] [--pause]
        workspace-server version
 
 commands:
-  (none)   run the server here and open its web page; if it already runs,
-           open its page (this is what opening the program file does)
+  (none)   run the server here and open its web page, which asks for the
+           server folder; if a server already runs, open its page (this is
+           what opening the program file does)
   run      run the server here, without opening the page (for scripts)
   start    run the server in the background, start it at every login, and
            open its web page; a running server is restarted
   stop     stop the server and stop starting it at login; nothing is deleted
-  delete   stop the server, stop starting it at login, and delete its data,
-           its settings and the program file, after asking
+  delete   stop the server, stop starting it at login, and delete its folder
+           and the program file, after asking
   version  print the version
 
 flags:
-  -dir <dir>        the server folder: settings, identity, devices, log;
-                    by default
-                      macOS: ~/Library/Application Support/workspace-server
-                      Windows: %APPDATA%\workspace-server
-                      Linux: $XDG_DATA_HOME/workspace-server
-                             (~/.local/share/workspace-server)
+  -dir <dir>        the server folder: everything of the server is in its
+                    WSSData folder. run and start make a new server where
+                    there is none. Without it, run asks for the folder on the
+                    web page, and start, stop and delete take the server that
+                    runs or that starts at login.
   -udp-port <n>     the UDP port devices connect to, for this run only
   -http-port <n>    the port of the web page on 127.0.0.1, for this run only
   -background       release the console window at start (Windows; for
                     autostart)
+  -login            the folder is the one of this computer's own server: wait
+                    for it when it cannot be opened, and never make a new one
+                    (for autostart)
   --yes             delete without asking
   --pause           wait for Enter at the end (for the Windows uninstaller)
 `
@@ -80,10 +80,12 @@ type deps struct {
 	version string // the build's; devVersion for a development build
 
 	serve       serveFunc
-	probe       func(dir string) (port int, ok bool)
+	find        func(wss string) (running, bool)
 	requestStop func(port int) error
-	waitStopped func(dir string, timeout time.Duration) bool
+	waitStopped func(port int, wss string, timeout time.Duration) bool
 
+	readEntry func() (*autostart.Entry, error)
+	loginDir  func(dir string) string
 	install   func(binary, dir string, httpPort int) error
 	uninstall func() (removed bool, err error)
 	openPage  func(httpPort int, wait time.Duration) (answered, opened bool)
@@ -91,11 +93,10 @@ type deps struct {
 	registerEntry   func(exe, version string) error
 	unregisterEntry func() error
 	removeProgram   func(path string) error
-	removeServerDir func(dir string) error
-	removeData      func(dir string) error
+	prepareFolder   func(dir string) (wss string, err error)
+	removeServer    func(wss string) error
 
 	binaryPath    func() (string, error)
-	defaultDir    func() (string, error)
 	detachConsole func()
 
 	stdin          io.Reader
@@ -105,40 +106,45 @@ type deps struct {
 	// retryFor is how long interactive mode waits for a server that holds
 	// the folder's lock to answer.
 	retryFor time.Duration
+	// pageWait is how long start waits for the page of the server it has
+	// just started.
+	pageWait time.Duration
 }
 
 func realDeps() deps {
 	return deps{
 		version:         version,
 		serve:           runServer,
-		probe:           probeServer,
+		find:            findServer,
 		requestStop:     requestStop,
 		waitStopped:     waitStopped,
+		readEntry:       autostart.Read,
+		loginDir:        autostart.LoginDir,
 		install:         autostart.Install,
 		uninstall:       autostart.Uninstall,
 		openPage:        autostart.OpenPage,
 		registerEntry:   program.Register,
 		unregisterEntry: program.Unregister,
 		removeProgram:   program.Remove,
-		removeServerDir: removeServerDir,
-		removeData:      removeData,
+		prepareFolder:   prepareFolder,
+		removeServer:    removeServer,
 		binaryPath:      autostart.BinaryPath,
-		defaultDir:      datadir.Default,
 		detachConsole:   detachConsole,
 		stdin:           os.Stdin,
 		isTerminal:      stdinIsTerminal,
 		stdout:          os.Stdout,
 		stderr:          os.Stderr,
 		retryFor:        3 * time.Second,
+		pageWait:        startPageWait,
 	}
 }
 
-// serverDirOf returns the server folder a -dir value names: the default one
-// when it is empty, otherwise the value made absolute and clean, so that it
-// compares equal to the paths the server and the page derive from it.
-func serverDirOf(d deps, dir string) (string, error) {
+// absDir makes the folder a -dir flag names absolute and clean, so that it
+// compares equal to the paths the server and the page derive from it; ""
+// stays "".
+func absDir(dir string) (string, error) {
 	if dir == "" {
-		return d.defaultDir()
+		return "", nil
 	}
 	return filepath.Abs(dir)
 }
@@ -162,7 +168,10 @@ func run(ctx context.Context, args []string, d deps) int {
 		if opts.Background {
 			d.detachConsole()
 		}
-		if opts.Dir, err = serverDirOf(d, opts.Dir); err != nil {
+		if opts.Login {
+			opts.Dir = d.loginDir(opts.Dir)
+		}
+		if opts.Dir, err = absDir(opts.Dir); err != nil {
 			return fail(d, err)
 		}
 		if cmd == "run" {
@@ -172,24 +181,21 @@ func run(ctx context.Context, args []string, d deps) int {
 			return 0
 		}
 		return interactive(ctx, d, opts)
-	case "start":
-		if len(args) > 0 {
-			fmt.Fprintf(d.stderr, "unexpected argument %q\n%s", args[0], usage)
-			return 2
-		}
-		return start(d)
-	case "stop", "delete":
-		o, err := parseStopFlags(cmd, args, d.stderr)
+	case "start", "stop", "delete":
+		o, err := parseControlFlags(cmd, args, d.stderr)
 		if errors.Is(err, flag.ErrHelp) {
 			return 0
 		}
 		if err != nil {
 			return 2
 		}
-		if o.dir, err = serverDirOf(d, o.dir); err != nil {
+		if o.dir, err = absDir(o.dir); err != nil {
 			return fail(d, err)
 		}
-		if cmd == "stop" {
+		switch cmd {
+		case "start":
+			return start(d, o.dir)
+		case "stop":
 			return stopCommand(d, o.dir)
 		}
 		return deleteCommand(ctx, d, o)
@@ -209,7 +215,7 @@ func fail(d deps, err error) int {
 }
 
 // parseRunFlags parses the flags of run and of interactive mode. An empty
-// Dir means the default server folder. On an error it has printed the error
+// Dir means none was named. On an error it has printed the error
 // and the usage to stderr; on -h the usage alone, and the error is
 // flag.ErrHelp.
 func parseRunFlags(args []string, stderr io.Writer) (serverOptions, error) {
@@ -221,6 +227,7 @@ func parseRunFlags(args []string, stderr io.Writer) (serverOptions, error) {
 	fs.IntVar(&opts.UDPPort, "udp-port", 0, "")
 	fs.IntVar(&opts.HTTPPort, "http-port", 0, "")
 	fs.BoolVar(&opts.Background, "background", false, "")
+	fs.BoolVar(&opts.Login, "login", false, "")
 	if err := fs.Parse(args); err != nil {
 		return serverOptions{}, err
 	}
@@ -233,14 +240,14 @@ func parseRunFlags(args []string, stderr io.Writer) (serverOptions, error) {
 	return opts, nil
 }
 
-// stopOptions are the flags of stop and delete.
-type stopOptions struct {
+// controlOptions are the flags of start, stop and delete.
+type controlOptions struct {
 	dir        string
 	yes, pause bool
 }
 
-func parseStopFlags(cmd string, args []string, stderr io.Writer) (stopOptions, error) {
-	var o stopOptions
+func parseControlFlags(cmd string, args []string, stderr io.Writer) (controlOptions, error) {
+	var o controlOptions
 	fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	fs.Usage = func() { fmt.Fprint(stderr, usage) }
@@ -250,36 +257,13 @@ func parseStopFlags(cmd string, args []string, stderr io.Writer) (stopOptions, e
 		fs.BoolVar(&o.pause, "pause", false, "")
 	}
 	if err := fs.Parse(args); err != nil {
-		return stopOptions{}, err
+		return controlOptions{}, err
 	}
 	if fs.NArg() > 0 {
 		err := fmt.Errorf("unexpected argument %q", fs.Arg(0))
 		fmt.Fprintf(stderr, "%v\n", err)
 		fs.Usage()
-		return stopOptions{}, err
+		return controlOptions{}, err
 	}
 	return o, nil
-}
-
-// installHTTPPort reads the HTTP port from config.json in dir without
-// creating it. A missing file means the default port; an unreadable or
-// invalid one means the default port and a warning.
-func installHTTPPort(dir string, stderr io.Writer) int {
-	file := filepath.Join(dir, "config.json")
-	data, err := os.ReadFile(file)
-	if errors.Is(err, os.ErrNotExist) {
-		return config.DefaultHTTPPort
-	}
-	var c config.Config
-	if err == nil {
-		if err = json.Unmarshal(data, &c); err == nil {
-			err = c.Validate()
-		}
-	}
-	if err != nil {
-		fmt.Fprintf(stderr, "workspace-server: warning: %s: %v; opening the page on the default port %d\n",
-			file, err, config.DefaultHTTPPort)
-		return config.DefaultHTTPPort
-	}
-	return c.HTTPPort
 }

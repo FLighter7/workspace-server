@@ -25,7 +25,9 @@ import (
 	"github.com/FLighter7/workspace-server/internal/upstream"
 )
 
-// Status is what the Server section shows.
+// Status is what the Server section shows. Without a server folder only
+// HTTPPort, Program, MainServer, LastError, FolderPicker, Wanted and
+// Suggested mean anything.
 type Status struct {
 	Name        string   `json:"name"`
 	ServerID    string   `json:"serverId"`
@@ -36,29 +38,56 @@ type Status struct {
 	UDPPort     int      `json:"udpPort"`
 	HTTPPort    int      `json:"httpPort"`
 	Program     string   `json:"program"`    // the program file
-	ServerDir   string   `json:"serverDir"`  // settings, identity, devices, log
-	DataDir     string   `json:"dataDir"`    // the WSSData folder that holds the apps' data; never empty
-	DataFree    *int64   `json:"dataFree"`   // bytes still free for the data folder on its volume; nil when unknown
-	MainServer  bool     `json:"mainServer"` // the default server folder: owns autostart and the program file
-	LastError   string   `json:"lastError"`  // why the last reset or data move failed; "" when none did
+	DataDir     string   `json:"dataDir"`    // the WSSData folder of the server; "" while none is open
+	DataFree    *int64   `json:"dataFree"`   // bytes still free for the folder on its volume; nil when unknown
+	MainServer  bool     `json:"mainServer"` // the computer's own server: owns autostart and the program file
+	LastError   string   `json:"lastError"`  // why the last reset, restart or change of the folder failed; "" when none did
 	Role        string   `json:"role"`       // "main", or "subordinate" while linked to an upstream server
 	Term        int      `json:"term"`       // the family's term (see docs/architecture.md, "Switching the main")
 	// FolderPicker: the server can show the system's window to choose a
 	// folder in (PickFolder), on this computer.
 	FolderPicker bool `json:"folderPicker"`
+	// Wanted is the folder the server opens by itself once it can, while
+	// none is open; nil without one.
+	Wanted *WantedFolder `json:"wanted"`
+	// Suggested is the folder to offer first, while none is open.
+	Suggested string `json:"suggested"`
 }
 
-// DataDirCheck is what changing the data folder to Path would do. Verdict is
-// one of same, create, move, switch, adopt, conflict, unavailable.
+// WantedFolder is a server folder that does not open now, and why.
+type WantedFolder struct {
+	Path   string `json:"path"`
+	Reason string `json:"reason"`
+}
+
+// DataDirCheck is what the folder Path holds. Verdict is one of same (the
+// open folder), empty (neither a server nor data; it may be missing), data
+// (apps' data without a server), server, unavailable.
 type DataDirCheck struct {
-	Path    string    `json:"path"`
-	Verdict string    `json:"verdict"`
-	Message string    `json:"message"`
-	Current []AppData `json:"current"` // the apps' data in the current folder
-	Target  []AppData `json:"target"`  // the apps' data already in Path
+	Path    string       `json:"path"`
+	Folder  string       `json:"folder"` // its WSSData folder, where the server is or would be
+	Verdict string       `json:"verdict"`
+	Message string       `json:"message"`
+	Current []AppData    `json:"current"` // the open server's apps
+	Target  []AppData    `json:"target"`  // the apps' data already in Path
+	Server  *FoundServer `json:"server"`  // the server in Path; nil without one
 }
 
-// AppData is an app's data in a data folder: the bytes of its files.
+// FoundServer is the server a folder holds.
+type FoundServer struct {
+	Name    string `json:"name"`
+	Devices int    `json:"devices"` // paired with it
+	Copy    bool   `json:"copy"`    // a copy of the open server, or what it was copied from
+}
+
+// DataDirChange is what a change of the folder leads to: a restart, unless
+// the folder is the open one, and the port of the page after it.
+type DataDirChange struct {
+	Restarting bool `json:"restarting"`
+	HTTPPort   int  `json:"httpPort"`
+}
+
+// AppData is an app's data in a server folder: the bytes of its files.
 type AppData struct {
 	ID   string `json:"id"`
 	Size int64  `json:"size"`
@@ -66,13 +95,11 @@ type AppData struct {
 
 // SetDataDir's errors, which the page shows differently.
 var (
-	// ErrDataConflict: both the current and the new folder hold data.
-	ErrDataConflict = errors.New("the folder already holds data of a workspace-server")
 	// ErrDataChanged: the new folder changed since the page checked it.
 	ErrDataChanged = errors.New("the folder changed since it was checked")
-	// ErrDataInvalid: the folder cannot be used.
+	// ErrDataInvalid: the folder cannot be used, or not in that way.
 	ErrDataInvalid = errors.New("the folder cannot be used")
-	// ErrBusy: the server is already changing its data folder or stopping.
+	// ErrBusy: the server is already changing its folder or stopping.
 	ErrBusy = errors.New("the server is already being changed or stopped")
 	// ErrPickerOpen: the window to choose a folder in is open already.
 	ErrPickerOpen = errors.New("the window to choose a folder in is open already")
@@ -168,9 +195,42 @@ type UpstreamStatus struct {
 	Subordinates int `json:"subordinates"`
 }
 
+// FolderBackend is what the page manages with a server folder open or
+// without one.
+type FolderBackend interface {
+	Status() Status
+
+	// The handlers answer first and call Stop and Restart after: each ends
+	// what runs once the answer is out. A call while one is pending is
+	// ignored.
+
+	// Stop stops the server; removeAutostart also removes it from the login
+	// items as it exits.
+	Stop(removeAutostart bool)
+	// CheckDataDir tells what the folder path holds. Its error is a failure
+	// to read the open one.
+	CheckDataDir(path string) (DataDirCheck, error)
+	// SetDataDir checks path again and records what to do with it: "open"
+	// the server in it, make a "new" one, or "move" the open one there.
+	// Restart must follow when the change says so. verdict is the one the
+	// page saw from CheckDataDir; a different one now is ErrDataChanged, so
+	// that the user never gets a change they did not see. Its errors wrap
+	// ErrDataChanged, ErrDataInvalid or ErrBusy, or are internal.
+	SetDataDir(path, verdict, action string) (DataDirChange, error)
+	// PickFolder shows the system's window to choose a folder in, on this
+	// computer, titled title and open at start (or the nearest folder above
+	// it that exists; the server folder when start is not an absolute path),
+	// and waits for it. It returns the folder chosen, or "" when the window
+	// was closed without a choice; cancelling ctx closes the window. Its
+	// errors wrap ErrPickerOpen or ErrNoPicker, or ctx's, or are internal.
+	PickFolder(ctx context.Context, title, start string) (string, error)
+	// Restart applies what SetDataDir recorded.
+	Restart()
+}
+
 // Backend is the server as the page manages it.
 type Backend interface {
-	Status() Status
+	FolderBackend
 	// SetConfig changes the fields that are not nil. Its error is shown to
 	// the user as the reason the values were refused.
 	SetConfig(name *string, udpPort, httpPort *int) error
@@ -228,36 +288,11 @@ type Backend interface {
 	// newest first.
 	Refusals() []pairing.Refusal
 
-	// The server controls. The handlers answer first and call these after:
-	// each makes the server stop or restart once the answer is out. A call
-	// while one is pending is ignored.
-
-	// Stop stops the server; removeAutostart also removes it from the login
-	// items as it exits.
-	Stop(removeAutostart bool)
-	// Reset restarts the server as if new, keeping its settings.
+	// Reset restarts the server as if new, keeping its settings. It and
+	// DeleteServer are called as Stop is.
 	Reset()
 	// DeleteServer stops the server and removes it from the machine.
 	DeleteServer()
-	// CheckDataDir tells what changing the data folder to path would do. Its
-	// error is a failure to read the current data.
-	CheckDataDir(path string) (DataDirCheck, error)
-	// SetDataDir checks path again and records the change; restart reports
-	// whether Restart must follow (false: path is the current folder).
-	// verdict is the one the page saw from CheckDataDir; a different one now
-	// is ErrDataChanged, so that the user never gets a move they did not
-	// see. Its errors wrap ErrDataConflict, ErrDataChanged, ErrDataInvalid
-	// or ErrBusy, or are internal.
-	SetDataDir(path, verdict string) (restart bool, err error)
-	// PickFolder shows the system's window to choose a folder in, on this
-	// computer, titled title and open at start (or the nearest folder above
-	// it that exists; the data folder when start is not an absolute path),
-	// and waits for it. It returns the folder chosen, or "" when the window
-	// was closed without a choice; cancelling ctx closes the window. Its
-	// errors wrap ErrPickerOpen or ErrNoPicker, or ctx's, or are internal.
-	PickFolder(ctx context.Context, title, start string) (string, error)
-	// Restart restarts the server to apply what SetDataDir recorded.
-	Restart()
 
 	// Upstream reports the link to an upstream server.
 	Upstream() UpstreamStatus
@@ -311,15 +346,40 @@ func NewHandler(b Backend, port func() int) http.Handler {
 	return newHandler(b, port, builtPage())
 }
 
-// newHandler serves the page from ui: index.html at its root, the files it
-// loads under assets/.
-func newHandler(b Backend, port func() int, ui fs.FS) http.Handler {
-	a := &api{b: b}
+// NewFolderHandler is NewHandler for a server without an open folder: the
+// page, which asks for one, and the part of the API it needs for that. The
+// rest of the API answers 409 noFolder.
+func NewFolderHandler(b FolderBackend, port func() int) http.Handler {
+	return newFolderHandler(b, port, builtPage())
+}
+
+func newFolderHandler(b FolderBackend, port func() int, ui fs.FS) http.Handler {
+	mux := folderMux(b, ui)
+	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
+		writeError(w, http.StatusConflict, codeNoFolder, "no server folder is open")
+	})
+	return guard(port, jsonErrors(mux))
+}
+
+// folderMux serves the page from ui, index.html at its root and the files it
+// loads under assets/, and the API of FolderBackend.
+func folderMux(b FolderBackend, ui fs.FS) *http.ServeMux {
+	a := &folderAPI{b: b}
 	p := newPage(ui)
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", p.serve)
 	mux.HandleFunc("GET /assets/{file}", p.serveAsset)
 	mux.HandleFunc("GET /api/status", a.status)
+	mux.HandleFunc("POST /api/server/stop", a.stopServer)
+	mux.HandleFunc("GET /api/data-dir", a.checkDataDir)
+	mux.HandleFunc("PUT /api/data-dir", a.setDataDir)
+	mux.HandleFunc("POST /api/data-dir/pick", a.pickFolder)
+	return mux
+}
+
+func newHandler(b Backend, port func() int, ui fs.FS) http.Handler {
+	a := &api{b: b}
+	mux := folderMux(b, ui)
 	mux.HandleFunc("PUT /api/config", a.setConfig)
 	mux.HandleFunc("GET /api/apps", a.listApps)
 	mux.HandleFunc("POST /api/apps", a.addApp)
@@ -335,11 +395,8 @@ func newHandler(b Backend, port func() int, ui fs.FS) http.Handler {
 	mux.HandleFunc("DELETE /api/machines/{id}", a.removeMachine)
 	mux.HandleFunc("POST /api/pairing", a.issuePairing)
 	mux.HandleFunc("GET /api/pairing/refusals", a.refusals)
-	mux.HandleFunc("POST /api/server/stop", a.stopServer)
 	mux.HandleFunc("DELETE /api/server", a.deleteServer)
 	mux.HandleFunc("DELETE /api/data", a.resetData)
-	mux.HandleFunc("GET /api/data-dir", a.checkDataDir)
-	mux.HandleFunc("POST /api/data-dir/pick", a.pickFolder)
 	mux.HandleFunc("GET /api/upstream", a.upstreamStatus)
 	mux.HandleFunc("POST /api/upstream", a.linkUpstream)
 	mux.HandleFunc("DELETE /api/upstream", a.unlinkUpstream)
