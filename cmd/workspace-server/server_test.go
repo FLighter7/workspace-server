@@ -130,10 +130,10 @@ func TestRunServerKeepsTheDataInTheDataFolder(t *testing.T) {
 	dataDir := filepath.Join(t.TempDir(), "data") // missing; its parent exists
 	udp, port := freePorts(t)
 	writeConfig(t, dir, config.Config{Name: "Desk", UDPPort: udp, HTTPPort: port, DataDir: dataDir})
-	if err := os.MkdirAll(filepath.Join(dataDir, "WSS-Data", "apps", "todo"), 0o700); err != nil {
+	if err := os.MkdirAll(filepath.Join(dataDir, "WSSData", "apps", "todo"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dataDir, "WSS-Data", "apps", "todo", "data.json"), []byte(`{"a":1}`), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dataDir, "WSSData", "apps", "todo", "data.json"), []byte(`{"a":1}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 
@@ -153,8 +153,8 @@ func TestRunServerKeepsTheDataInTheDataFolder(t *testing.T) {
 			t.Errorf("%s is in the data folder", name)
 		}
 	}
-	if _, err := os.Stat(filepath.Join(dir, "WSS-Data")); err == nil {
-		t.Errorf("the server folder has a WSS-Data folder; the data belongs in %s", dataDir)
+	if _, err := os.Stat(filepath.Join(dir, "WSSData")); err == nil {
+		t.Errorf("the server folder has a WSSData folder; the data belongs in %s", dataDir)
 	}
 }
 
@@ -168,7 +168,7 @@ func TestRunServerCreatesTheDataFolder(t *testing.T) {
 	if fi, err := os.Stat(dataDir); err != nil || !fi.IsDir() {
 		t.Errorf("the data folder was not created: %v", err)
 	}
-	if b, err := os.ReadFile(filepath.Join(dataDir, "WSS-Data", "README.txt")); err != nil || string(b) != readmeText {
+	if b, err := os.ReadFile(filepath.Join(dataDir, "WSSData", "README.txt")); err != nil || string(b) != readmeText {
 		t.Errorf("README.txt in the new data folder: %q, %v", b, err)
 	}
 }
@@ -777,7 +777,7 @@ func (ts *testServer) send(t *testing.T, method, path, body string) (int, string
 	return code, string(data)
 }
 
-// document reads the app's data.json in the WSS-Data folder the server's
+// document reads the app's data.json in the WSSData folder the server's
 // status names, as todo keeps it; ok is false when there is none.
 func (ts *testServer) document(t *testing.T, app string) (body string, ok bool) {
 	t.Helper()

@@ -25,7 +25,7 @@ func TestAppsListTheFolderAndNoDivergence(t *testing.T) {
 	if list[0].Folder != "" {
 		t.Errorf("folder = %q with no folder on disk, want none", list[0].Folder)
 	}
-	want := filepath.Join(dir, "WSS-Data", "apps", "todo")
+	want := filepath.Join(dir, "WSSData", "apps", "todo")
 	if err := os.MkdirAll(want, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -98,7 +98,7 @@ func TestSetQuotaUnderTheFilesIsRefused(t *testing.T) {
 }
 
 // OpenFolder opens the app's folder, or while it has none the nearest
-// folder above it that exists, up to WSS-Data, and creates nothing; nothing
+// folder above it that exists, up to WSSData, and creates nothing; nothing
 // for an app the server does not serve.
 func TestOpenFolderOpensTheAppsFolder(t *testing.T) {
 	s, dir := newTestServer(t, io.Discard)
@@ -107,7 +107,7 @@ func TestOpenFolderOpensTheAppsFolder(t *testing.T) {
 		opened = append(opened, path)
 		return nil
 	}
-	appDir := filepath.Join(dir, "WSS-Data", "apps", "todo")
+	appDir := filepath.Join(dir, "WSSData", "apps", "todo")
 	if err := os.RemoveAll(appDir); err != nil {
 		t.Fatal(err)
 	}
@@ -129,7 +129,7 @@ func TestOpenFolderOpensTheAppsFolder(t *testing.T) {
 	if err := s.OpenFolder("todo"); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{filepath.Join(dir, "WSS-Data"), filepath.Join(dir, "WSS-Data", "apps"), appDir}
+	want := []string{filepath.Join(dir, "WSSData"), filepath.Join(dir, "WSSData", "apps"), appDir}
 	if !slices.Equal(opened, want) {
 		t.Errorf("opened %v, want %v", opened, want)
 	}
@@ -172,7 +172,7 @@ func TestPickFolderOneAtATime(t *testing.T) {
 	if _, err := s.PickFolder(context.Background(), "Choose", "relative"); err != nil {
 		t.Fatal(err)
 	}
-	want := []call{{"Choose", given}, {"Choose", filepath.Join(dir, "WSS-Data")}}
+	want := []call{{"Choose", given}, {"Choose", filepath.Join(dir, "WSSData")}}
 	if !slices.Equal(calls, want) {
 		t.Errorf("calls = %v, want %v", calls, want)
 	}

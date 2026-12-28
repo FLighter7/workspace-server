@@ -34,10 +34,10 @@ interface Status {
 	serverId: string;
 }
 
-/** Writes todo's data.json into a server folder's WSS-Data before it starts. */
+/** Writes todo's data.json into a server folder's WSSData before it starts. */
 function seed(dir: string, body: string): void {
-	mkdirSync(join(dir, 'WSS-Data', 'apps', 'todo'), { recursive: true });
-	writeFileSync(join(dir, 'WSS-Data', 'apps', 'todo', 'data.json'), body);
+	mkdirSync(join(dir, 'WSSData', 'apps', 'todo'), { recursive: true });
+	writeFileSync(join(dir, 'WSSData', 'apps', 'todo', 'data.json'), body);
 }
 
 test.beforeAll(async () => {
@@ -228,8 +228,8 @@ test("Open folder asks the server to open the app's folder", async ({ browser })
 	const card = todoCard(page);
 	// An icon opens the folder; its path is the icon's name and tooltip, not shown on the card.
 	const folder = card.getByRole('button', { name: /^Open folder of Todo: / });
-	expect(await folder.getAttribute('title')).toContain(join('WSS-Data', 'apps', 'todo'));
-	await expect(card).not.toContainText(join('WSS-Data', 'apps', 'todo'));
+	expect(await folder.getAttribute('title')).toContain(join('WSSData', 'apps', 'todo'));
+	await expect(card).not.toContainText(join('WSSData', 'apps', 'todo'));
 	await folder.click();
 	await expect.poll(() => asked).toEqual(['POST /api/apps/todo/open']);
 	// The window is the answer: the page says nothing.

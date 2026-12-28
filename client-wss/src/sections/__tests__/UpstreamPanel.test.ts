@@ -49,7 +49,7 @@ const status: Status = {
 	httpPort: 47801,
 	program: '',
 	serverDir: 'C:\\ws',
-	dataDir: 'C:\\ws\\WSS-Data',
+	dataDir: 'C:\\ws\\WSSData',
 	dataFree: null,
 	mainServer: true,
 	lastError: '',

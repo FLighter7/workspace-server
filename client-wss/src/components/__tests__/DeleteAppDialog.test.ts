@@ -14,7 +14,7 @@ const app: AppInfo = {
 	size: 2048,
 	modified: '2026-11-10T12:00:00Z',
 	devices: 1,
-	folder: '/data/WSS-Data/apps/notes',
+	folder: '/data/WSSData/apps/notes',
 	diverged: [],
 };
 

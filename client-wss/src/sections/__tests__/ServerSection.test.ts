@@ -25,7 +25,7 @@ const status: Status = {
 	httpPort: 47801,
 	program: 'C:\\ws\\workspace-server.exe',
 	serverDir: 'C:\\ws',
-	dataDir: 'C:\\ws\\WSS-Data',
+	dataDir: 'C:\\ws\\WSSData',
 	dataFree: 10 * 1024 ** 3,
 	mainServer: true,
 	lastError: '',
@@ -142,7 +142,7 @@ describe('ServerSection: the settings', () => {
 		expect(text()).toContain('47801');
 		// The free space on a line of its own, under the path.
 		const lines = [...document.querySelectorAll('p')].map((p) => p.textContent?.trim());
-		expect(lines).toContain('C:\\ws\\WSS-Data');
+		expect(lines).toContain('C:\\ws\\WSSData');
 		expect(lines).toContain('10 GB free');
 		expect(text()).toContain('None: this server is a main, and devices pair with it.');
 	});
@@ -275,7 +275,7 @@ describe('ServerSection: choosing the data folder in the system window', () => {
 
 		expect(pickFolder).toHaveBeenCalledWith(
 			'Choose the data folder',
-			'C:\\ws\\WSS-Data',
+			'C:\\ws\\WSSData',
 			expect.any(AbortSignal),
 		);
 		expect(field().value).toBe('D:\\data');
@@ -293,7 +293,7 @@ describe('ServerSection: choosing the data folder in the system window', () => {
 		await settle();
 		await press('Change the data folder');
 		await press('Browse…', dialog());
-		expect(field().value).toBe('C:\\ws\\WSS-Data');
+		expect(field().value).toBe('C:\\ws\\WSSData');
 	});
 
 	it('closes the window with the dialog', async () => {
@@ -355,7 +355,7 @@ describe('ServerSection: stopping and deleting', () => {
 		expect(stop).not.toHaveBeenCalled();
 	});
 
-	it('names the WSS-Data folder with the data, even inside the server folder', async () => {
+	it('names the WSSData folder with the data, even inside the server folder', async () => {
 		vi.spyOn(serverApi, 'apps').mockResolvedValue([]);
 		vi.spyOn(serverApi, 'devices').mockResolvedValue([]);
 		mountPage(Page);
@@ -365,6 +365,6 @@ describe('ServerSection: stopping and deleting', () => {
 		expect(dialog().textContent).toContain('Delete the server and all data?');
 		expect(dialog().textContent).toContain('Server folder');
 		expect(dialog().textContent).toContain('Data folder');
-		expect(dialog().textContent).toContain('C:\\ws\\WSS-Data');
+		expect(dialog().textContent).toContain('C:\\ws\\WSSData');
 	});
 });

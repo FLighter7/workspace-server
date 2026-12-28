@@ -19,7 +19,7 @@ const todo: AppInfo = {
 	size: 5 * MB,
 	modified: '2026-11-13T10:00:00Z',
 	devices: 2,
-	folder: 'C:\\ws\\WSS-Data\\apps\\todo',
+	folder: 'C:\\ws\\WSSData\\apps\\todo',
 	diverged: [],
 };
 
@@ -31,7 +31,7 @@ const notes: AppInfo = {
 	size: 0,
 	modified: null,
 	devices: 0,
-	folder: 'C:\\ws\\WSS-Data\\apps\\notes',
+	folder: 'C:\\ws\\WSSData\\apps\\notes',
 	diverged: [],
 };
 
@@ -139,7 +139,7 @@ describe('AppsSection on a main', () => {
 		expect(first).toContain('5 MB of 50 MB');
 		// The folder's path is not shown: it is the Open folder icon's name and tooltip.
 		expect(first).not.toContain('C:\\ws');
-		expect(folderButton('Todo')?.title).toBe('Open folder: C:\\ws\\WSS-Data\\apps\\todo');
+		expect(folderButton('Todo')?.title).toBe('Open folder: C:\\ws\\WSSData\\apps\\todo');
 		const bar = card('Todo').querySelector('[role="progressbar"][aria-hidden="false"]');
 		expect(bar?.getAttribute('aria-label')).toBe('Space used of the quota of Todo');
 		expect(bar?.getAttribute('aria-valuetext')).toBe('5 MB of 50 MB');
@@ -169,7 +169,7 @@ describe('AppsSection on a main', () => {
 			'Todo',
 			'todo',
 			// Open folder is an icon, named with the path.
-			'Open folder of Todo: C:\\ws\\WSS-Data\\apps\\todo',
+			'Open folder of Todo: C:\\ws\\WSSData\\apps\\todo',
 			'Delete Todo',
 			'Space used of the quota of Todo',
 			'Change the quota of Todo',
@@ -471,7 +471,7 @@ describe('AppsSection on a main', () => {
 		await settle();
 		const button = folderButton('Notes');
 		expect(button?.getAttribute('aria-label')).toBe(
-			'Open folder of Notes: C:\\ws\\WSS-Data\\apps\\notes',
+			'Open folder of Notes: C:\\ws\\WSSData\\apps\\notes',
 		);
 		button?.click();
 		await settle();

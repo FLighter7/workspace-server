@@ -32,10 +32,10 @@ const linkWait = 20 * time.Second
 func TestTwoServersLinkPullAndPush(t *testing.T) {
 	mainDir, subDir := t.TempDir(), t.TempDir()
 	writeFile(t, filepath.Join(mainDir, "apps.json"), `{"apps":[{"id":"todo","name":"Todo"},{"id":"notes","name":"Notes"}]}`)
-	if err := os.MkdirAll(filepath.Join(mainDir, "WSS-Data", "apps", "todo"), 0o700); err != nil {
+	if err := os.MkdirAll(filepath.Join(mainDir, "WSSData", "apps", "todo"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	writeFile(t, filepath.Join(mainDir, "WSS-Data", "apps", "todo", "data.json"), `{"v":1}`)
+	writeFile(t, filepath.Join(mainDir, "WSSData", "apps", "todo", "data.json"), `{"v":1}`)
 
 	mu, mp := freePorts(t)
 	su := freeUDPPort(t, mu, mp)
@@ -317,9 +317,9 @@ func TestTwoServersDivergeAndADeviceChooses(t *testing.T) {
 	mainDir, subDir := t.TempDir(), t.TempDir()
 	writeFile(t, filepath.Join(mainDir, "apps.json"), `{"apps":[{"id":"todo","name":"Todo","quota":2097152}]}`)
 	for dir, body := range map[string]string{mainDir: `{"main":1}`, subDir: `{"laptop":1}`} {
-		writeFileAll(t, filepath.Join(dir, "WSS-Data", "apps", "todo", "data.json"), body)
+		writeFileAll(t, filepath.Join(dir, "WSSData", "apps", "todo", "data.json"), body)
 	}
-	writeFileAll(t, filepath.Join(mainDir, "WSS-Data", "apps", "todo", "only-main.md"), "theirs")
+	writeFileAll(t, filepath.Join(mainDir, "WSSData", "apps", "todo", "only-main.md"), "theirs")
 	mu, mp := freePorts(t)
 	su := freeUDPPort(t, mu, mp)
 	sp := freeTCPPort(t, mu, mp, su)
@@ -382,8 +382,8 @@ func TestTwoServersDivergeAndADeviceChooses(t *testing.T) {
 		t.Fatalf("resolve: %v", err)
 	}
 	waitUntil(t, "the subordinate's set on the main", func() bool {
-		_, errMain := os.Stat(filepath.Join(mainDir, "WSS-Data", "apps", "todo", "only-main.md"))
-		data, _ := os.ReadFile(filepath.Join(mainDir, "WSS-Data", "apps", "todo", "data.json"))
+		_, errMain := os.Stat(filepath.Join(mainDir, "WSSData", "apps", "todo", "only-main.md"))
+		data, _ := os.ReadFile(filepath.Join(mainDir, "WSSData", "apps", "todo", "data.json"))
 		return errors.Is(errMain, os.ErrNotExist) && string(data) == `{"laptop":1}`
 	})
 	waitUntil(t, "the divergence to end", func() bool { return len(sub.upstream(t).Diverged) == 0 })

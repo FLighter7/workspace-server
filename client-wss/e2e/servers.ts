@@ -202,7 +202,7 @@ export class Server {
 	/** The app's document `data.json`, as todo keeps it, read from the data folder; `null` when there is none. */
 	document(app: string): unknown {
 		try {
-			return JSON.parse(readFileSync(join(this.dir, 'WSS-Data', 'apps', app, 'data.json'), 'utf8'));
+			return JSON.parse(readFileSync(join(this.dir, 'WSSData', 'apps', app, 'data.json'), 'utf8'));
 		} catch {
 			return null;
 		}

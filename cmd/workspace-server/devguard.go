@@ -25,8 +25,8 @@ var errDevStart = fmt.Errorf("this is a development build (version %s): it is ne
 
 // checkDevDirs returns a devBuildError when v is a development build and one
 // of dirs is the default server folder def, the data folder def's config
-// names, or a folder inside either, or a folder whose WSS-Data is one of
-// these: the parent of an installed data folder that is a WSS-Data chosen
+// names, or a folder inside either, or a folder whose WSSData is one of
+// these: the parent of an installed data folder that is a WSSData chosen
 // itself. A release build, or an empty def, passes anything. dirs are
 // absolute paths; empty ones are skipped.
 func checkDevDirs(v, def string, dirs ...string) error {

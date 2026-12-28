@@ -422,7 +422,7 @@ async function changeDataDir(path: string, say: (message: Message) => void): Pro
 		notify(info('saved'));
 		return true;
 	}
-	// The status names the WSS-Data folder the server keeps in the chosen one;
+	// The status names the WSSData folder the server keeps in the chosen one;
 	// once the server is back, it is another folder. waitRestart reloads the
 	// page then, and comes back only when the server did not.
 	await waitRestart(say, (st) => st.dataDir !== before || st.lastError !== '');

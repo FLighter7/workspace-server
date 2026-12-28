@@ -39,7 +39,7 @@ func TestCheckDevDirs(t *testing.T) {
 	installedServer(t, def, data, devVersion)
 	other := filepath.Join(root, "tmp", "dev")
 
-	refused := []string{def, filepath.Join(def, "WSS-Data"), data, filepath.Join(data, "WSS-Data", "apps", "todo")}
+	refused := []string{def, filepath.Join(def, "WSSData"), data, filepath.Join(data, "WSSData", "apps", "todo")}
 	if runtime.GOOS == "windows" {
 		refused = append(refused, strings.ToUpper(def), strings.ToUpper(data))
 	}
@@ -123,11 +123,11 @@ func TestDevBuildDoesNotMoveOntoTheInstalledData(t *testing.T) {
 	}
 }
 
-// The installed server's data folder may be a WSS-Data folder chosen
+// The installed server's data folder may be a WSSData folder chosen
 // itself: the folder holding it, as a data folder, would share it.
 func TestCheckDevDirsSeesAWSSDataFolderChosenItself(t *testing.T) {
 	root := t.TempDir()
-	def, data := filepath.Join(root, "installed"), filepath.Join(root, "shared", "WSS-Data")
+	def, data := filepath.Join(root, "installed"), filepath.Join(root, "shared", "WSSData")
 	installedServer(t, def, data, devVersion)
 	writeFile(t, filepath.Join(data, "README.txt"), readmeText)
 	parent := filepath.Dir(data)

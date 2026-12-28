@@ -170,7 +170,7 @@ export class Server {
 	/** The app's document `data.json` as text, read from the server's data folder; `null` when there is none. */
 	async document(app: string): Promise<string | null> {
 		try {
-			return readFileSync(join(this.dir, 'WSS-Data', 'apps', app, 'data.json'), 'utf8');
+			return readFileSync(join(this.dir, 'WSSData', 'apps', app, 'data.json'), 'utf8');
 		} catch {
 			return null;
 		}
@@ -181,7 +181,7 @@ export class Server {
 	 * SHA-256 of `<key>\0<etag>\n` lines sorted by key (docs/protocol.md).
 	 */
 	revision(app: string): string | null {
-		const root = join(this.dir, 'WSS-Data', 'apps', app);
+		const root = join(this.dir, 'WSSData', 'apps', app);
 		const lines: string[] = [];
 		const walk = (dir: string, prefix: string): void => {
 			for (const entry of readdirSync(dir, { withFileTypes: true })) {
@@ -209,7 +209,7 @@ export class Server {
 	agreedWith(app: string): string | null {
 		try {
 			const link = JSON.parse(
-				readFileSync(join(this.dir, 'WSS-Data', 'apps', app, '.wss', 'link.json'), 'utf8'),
+				readFileSync(join(this.dir, 'WSSData', 'apps', app, '.wss', 'link.json'), 'utf8'),
 			) as { serverId?: string; base?: unknown };
 			return link.base && typeof link.serverId === 'string' ? link.serverId : null;
 		} catch {
@@ -220,7 +220,7 @@ export class Server {
 	/** A file of the app's set, `<path>/<id>.<type>`, as bytes; `null` when there is none. */
 	file(app: string, name: string): Buffer | null {
 		try {
-			return readFileSync(join(this.dir, 'WSS-Data', 'apps', app, ...name.split('/')));
+			return readFileSync(join(this.dir, 'WSSData', 'apps', app, ...name.split('/')));
 		} catch {
 			return null;
 		}

@@ -42,9 +42,9 @@ import (
 	"github.com/FLighter7/workspace-server/internal/wsclient"
 )
 
-// Files in the server folder. The apps' data is in the WSS-Data folder
+// Files in the server folder. The apps' data is in the WSSData folder
 // (wssDirName) of the data folder, which is the server folder unless
-// config.json names another; see wssDir. WSS-Data holds storeDir and
+// config.json names another; see wssDir. WSSData holds storeDir and
 // readmeFile.
 const (
 	identityFile = "identity.json"
@@ -53,7 +53,7 @@ const (
 	devicesFile  = "devices.json"
 	upstreamFile = "upstream.json"
 	familyFile   = "family.json"
-	wssDirName   = "WSS-Data"
+	wssDirName   = "WSSData"
 	storeDir     = "apps"
 	wssFolder    = ".wss" // the store's own folder in each app folder
 	readmeFile   = "README.txt"
@@ -319,7 +319,7 @@ func moveDataDir(serverDir, current string, act action, logger *log.Logger) (ado
 	if c.Verdict != act.verdict {
 		return nil, fmt.Errorf("the folders changed after the change was asked (it was %q, it is %q now); nothing was changed", act.verdict, c.Verdict)
 	}
-	// The WSS-Data folders as the check resolved them: what wssDir makes of
+	// The WSSData folders as the check resolved them: what wssDir makes of
 	// a folder depends on what it holds, and the move writes into them.
 	curWSS, tgtWSS := c.curWSS, c.tgtWSS
 	_, statErr := os.Stat(to)
@@ -350,7 +350,7 @@ func moveDataDir(serverDir, current string, act action, logger *log.Logger) (ado
 		moved = true
 	}
 	// A failure from here on takes back the copy, and only what the move
-	// added: a WSS-Data or apps folder that was there stays.
+	// added: a WSSData or apps folder that was there stays.
 	fail := func(err error) ([]string, error) {
 		if moved {
 			undoCopy()
@@ -396,7 +396,7 @@ func moveDataDir(serverDir, current string, act action, logger *log.Logger) (ado
 }
 
 // copyUndoer returns what takes back a copy of the apps ids into the
-// WSS-Data folder wss: it removes their folders, then apps and wss only if
+// WSSData folder wss: it removes their folders, then apps and wss only if
 // they were missing before the copy (it looks now) and are empty then.
 func copyUndoer(wss string, ids []string) func() {
 	root := filepath.Join(wss, storeDir)
@@ -540,7 +540,7 @@ type server struct {
 
 	serverDir string             // the server folder
 	dataDir   string             // the data folder in effect, as the user chose it
-	dataWSS   string             // its WSS-Data folder, which holds the data
+	dataWSS   string             // its WSSData folder, which holds the data
 	cancel    context.CancelFunc // ends this run; set by serveOnce
 	lastErr   string             // why the previous restart failed
 
@@ -1084,8 +1084,8 @@ func effectiveDataDir(serverDir string, cfg config.Config) string {
 }
 
 // ensureDataDir creates the data folder path when it is missing and its
-// parent exists (see ensureFolder), then its WSS-Data folder, and writes
-// WSS-Data's README.txt when it is missing.
+// parent exists (see ensureFolder), then its WSSData folder, and writes
+// WSSData's README.txt when it is missing.
 func ensureDataDir(path string) error {
 	if err := ensureFolder(path); err != nil {
 		return err

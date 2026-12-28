@@ -42,7 +42,7 @@ type dataCheck struct {
 	Current []appData
 	Target  []appData
 
-	// The WSS-Data folders of both, resolved once by the check: what a
+	// The WSSData folders of both, resolved once by the check: what a
 	// folder is taken for depends on what it holds, which a move changes.
 	curWSS, tgtWSS string
 	curData        bool // the current folder holds data
@@ -51,9 +51,9 @@ type dataCheck struct {
 // partialSuffix names the copy moveData builds before it renames it.
 const partialSuffix = ".partial"
 
-// readmeText is WSS-Data's README.txt: what the folder is, for a person who
+// readmeText is WSSData's README.txt: what the folder is, for a person who
 // comes across it.
-const readmeText = `WSS-Data: your workspace-server data
+const readmeText = `WSSData: your workspace-server data
 
 This folder holds the data of the apps that sync through workspace-server
 on this computer. Each app's files are in apps/<app id>/.
@@ -66,12 +66,12 @@ To move your data to another folder, change the data folder on the
 server's page (Server → Data folder); the server moves it for you.
 `
 
-// wssDir returns the WSS-Data folder of the data folder dataDir, the one
-// that holds the apps' data: dataDir/WSS-Data, or dataDir itself when the
-// user chose a WSS-Data folder, so that there is no WSS-Data/WSS-Data. A
-// folder is taken for one when it is named WSS-Data (in any case where the
+// wssDir returns the WSSData folder of the data folder dataDir, the one
+// that holds the apps' data: dataDir/WSSData, or dataDir itself when the
+// user chose a WSSData folder, so that there is no WSSData/WSSData. A
+// folder is taken for one when it is named WSSData (in any case where the
 // file system ignores case) and holds apps or README.txt, or nothing at all
-// but the system's own files (missing or empty): a WSS-Data folder that a
+// but the system's own files (missing or empty): a WSSData folder that a
 // deletion emptied, or one just being made, stays the data's folder.
 //
 // The answer depends on what the folder holds, so a caller that writes into
@@ -83,7 +83,7 @@ func wssDir(dataDir string) string {
 	return filepath.Join(dataDir, wssDirName)
 }
 
-// isWSSName reports whether name is WSS-Data, ignoring case on Windows and
+// isWSSName reports whether name is WSSData, ignoring case on Windows and
 // macOS, whose file systems do.
 func isWSSName(name string) bool {
 	if foldCase {
@@ -137,12 +137,12 @@ func isWSSFolder(dir string) bool {
 }
 
 // appsRoot returns the folder of the apps' folders in the data folder
-// dataDir: WSS-Data/apps.
+// dataDir: WSSData/apps.
 func appsRoot(dataDir string) string {
 	return filepath.Join(wssDir(dataDir), storeDir)
 }
 
-// ensureWSS creates the WSS-Data folder wss when it is missing, and its
+// ensureWSS creates the WSSData folder wss when it is missing, and its
 // README.txt; an existing README.txt is never written over.
 func ensureWSS(wss string) error {
 	if err := os.Mkdir(wss, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
@@ -160,8 +160,8 @@ func ensureWSS(wss string) error {
 	return fsutil.WriteFileAtomic(path, []byte(readmeText), 0o644)
 }
 
-// removeWSSIfEmpty deletes the WSS-Data folder wss, with its README.txt and
-// the systemFiles, when nothing else is left in it. A WSS-Data that is a
+// removeWSSIfEmpty deletes the WSSData folder wss, with its README.txt and
+// the systemFiles, when nothing else is left in it. A WSSData that is a
 // link (a symbolic link, or a junction on Windows) loses only its
 // README.txt: the link is the user's, and a restart would make a local
 // folder in its place. A missing folder is nothing to do.
@@ -203,7 +203,7 @@ func isLink(path string) bool {
 
 // checkDataDir tells what moving the data folder from current to target
 // would do: both are data folders as the user chose them, and the verdict
-// looks at their WSS-Data folders. It changes nothing but a probe file that
+// looks at their WSSData folders. It changes nothing but a probe file that
 // tests whether target is writable. The error is for a failure to read the
 // current folder; every problem with target is a verdict.
 func checkDataDir(current, target string) (dataCheck, error) {
@@ -235,8 +235,8 @@ func checkDataDir(current, target string) (dataCheck, error) {
 		c.Verdict = verdictSame
 		return c, nil
 	}
-	// One WSS-Data inside the other, or the target's being the current data
-	// folder (a WSS-Data chosen itself that holds the data in a WSS-Data of
+	// One WSSData inside the other, or the target's being the current data
+	// folder (a WSSData chosen itself that holds the data in a WSSData of
 	// its own): a copy would go into itself, and deleting the old one would
 	// delete the new.
 	if within(curWSS, tgtWSS) || within(tgtWSS, curWSS) || samePath(tgtWSS, current) {
@@ -319,14 +319,14 @@ func probeWritable(dir string) error {
 	return os.Remove(name)
 }
 
-// The apps folder in WSS-Data may hold more than the server's: someone may
+// The apps folder in WSSData may hold more than the server's: someone may
 // have put a folder there by hand, and a folder the user chose that is
-// itself named WSS-Data may have held an apps folder of its own. The
+// itself named WSSData may have held an apps folder of its own. The
 // server's own app folders are those with a valid app id that hold the
 // store's .wss folder; everything else under apps is not data, and is never
 // moved or deleted.
 //
-// The functions below take a WSS-Data folder (wss), resolved by the caller
+// The functions below take a WSSData folder (wss), resolved by the caller
 // with wssDir.
 
 // appDirs returns the names of the server's app folders in wss, sorted.
@@ -485,8 +485,8 @@ func adoptableApps(wss string) []string {
 	return ids
 }
 
-// moveData copies the server's app folders of the WSS-Data folder from into
-// the WSS-Data folder to: first to to/apps.partial, fsynced, then into
+// moveData copies the server's app folders of the WSSData folder from into
+// the WSSData folder to: first to to/apps.partial, fsynced, then into
 // place, so that to never holds a half copy under the real name. An apps
 // folder already in to must hold no data; its empty app folders are
 // replaced, and anything that is not the server's stays. The source is left
@@ -535,7 +535,7 @@ func moveData(from, to string) error {
 			return fail(err)
 		}
 		_ = fsutil.SyncDir(to)
-		_ = fsutil.SyncDir(filepath.Dir(to)) // a WSS-Data folder made here
+		_ = fsutil.SyncDir(filepath.Dir(to)) // a WSSData folder made here
 		return nil
 	}
 	// An apps folder is there already: put each app into it. An app folder
@@ -706,7 +706,7 @@ func removeServerDir(dir string) error {
 }
 
 // removeData deletes the apps' data in a data folder other than the server
-// folder: the server's app folders and the WSS-Data folder (see removeApps),
+// folder: the server's app folders and the WSSData folder (see removeApps),
 // and then the folder itself only if nothing else is left in it. The user
 // may have chosen a folder that holds other files. A missing folder is
 // nothing to do.
@@ -714,7 +714,7 @@ func removeData(dataDir string) error {
 	return removeDataIn(dataDir, wssDir(dataDir))
 }
 
-// removeDataIn is removeData with the WSS-Data folder wss already resolved.
+// removeDataIn is removeData with the WSSData folder wss already resolved.
 func removeDataIn(dataDir, wss string) error {
 	if err := removeApps(wss); err != nil {
 		return err

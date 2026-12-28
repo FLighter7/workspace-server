@@ -13,7 +13,7 @@ import (
 	"testing"
 )
 
-// putData makes an app folder in the data folder dataDir, in its WSS-Data
+// putData makes an app folder in the data folder dataDir, in its WSSData
 // folder: the store's .wss folder with an index, data.json holding doc
 // unless it is empty, and n more documents f<i>.json of 7 bytes each.
 func putData(t *testing.T, dataDir, id, doc string, n int) {
@@ -55,33 +55,33 @@ func TestCheckDataDirVerdicts(t *testing.T) {
 		}, verdictUnavailable},
 		{"inside the current apps folder", func(t *testing.T, cur, _ string) string {
 			putData(t, cur, "todo", `{"a":1}`, 0)
-			return filepath.Join(cur, "WSS-Data", "apps", "todo")
+			return filepath.Join(cur, "WSSData", "apps", "todo")
 		}, verdictUnavailable},
-		{"inside the current WSS-Data", func(t *testing.T, cur, _ string) string {
+		{"inside the current WSSData", func(t *testing.T, cur, _ string) string {
 			putData(t, cur, "todo", `{"a":1}`, 0)
-			return filepath.Join(cur, "WSS-Data", "more")
+			return filepath.Join(cur, "WSSData", "more")
 		}, verdictUnavailable},
-		{"the current WSS-Data itself", func(t *testing.T, cur, _ string) string {
+		{"the current WSSData itself", func(t *testing.T, cur, _ string) string {
 			putData(t, cur, "todo", `{"a":1}`, 0)
-			writeFile(t, filepath.Join(cur, "WSS-Data", "README.txt"), readmeText)
-			return filepath.Join(cur, "WSS-Data")
+			writeFile(t, filepath.Join(cur, "WSSData", "README.txt"), readmeText)
+			return filepath.Join(cur, "WSSData")
 		}, verdictSame},
-		{"WSS-Data is a file there", func(t *testing.T, _, tgt string) string {
-			writeFile(t, filepath.Join(tgt, "WSS-Data"), "x")
+		{"WSSData is a file there", func(t *testing.T, _, tgt string) string {
+			writeFile(t, filepath.Join(tgt, "WSSData"), "x")
 			return tgt
 		}, verdictUnavailable},
-		{"data outside WSS-Data is not data", func(t *testing.T, _, tgt string) string {
+		{"data outside WSSData is not data", func(t *testing.T, _, tgt string) string {
 			writeFileAll(t, filepath.Join(tgt, "apps", "notes", "data.json"), `{"n":1}`)
 			return tgt
 		}, verdictSwitch},
-		{"a WSS-Data folder with data, chosen itself", func(t *testing.T, _, tgt string) string {
-			wss := filepath.Join(tgt, "WSS-Data")
+		{"a WSSData folder with data, chosen itself", func(t *testing.T, _, tgt string) string {
+			wss := filepath.Join(tgt, "WSSData")
 			writeFileAll(t, filepath.Join(wss, "apps", "notes", "data.json"), `{"n":1}`)
 			writeFileAll(t, filepath.Join(wss, "apps", "notes", ".wss", "index.json"), "{}")
 			return wss
 		}, verdictAdopt},
 		{"an app folder without .wss is not the server's", func(t *testing.T, _, tgt string) string {
-			writeFileAll(t, filepath.Join(tgt, "WSS-Data", "apps", "notes", "data.json"), `{"n":1}`)
+			writeFileAll(t, filepath.Join(tgt, "WSSData", "apps", "notes", "data.json"), `{"n":1}`)
 			return tgt
 		}, verdictSwitch},
 		{"the server's own files alone are not data", func(t *testing.T, _, tgt string) string {
@@ -132,7 +132,7 @@ func TestCheckDataDirListsTheApps(t *testing.T) {
 	cur, tgt := t.TempDir(), t.TempDir()
 	putData(t, cur, "todo", `{"a":1}`, 2)
 	putData(t, tgt, "notes", `{"nn":12}`, 1)
-	if err := os.MkdirAll(filepath.Join(tgt, "WSS-Data", "apps", "Bad_ID"), 0o700); err != nil {
+	if err := os.MkdirAll(filepath.Join(tgt, "WSSData", "apps", "Bad_ID"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	c, err := checkDataDir(cur, tgt)
@@ -159,9 +159,9 @@ func TestMoveDataCopiesEverything(t *testing.T) {
 		t.Fatalf("moveData = %v", err)
 	}
 	for _, rel := range []string{
-		"WSS-Data/apps/todo/data.json", "WSS-Data/apps/notes/data.json",
-		"WSS-Data/apps/todo/f/f0.json", "WSS-Data/apps/todo/f/f1.json",
-		"WSS-Data/apps/todo/.wss/index.json", "WSS-Data/apps/notes/.wss/index.json",
+		"WSSData/apps/todo/data.json", "WSSData/apps/notes/data.json",
+		"WSSData/apps/todo/f/f0.json", "WSSData/apps/todo/f/f1.json",
+		"WSSData/apps/todo/.wss/index.json", "WSSData/apps/notes/.wss/index.json",
 	} {
 		a, err1 := os.ReadFile(filepath.Join(from, rel))
 		b, err2 := os.ReadFile(filepath.Join(to, rel))
@@ -169,7 +169,7 @@ func TestMoveDataCopiesEverything(t *testing.T) {
 			t.Errorf("%s: source %q (%v), copy %q (%v)", rel, a, err1, b, err2)
 		}
 	}
-	if _, err := os.Stat(filepath.Join(to, "WSS-Data", "apps.partial")); !errors.Is(err, os.ErrNotExist) {
+	if _, err := os.Stat(filepath.Join(to, "WSSData", "apps.partial")); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("apps.partial is left: %v", err)
 	}
 }
@@ -181,7 +181,7 @@ func TestMoveDataReplacesEmptyAppFolders(t *testing.T) {
 	if err := moveData(wssDir(from), wssDir(to)); err != nil {
 		t.Fatalf("moveData = %v", err)
 	}
-	if b, _ := os.ReadFile(filepath.Join(to, "WSS-Data", "apps", "todo", "data.json")); string(b) != `{"a":1}` {
+	if b, _ := os.ReadFile(filepath.Join(to, "WSSData", "apps", "todo", "data.json")); string(b) != `{"a":1}` {
 		t.Errorf("copy %q", b)
 	}
 }
@@ -190,14 +190,14 @@ func TestMoveDataFailureLeavesNoPartialCopy(t *testing.T) {
 	from, to := t.TempDir(), t.TempDir()
 	putData(t, from, "todo", `{"a":1}`, 0)
 	putData(t, from, "notes", `{"n":2}`, 0)
-	makeUnreadable(t, filepath.Join(from, "WSS-Data", "apps", "notes", "data.json"))
+	makeUnreadable(t, filepath.Join(from, "WSSData", "apps", "notes", "data.json"))
 	if err := moveData(wssDir(from), wssDir(to)); err == nil {
 		t.Fatal("moveData = nil, want the read error")
 	}
-	if _, err := os.Stat(filepath.Join(to, "WSS-Data")); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("WSS-Data exists after a failed move: %v", err)
+	if _, err := os.Stat(filepath.Join(to, "WSSData")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("WSSData exists after a failed move: %v", err)
 	}
-	if b, _ := os.ReadFile(filepath.Join(from, "WSS-Data", "apps", "todo", "data.json")); string(b) != `{"a":1}` {
+	if b, _ := os.ReadFile(filepath.Join(from, "WSSData", "apps", "todo", "data.json")); string(b) != `{"a":1}` {
 		t.Errorf("the source changed: %q", b)
 	}
 }
@@ -206,10 +206,10 @@ func TestAdoptableApps(t *testing.T) {
 	dir := t.TempDir()
 	putData(t, dir, "todo", `{}`, 0)
 	putData(t, dir, "notes", "", 1)
-	if err := os.MkdirAll(filepath.Join(dir, "WSS-Data", "apps", "Bad_ID"), 0o700); err != nil {
+	if err := os.MkdirAll(filepath.Join(dir, "WSSData", "apps", "Bad_ID"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	writeFile(t, filepath.Join(dir, "WSS-Data", "apps", "stray.json"), "{}")
+	writeFile(t, filepath.Join(dir, "WSSData", "apps", "stray.json"), "{}")
 	if got, want := adoptableApps(wssDir(dir)), []string{"notes", "todo"}; !slices.Equal(got, want) {
 		t.Errorf("adoptableApps = %v, want %v", got, want)
 	}
@@ -240,7 +240,7 @@ func TestResetServerDirKeepsTheSettings(t *testing.T) {
 	if err := resetServerDir(dir, dataDir); err != nil {
 		t.Fatalf("resetServerDir = %v", err)
 	}
-	for _, name := range []string{"config.json", "server.log", "server.lock", "WSS-Data/apps/todo/data.json"} {
+	for _, name := range []string{"config.json", "server.log", "server.lock", "WSSData/apps/todo/data.json"} {
 		if _, err := os.Stat(filepath.Join(dir, name)); err != nil {
 			t.Errorf("%s was removed: %v", name, err) // the server folder is not the data folder here
 		}
@@ -250,8 +250,8 @@ func TestResetServerDirKeepsTheSettings(t *testing.T) {
 			t.Errorf("%s is still there", name)
 		}
 	}
-	if _, err := os.Stat(filepath.Join(dataDir, "WSS-Data")); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("the data folder's WSS-Data is still there")
+	if _, err := os.Stat(filepath.Join(dataDir, "WSSData")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the data folder's WSSData is still there")
 	}
 	if _, err := os.Stat(filepath.Join(dataDir, "mine.txt")); err != nil {
 		t.Errorf("an unrelated file in the data folder went: %v", err)
@@ -340,8 +340,8 @@ func TestRemoveDataKeepsAFolderWithOtherFiles(t *testing.T) {
 	if err := removeData(dataDir); err != nil {
 		t.Fatalf("removeData = %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(dataDir, "WSS-Data")); !errors.Is(err, os.ErrNotExist) {
-		t.Error("WSS-Data is still there")
+	if _, err := os.Stat(filepath.Join(dataDir, "WSSData")); !errors.Is(err, os.ErrNotExist) {
+		t.Error("WSSData is still there")
 	}
 	if _, err := os.Stat(filepath.Join(dataDir, "mine.txt")); err != nil {
 		t.Errorf("the user's file went: %v", err)
@@ -359,8 +359,8 @@ func TestRemoveDataMissingIsNothing(t *testing.T) {
 // folder are ours.
 func TestForeignAppsFolderIsNotData(t *testing.T) {
 	dir := t.TempDir()
-	writeFileAll(t, filepath.Join(dir, "WSS-Data", "apps", "MyTool", "notes.txt"), "the user's")
-	writeFileAll(t, filepath.Join(dir, "WSS-Data", "apps", "notes", "random.txt"), "the user's too")
+	writeFileAll(t, filepath.Join(dir, "WSSData", "apps", "MyTool", "notes.txt"), "the user's")
+	writeFileAll(t, filepath.Join(dir, "WSSData", "apps", "notes", "random.txt"), "the user's too")
 	if has, err := hasData(wssDir(dir)); err != nil || has {
 		t.Errorf("hasData = %v, %v; a foreign apps folder is not data", has, err)
 	}
@@ -376,19 +376,19 @@ func TestResetAndRemoveKeepAForeignAppsFolder(t *testing.T) {
 		"removeData": removeData,
 	} {
 		dir := t.TempDir()
-		writeFileAll(t, filepath.Join(dir, "WSS-Data", "apps", "MyTool", "notes.txt"), "the user's")
-		writeFileAll(t, filepath.Join(dir, "WSS-Data", "apps", "notes", "random.txt"), "the user's too")
-		writeFile(t, filepath.Join(dir, "WSS-Data", "README.txt"), readmeText)
+		writeFileAll(t, filepath.Join(dir, "WSSData", "apps", "MyTool", "notes.txt"), "the user's")
+		writeFileAll(t, filepath.Join(dir, "WSSData", "apps", "notes", "random.txt"), "the user's too")
+		writeFile(t, filepath.Join(dir, "WSSData", "README.txt"), readmeText)
 		putData(t, dir, "todo", `{"a":1}`, 1)
 		if err := remove(dir); err != nil {
 			t.Fatalf("%s = %v", name, err)
 		}
-		for _, keep := range []string{"WSS-Data/apps/MyTool/notes.txt", "WSS-Data/apps/notes/random.txt", "WSS-Data/README.txt"} {
+		for _, keep := range []string{"WSSData/apps/MyTool/notes.txt", "WSSData/apps/notes/random.txt", "WSSData/README.txt"} {
 			if _, err := os.Stat(filepath.Join(dir, keep)); err != nil {
 				t.Errorf("%s deleted %s", name, keep)
 			}
 		}
-		if _, err := os.Stat(filepath.Join(dir, "WSS-Data", "apps", "todo")); !errors.Is(err, os.ErrNotExist) {
+		if _, err := os.Stat(filepath.Join(dir, "WSSData", "apps", "todo")); !errors.Is(err, os.ErrNotExist) {
 			t.Errorf("%s kept the server's todo folder", name)
 		}
 	}
@@ -397,17 +397,17 @@ func TestResetAndRemoveKeepAForeignAppsFolder(t *testing.T) {
 func TestMoveDataKeepsForeignFilesInTheTarget(t *testing.T) {
 	from, to := t.TempDir(), t.TempDir()
 	putData(t, from, "todo", `{"a":1}`, 1)
-	writeFileAll(t, filepath.Join(to, "WSS-Data", "apps", "MyTool", "notes.txt"), "the user's")
+	writeFileAll(t, filepath.Join(to, "WSSData", "apps", "MyTool", "notes.txt"), "the user's")
 	if err := moveData(wssDir(from), wssDir(to)); err != nil {
 		t.Fatalf("moveData = %v", err)
 	}
-	if b, _ := os.ReadFile(filepath.Join(to, "WSS-Data", "apps", "todo", "data.json")); string(b) != `{"a":1}` {
+	if b, _ := os.ReadFile(filepath.Join(to, "WSSData", "apps", "todo", "data.json")); string(b) != `{"a":1}` {
 		t.Errorf("the moved document: %q", b)
 	}
-	if _, err := os.Stat(filepath.Join(to, "WSS-Data", "apps", "MyTool", "notes.txt")); err != nil {
+	if _, err := os.Stat(filepath.Join(to, "WSSData", "apps", "MyTool", "notes.txt")); err != nil {
 		t.Errorf("the move deleted the user's file: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(to, "WSS-Data", "apps.partial")); !errors.Is(err, os.ErrNotExist) {
+	if _, err := os.Stat(filepath.Join(to, "WSSData", "apps.partial")); !errors.Is(err, os.ErrNotExist) {
 		t.Error("apps.partial is left")
 	}
 }
@@ -432,22 +432,22 @@ func TestWSSDir(t *testing.T) {
 		}
 		return dir
 	}
-	nested := func(dir string) string { return filepath.Join(dir, "WSS-Data") }
+	nested := func(dir string) string { return filepath.Join(dir, "WSSData") }
 	cases := []struct {
 		name, dir, want string
 	}{
 		{"a plain folder", mk("plain"), nested(filepath.Join(root, "plain"))},
 		{"a plain folder holding apps", mk("withapps", "apps/todo/data.json"), nested(filepath.Join(root, "withapps"))},
-		{"WSS-Data with README.txt", mk("a/WSS-Data", "README.txt"), filepath.Join(root, "a", "WSS-Data")},
-		{"WSS-Data with apps", mk("b/WSS-Data", "apps/todo/data.json"), filepath.Join(root, "b", "WSS-Data")},
-		{"an empty WSS-Data", mk("c/WSS-Data"), filepath.Join(root, "c", "WSS-Data")},
-		{"a missing WSS-Data", filepath.Join(root, "d", "WSS-Data"), filepath.Join(root, "d", "WSS-Data")},
-		{"WSS-Data holding other files only", mk("e/WSS-Data", "photo.jpg"), nested(filepath.Join(root, "e", "WSS-Data"))},
-		{"WSS-Data holding only the system's files", mk("g/WSS-Data", ".DS_Store", "desktop.ini", "Thumbs.db"), filepath.Join(root, "g", "WSS-Data")},
+		{"WSSData with README.txt", mk("a/WSSData", "README.txt"), filepath.Join(root, "a", "WSSData")},
+		{"WSSData with apps", mk("b/WSSData", "apps/todo/data.json"), filepath.Join(root, "b", "WSSData")},
+		{"an empty WSSData", mk("c/WSSData"), filepath.Join(root, "c", "WSSData")},
+		{"a missing WSSData", filepath.Join(root, "d", "WSSData"), filepath.Join(root, "d", "WSSData")},
+		{"WSSData holding other files only", mk("e/WSSData", "photo.jpg"), nested(filepath.Join(root, "e", "WSSData"))},
+		{"WSSData holding only the system's files", mk("g/WSSData", ".DS_Store", "desktop.ini", "Thumbs.db"), filepath.Join(root, "g", "WSSData")},
 	}
-	// The name in another case is WSS-Data where the file system ignores
+	// The name in another case is WSSData where the file system ignores
 	// case.
-	otherCase := mk("f/wss-data", "README.txt")
+	otherCase := mk("f/wssdata", "README.txt")
 	if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
 		cases = append(cases, struct{ name, dir, want string }{"another case", otherCase, otherCase})
 	} else {
@@ -458,17 +458,17 @@ func TestWSSDir(t *testing.T) {
 			t.Errorf("%s: wssDir = %s, want %s", c.name, got, c.want)
 		}
 	}
-	if got, want := appsRoot(filepath.Join(root, "plain")), filepath.Join(root, "plain", "WSS-Data", "apps"); got != want {
+	if got, want := appsRoot(filepath.Join(root, "plain")), filepath.Join(root, "plain", "WSSData", "apps"); got != want {
 		t.Errorf("appsRoot = %s, want %s", got, want)
 	}
 }
 
-// Choosing a WSS-Data folder as the data folder uses it as is: the data is
-// moved into it, not into a WSS-Data inside it.
+// Choosing a WSSData folder as the data folder uses it as is: the data is
+// moved into it, not into a WSSData inside it.
 func TestMoveDataIntoAWSSDataFolderChosenItself(t *testing.T) {
 	from := t.TempDir()
 	putData(t, from, "todo", `{"a":1}`, 0)
-	to := filepath.Join(t.TempDir(), "WSS-Data")
+	to := filepath.Join(t.TempDir(), "WSSData")
 	c, err := checkDataDir(from, to)
 	if err != nil || c.Verdict != verdictCreate {
 		t.Fatalf("checkDataDir = %s %q, %v; want create", c.Verdict, c.Message, err)
@@ -485,8 +485,8 @@ func TestMoveDataIntoAWSSDataFolderChosenItself(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(to, "README.txt")); err != nil {
 		t.Errorf("README.txt: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(to, "WSS-Data")); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("a WSS-Data inside the chosen WSS-Data: %v", err)
+	if _, err := os.Stat(filepath.Join(to, "WSSData")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("a WSSData inside the chosen WSSData: %v", err)
 	}
 	// Moving back to the folder holding it is the same data.
 	if c, _ := checkDataDir(to, filepath.Dir(to)); c.Verdict != verdictSame {
@@ -494,11 +494,11 @@ func TestMoveDataIntoAWSSDataFolderChosenItself(t *testing.T) {
 	}
 }
 
-// README.txt is written with WSS-Data, written again when it is gone, and
+// README.txt is written with WSSData, written again when it is gone, and
 // never written over.
 func TestEnsureDataDirWritesTheReadme(t *testing.T) {
 	dataDir := filepath.Join(t.TempDir(), "data")
-	readme := filepath.Join(dataDir, "WSS-Data", "README.txt")
+	readme := filepath.Join(dataDir, "WSSData", "README.txt")
 	if err := ensureDataDir(dataDir); err != nil {
 		t.Fatal(err)
 	}
@@ -525,35 +525,35 @@ func TestEnsureDataDirWritesTheReadme(t *testing.T) {
 
 func TestEnsureDataDirRefusesAWSSDataFile(t *testing.T) {
 	dataDir := t.TempDir()
-	writeFile(t, filepath.Join(dataDir, "WSS-Data"), "x")
+	writeFile(t, filepath.Join(dataDir, "WSSData"), "x")
 	if err := ensureDataDir(dataDir); err == nil || !strings.Contains(err.Error(), "not available") {
 		t.Errorf("ensureDataDir = %v, want the folder unavailable", err)
 	}
 }
 
-// Deleting the data removes README.txt and WSS-Data only when nothing else
-// is left in WSS-Data.
+// Deleting the data removes README.txt and WSSData only when nothing else
+// is left in WSSData.
 func TestRemoveDataKeepsAWSSDataFolderWithOtherFiles(t *testing.T) {
 	dataDir := filepath.Join(t.TempDir(), "data")
 	if err := ensureDataDir(dataDir); err != nil {
 		t.Fatal(err)
 	}
 	putData(t, dataDir, "todo", `{"a":1}`, 1)
-	writeFile(t, filepath.Join(dataDir, "WSS-Data", "notes.txt"), "the user's")
+	writeFile(t, filepath.Join(dataDir, "WSSData", "notes.txt"), "the user's")
 	if err := removeData(dataDir); err != nil {
 		t.Fatalf("removeData = %v", err)
 	}
-	for _, keep := range []string{"WSS-Data/notes.txt", "WSS-Data/README.txt"} {
+	for _, keep := range []string{"WSSData/notes.txt", "WSSData/README.txt"} {
 		if _, err := os.Stat(filepath.Join(dataDir, keep)); err != nil {
 			t.Errorf("%s went: %v", keep, err)
 		}
 	}
-	if _, err := os.Stat(filepath.Join(dataDir, "WSS-Data", "apps")); !errors.Is(err, os.ErrNotExist) {
+	if _, err := os.Stat(filepath.Join(dataDir, "WSSData", "apps")); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("apps is still there: %v", err)
 	}
 
 	// Without the other file, all of it goes.
-	if err := os.Remove(filepath.Join(dataDir, "WSS-Data", "notes.txt")); err != nil {
+	if err := os.Remove(filepath.Join(dataDir, "WSSData", "notes.txt")); err != nil {
 		t.Fatal(err)
 	}
 	putData(t, dataDir, "todo", `{"a":1}`, 0)
@@ -565,10 +565,10 @@ func TestRemoveDataKeepsAWSSDataFolderWithOtherFiles(t *testing.T) {
 	}
 }
 
-// A WSS-Data folder chosen itself goes with its data; the reset, which
-// serves again from it, finds it again rather than a WSS-Data inside it.
+// A WSSData folder chosen itself goes with its data; the reset, which
+// serves again from it, finds it again rather than a WSSData inside it.
 func TestResetOfAWSSDataFolderChosenItself(t *testing.T) {
-	wss := filepath.Join(t.TempDir(), "WSS-Data")
+	wss := filepath.Join(t.TempDir(), "WSSData")
 	if err := ensureDataDir(wss); err != nil {
 		t.Fatal(err)
 	}
@@ -577,7 +577,7 @@ func TestResetOfAWSSDataFolderChosenItself(t *testing.T) {
 		t.Fatalf("resetServerDir = %v", err)
 	}
 	if _, err := os.Stat(wss); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("the emptied WSS-Data is still there: %v", err)
+		t.Errorf("the emptied WSSData is still there: %v", err)
 	}
 	if err := ensureDataDir(wss); err != nil {
 		t.Fatal(err)
@@ -585,31 +585,31 @@ func TestResetOfAWSSDataFolderChosenItself(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(wss, "README.txt")); err != nil {
 		t.Errorf("README.txt: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(wss, "WSS-Data")); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("a WSS-Data inside the chosen WSS-Data: %v", err)
+	if _, err := os.Stat(filepath.Join(wss, "WSSData")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("a WSSData inside the chosen WSSData: %v", err)
 	}
 }
 
-// nestedWSSData makes a data folder x/WSS-Data that the user chose and that
+// nestedWSSData makes a data folder x/WSSData that the user chose and that
 // holds a file of theirs, so that the server keeps the data in
-// x/WSS-Data/WSS-Data, with a document there. It returns x and x/WSS-Data.
+// x/WSSData/WSSData, with a document there. It returns x and x/WSSData.
 func nestedWSSData(t *testing.T) (x, chosen string) {
 	t.Helper()
 	x = filepath.Join(t.TempDir(), "x")
-	chosen = filepath.Join(x, "WSS-Data")
+	chosen = filepath.Join(x, "WSSData")
 	writeFileAll(t, filepath.Join(chosen, "notes.txt"), "the user's")
 	if err := ensureDataDir(chosen); err != nil {
 		t.Fatal(err)
 	}
-	if got, want := wssDir(chosen), filepath.Join(chosen, "WSS-Data"); got != want {
+	if got, want := wssDir(chosen), filepath.Join(chosen, "WSSData"); got != want {
 		t.Fatalf("wssDir = %s, want %s", got, want)
 	}
 	putData(t, chosen, "todo", `{"a":1}`, 0)
 	return x, chosen
 }
 
-// Moving to the parent of a chosen WSS-Data that holds the data in a
-// WSS-Data of its own would put the data into the folder that holds it: the
+// Moving to the parent of a chosen WSSData that holds the data in a
+// WSSData of its own would put the data into the folder that holds it: the
 // check refuses, and so does the move, which leaves everything as it was.
 func TestCheckDataDirRefusesOverlappingWSSData(t *testing.T) {
 	x, chosen := nestedWSSData(t)
@@ -627,19 +627,19 @@ func TestCheckDataDirRefusesOverlappingWSSData(t *testing.T) {
 			t.Errorf("moveDataDir (%s) = nil, want a refusal", v)
 		}
 	}
-	if b, _ := os.ReadFile(filepath.Join(chosen, "WSS-Data", "apps", "todo", "data.json")); string(b) != `{"a":1}` {
+	if b, _ := os.ReadFile(filepath.Join(chosen, "WSSData", "apps", "todo", "data.json")); string(b) != `{"a":1}` {
 		t.Errorf("the data: %q", b)
 	}
 	if _, err := os.Stat(filepath.Join(serverDir, configFile)); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("config.json was written (%v)", err)
 	}
 
-	// The current data inside the target's WSS-Data, the other way round.
+	// The current data inside the target's WSSData, the other way round.
 	a := t.TempDir()
-	inner := filepath.Join(a, "WSS-Data", "inner")
+	inner := filepath.Join(a, "WSSData", "inner")
 	putData(t, inner, "todo", `{"a":1}`, 0)
 	if c, _ := checkDataDir(inner, a); c.Verdict != verdictUnavailable {
-		t.Errorf("checkDataDir(%s) from inside its WSS-Data = %s, want unavailable", a, c.Verdict)
+		t.Errorf("checkDataDir(%s) from inside its WSSData = %s, want unavailable", a, c.Verdict)
 	}
 }
 
@@ -651,13 +651,13 @@ func TestMoveDataRefusesNothingToMove(t *testing.T) {
 		t.Errorf("moveData from a folder with no data = %v, want an error", err)
 	}
 	putData(t, from, "todo", `{"a":1}`, 0)
-	if err := moveData(wssDir(from), filepath.Join(wssDir(from), "WSS-Data")); err == nil {
-		t.Error("moveData into its own WSS-Data = nil, want an error")
+	if err := moveData(wssDir(from), filepath.Join(wssDir(from), "WSSData")); err == nil {
+		t.Error("moveData into its own WSSData = nil, want an error")
 	}
 }
 
 // A failed move adds nothing to the target: not the folder a create made,
-// not WSS-Data, not README.txt.
+// not WSSData, not README.txt.
 func TestMoveDataDirFailureAddsNothing(t *testing.T) {
 	saved := moveDataFn
 	moveDataFn = func(from, to string) error { return errors.New("disk full") }
@@ -682,7 +682,7 @@ func TestMoveDataDirFailureAddsNothing(t *testing.T) {
 	}
 }
 
-// Where the file system ignores case, the current WSS-Data named in another
+// Where the file system ignores case, the current WSSData named in another
 // case is the same folder, not one inside the current data.
 func TestCheckDataDirSameWSSDataInAnotherCase(t *testing.T) {
 	if runtime.GOOS != "windows" && runtime.GOOS != "darwin" {
@@ -693,16 +693,16 @@ func TestCheckDataDirSameWSSDataInAnotherCase(t *testing.T) {
 		t.Fatal(err)
 	}
 	putData(t, cur, "todo", `{"a":1}`, 0)
-	for _, target := range []string{filepath.Join(cur, "wss-data"), strings.ToUpper(cur)} {
+	for _, target := range []string{filepath.Join(cur, "wssdata"), strings.ToUpper(cur)} {
 		if c, _ := checkDataDir(cur, target); c.Verdict != verdictSame {
 			t.Errorf("checkDataDir(%s) = %s %q, want same", target, c.Verdict, c.Message)
 		}
 	}
-	chosen := filepath.Join(t.TempDir(), "WSS-Data")
+	chosen := filepath.Join(t.TempDir(), "WSSData")
 	if err := ensureDataDir(chosen); err != nil {
 		t.Fatal(err)
 	}
-	other := filepath.Join(filepath.Dir(chosen), "wss-data")
+	other := filepath.Join(filepath.Dir(chosen), "wssdata")
 	if c, _ := checkDataDir(chosen, other); c.Verdict != verdictSame {
 		t.Errorf("checkDataDir(%s) = %s %q, want same", other, c.Verdict, c.Message)
 	}
@@ -723,12 +723,12 @@ func linkDir(t *testing.T, target, link string) {
 	}
 }
 
-// A WSS-Data that is a link to the user's folder keeps the link when the
+// A WSSData that is a link to the user's folder keeps the link when the
 // data goes; only README.txt goes from it.
 func TestRemoveAppsKeepsALinkedWSSData(t *testing.T) {
 	real := t.TempDir()
 	dataDir := t.TempDir()
-	link := filepath.Join(dataDir, "WSS-Data")
+	link := filepath.Join(dataDir, "WSSData")
 	linkDir(t, real, link)
 	if err := ensureDataDir(dataDir); err != nil {
 		t.Fatal(err)
@@ -749,7 +749,7 @@ func TestRemoveAppsKeepsALinkedWSSData(t *testing.T) {
 }
 
 // A move whose config.json cannot be saved takes back only what it added:
-// a WSS-Data the user made in the target, empty, stays.
+// a WSSData the user made in the target, empty, stays.
 func TestMoveDataDirSaveFailureKeepsTheUsersWSSData(t *testing.T) {
 	logger := log.New(io.Discard, "", 0)
 	for _, made := range []bool{true, false} {
@@ -761,7 +761,7 @@ func TestMoveDataDirSaveFailureKeepsTheUsersWSSData(t *testing.T) {
 		}
 		mine := t.TempDir()
 		if made {
-			if err := os.MkdirAll(filepath.Join(mine, "WSS-Data"), 0o700); err != nil {
+			if err := os.MkdirAll(filepath.Join(mine, "WSSData"), 0o700); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -773,20 +773,20 @@ func TestMoveDataDirSaveFailureKeepsTheUsersWSSData(t *testing.T) {
 			t.Fatal("moveDataDir = nil, want the configuration's error")
 		}
 		if made {
-			entries, err := os.ReadDir(filepath.Join(mine, "WSS-Data"))
+			entries, err := os.ReadDir(filepath.Join(mine, "WSSData"))
 			if err != nil || len(entries) != 0 {
-				t.Errorf("the user's WSS-Data: %v, %v; want it there and empty", entries, err)
+				t.Errorf("the user's WSSData: %v, %v; want it there and empty", entries, err)
 			}
 		} else if entries, _ := os.ReadDir(mine); len(entries) != 0 {
 			t.Errorf("the target holds %v after a failed move", entries)
 		}
-		if b, _ := os.ReadFile(filepath.Join(serverDir, "WSS-Data", "apps", "todo", "data.json")); string(b) != `{"a":1}` {
+		if b, _ := os.ReadFile(filepath.Join(serverDir, "WSSData", "apps", "todo", "data.json")); string(b) != `{"a":1}` {
 			t.Errorf("the data: %q", b)
 		}
 	}
 }
 
-// The systems' own files do not keep README.txt and WSS-Data when the data
+// The systems' own files do not keep README.txt and WSSData when the data
 // goes; anything else keeps all of them.
 func TestRemoveDataTakesTheSystemsFilesAlong(t *testing.T) {
 	dataDir := filepath.Join(t.TempDir(), "data")
@@ -795,33 +795,33 @@ func TestRemoveDataTakesTheSystemsFilesAlong(t *testing.T) {
 	}
 	putData(t, dataDir, "todo", `{"a":1}`, 0)
 	for _, name := range []string{".DS_Store", "desktop.ini", "Thumbs.db"} {
-		writeFile(t, filepath.Join(dataDir, "WSS-Data", name), "x")
+		writeFile(t, filepath.Join(dataDir, "WSSData", name), "x")
 	}
 	if err := removeData(dataDir); err != nil {
 		t.Fatalf("removeData = %v", err)
 	}
 	if _, err := os.Stat(dataDir); !errors.Is(err, os.ErrNotExist) {
-		entries, _ := os.ReadDir(filepath.Join(dataDir, "WSS-Data"))
-		t.Errorf("the data folder stays (%v), WSS-Data holding %v", err, entries)
+		entries, _ := os.ReadDir(filepath.Join(dataDir, "WSSData"))
+		t.Errorf("the data folder stays (%v), WSSData holding %v", err, entries)
 	}
 
 	if err := ensureDataDir(dataDir); err != nil {
 		t.Fatal(err)
 	}
-	writeFile(t, filepath.Join(dataDir, "WSS-Data", "desktop.ini"), "x")
-	writeFile(t, filepath.Join(dataDir, "WSS-Data", "notes.txt"), "the user's")
+	writeFile(t, filepath.Join(dataDir, "WSSData", "desktop.ini"), "x")
+	writeFile(t, filepath.Join(dataDir, "WSSData", "notes.txt"), "the user's")
 	if err := removeData(dataDir); err != nil {
 		t.Fatalf("removeData = %v", err)
 	}
 	for _, keep := range []string{"README.txt", "desktop.ini", "notes.txt"} {
-		if _, err := os.Stat(filepath.Join(dataDir, "WSS-Data", keep)); err != nil {
+		if _, err := os.Stat(filepath.Join(dataDir, "WSSData", keep)); err != nil {
 			t.Errorf("%s went: %v", keep, err)
 		}
 	}
 }
 
 // Where the file system ignores case (Windows, and macOS, whose path is
-// forced here), a target inside the current WSS-Data named in another case
+// forced here), a target inside the current WSSData named in another case
 // is refused as overlapping.
 func TestOverlapIgnoresCaseWhereTheSystemDoes(t *testing.T) {
 	if want := runtime.GOOS == "windows" || runtime.GOOS == "darwin"; foldCase != want {
@@ -831,10 +831,10 @@ func TestOverlapIgnoresCaseWhereTheSystemDoes(t *testing.T) {
 	foldCase = true
 	t.Cleanup(func() { foldCase = saved })
 	root := string(filepath.Separator) + "x"
-	if !within(filepath.Join(root, "WSS-Data"), filepath.Join(root, "wss-data", "foo")) {
+	if !within(filepath.Join(root, "WSSData"), filepath.Join(root, "wssdata", "foo")) {
 		t.Error("within ignores no case")
 	}
-	if !samePath(filepath.Join(root, "WSS-Data"), filepath.Join(root, "wss-data")) {
+	if !samePath(filepath.Join(root, "WSSData"), filepath.Join(root, "wssdata")) {
 		t.Error("samePath ignores no case")
 	}
 	cur := t.TempDir()
@@ -842,7 +842,7 @@ func TestOverlapIgnoresCaseWhereTheSystemDoes(t *testing.T) {
 		t.Fatal(err)
 	}
 	putData(t, cur, "todo", `{"a":1}`, 0)
-	target := filepath.Join(cur, "wss-data", "foo")
+	target := filepath.Join(cur, "wssdata", "foo")
 	if c, _ := checkDataDir(cur, target); c.Verdict != verdictUnavailable {
 		t.Errorf("checkDataDir(%s) = %s %q, want unavailable", target, c.Verdict, c.Message)
 	}

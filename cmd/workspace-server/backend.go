@@ -249,7 +249,7 @@ func (s *server) quotaHolds(id string, quota int64) error {
 
 // OpenFolder shows the app's folder in the system's file manager. It
 // creates nothing: an app that has no folder yet (no files ever written)
-// shows the apps' folder that would hold it, or else the WSS-Data folder.
+// shows the apps' folder that would hold it, or else the WSSData folder.
 // The app is checked again once the folder is chosen, so an app deleted
 // meanwhile opens nothing.
 func (s *server) OpenFolder(id string) error {

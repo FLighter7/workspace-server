@@ -92,7 +92,7 @@ beforeEach(() => {
 			size: 0,
 			modified: null,
 			devices: 1,
-			folder: 'C:\\ws\\WSS-Data\\apps\\todo',
+			folder: 'C:\\ws\\WSSData\\apps\\todo',
 			diverged: [],
 		},
 	]);

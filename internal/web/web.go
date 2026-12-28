@@ -37,7 +37,7 @@ type Status struct {
 	HTTPPort    int      `json:"httpPort"`
 	Program     string   `json:"program"`    // the program file
 	ServerDir   string   `json:"serverDir"`  // settings, identity, devices, log
-	DataDir     string   `json:"dataDir"`    // the WSS-Data folder that holds the apps' data; never empty
+	DataDir     string   `json:"dataDir"`    // the WSSData folder that holds the apps' data; never empty
 	DataFree    *int64   `json:"dataFree"`   // bytes still free for the data folder on its volume; nil when unknown
 	MainServer  bool     `json:"mainServer"` // the default server folder: owns autostart and the program file
 	LastError   string   `json:"lastError"`  // why the last reset or data move failed; "" when none did
@@ -190,7 +190,7 @@ type Backend interface {
 	SetQuota(id string, quota int64) error
 	// OpenFolder shows the app's folder in the system's file manager, or,
 	// when it has none yet, the nearest folder above it that exists, up to
-	// WSS-Data; it creates nothing and runs nothing else. An unknown app is
+	// WSSData; it creates nothing and runs nothing else. An unknown app is
 	// an error wrapping apps.ErrNotFound; any other error is internal.
 	OpenFolder(id string) error
 	Devices() []DeviceInfo
