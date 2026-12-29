@@ -63,7 +63,8 @@ Read before changing anything:
   - `launchctl bootstrap`/`bootout`;
   - `systemctl --user enable`/`disable`;
   - `schtasks /Create`/`/Delete`;
-  - changing the server's folder on the page of a build with a version that was started without `-dir`: it writes the new folder into the autostart entry, when there is one. A development build never does.
+  - changing the server's folder on the page of a build with a version that was started without `-dir`: it writes the new folder into the autostart entry, when there is one. A development build never does;
+  - the switch "Start at login" on the page of such a build (`PUT /api/autostart`): it creates or deletes the entry.
 
   Tests cover only the pure builders.
 - **`dist/` holds the build and nothing else:** `wss-<os>-<arch>[.exe]` for every platform (`<os>` is `mac`, `windows` or `linux`; `mac` for Go's `darwin`) and `SHA256SUMS`, written by `node scripts/build.mjs [version]` (the page first, then the binaries; the release runs the same script). The platform list lives in that script only.

@@ -77,14 +77,27 @@ The file is not code-signed, so the system asks for confirmation once:
 - **The page asks for the server folder,** the folder where everything of your server is kept (see "Where your data lives"):
   - the first time, press **Choose a folder** (Выбрать папку), type or paste a path or press **Browse…** (Выбрать…), and confirm **a new server** there. An empty folder is best, or one that does not exist yet;
   - later, the folders opened in this browser before are listed: press **Open** (Открыть) beside yours.
-- **Until a folder is open, devices cannot connect.** Every start by hand asks again; a server that starts at login opens its folder by itself (below).
+- **Until a folder is open, devices cannot connect.** Every start by hand asks again, unless the server starts at login: then it opens its folder by itself, at login and when you open the file (below).
 - On macOS, a double click in Finder opens the file in Terminal.
 - **If the server is already running,** no second one starts: the browser opens the running server's page, and the second program ends at once. On macOS, Terminal keeps its window open with the message `workspace-server is already running`; close it, or set Terminal → Settings → Profiles → Shell → "When the shell exits" to close the window.
-- **To stop it,** press Ctrl+C in its window, or close the window.
+- **To stop it,** press Ctrl+C in its window, close the window, or press **Stop** on the page.
 
 A new server has an entry for the `todo` app already, so the todo app can pair right away.
 
-## Running in the background and at login
+## Starting at login
+
+On the web page, open **Server** and, under **Settings**, turn on **Start at login** (Запускать при входе в систему). It takes effect at once, and the server goes on running.
+
+- **From the next login on,** the server starts by itself in the background, with no window, and opens the folder that is open now. If you change the folder on the page later, the next login opens the new one.
+- **If you open the program file yourself,** it opens that folder too, without asking.
+- **The window of a server you started by hand stays** until you log out: closing it stops the server. To be rid of the window at once, use `start` (below).
+- **If the folder cannot be opened,** say because its disk is not connected, the page says why, and the server opens it by itself as soon as it can. It never makes a new empty server in place of a missing one.
+- **Stopping the server does not turn this off:** it starts again at the next login. To turn it off, use the same switch; your server and its data stay.
+- **The path of the program file** is shown under the switch. If you move or rename the file, it no longer starts at login: open it at its new place and turn the switch off and on.
+- It registers a LaunchAgent on macOS, a logon task for your user on Windows (no administrator rights needed), or a `systemd --user` service on Linux. **On Windows,** a console window may flash briefly at login.
+- **After a crash,** macOS and Linux start again a server they started themselves; on Windows it starts at the next login, or when you open the file.
+
+## Commands
 
 ```
 ./workspace-server start      # macOS, Linux
@@ -93,18 +106,12 @@ A new server has an entry for the `todo` app already, so the todo app can pair r
 .\workspace-server.exe start  # Windows
 ```
 
-- **`start`** runs the server in the background, makes it start every time you log in, and opens the web page. No window stays open.
-  - It keeps the folder that is open, and opens it at every login by itself. With none open, the page asks for it once. To name it yourself, run `start -dir <folder>`.
-  - If you change the folder on the page later, the next login opens the new one.
-  - If the folder cannot be opened at login, say because its disk is not connected, the page says why, and the server opens it by itself as soon as it can. It never makes a new empty server in place of a missing one.
-  - It registers a LaunchAgent on macOS, a logon task for your user on Windows (no administrator rights needed), or a `systemd --user` service on Linux.
+- **`start`** runs the server in the background, turns on its start at login, and opens the web page. No window stays open.
+  - It keeps the folder that is open, or the one that opens at login. With neither, the page asks for it once. To name it yourself, run `start -dir <folder>`.
   - On Windows it also lists the program in Settings → Apps.
   - If a server is already running, `start` restarts it, so that a new file you just put in place is the one that runs.
-- **`stop`** stops the server and stops it starting at login. Nothing is deleted, but the server's folder is no longer remembered: run `start`, or open the file, to start it again, and choose the folder on the page.
+- **`stop`** stops the server, like **Stop** on the page. Nothing is deleted, and if the server starts at login, it does so at the next one. To start it sooner, run `start` or open the file.
 - **`delete`** removes the server from the computer; see "Removing it".
-- **The file path:** `start` remembers where the file is. If you move the file, run `start` again from the new place.
-- **On Windows,** a console window may flash briefly at login.
-- **After a crash,** the system starts the server again. After `stop`, or the page's Stop button, it stays stopped.
 
 ## The web page
 
@@ -112,10 +119,10 @@ A new server has an entry for the `todo` app already, so the todo app can pair r
 
 - **Server** (Сервер):
   - at the top, the server itself: its name, whether it is the main or a linked one, and whether devices can connect. A red line under it means they cannot at the moment (the reason is in `settings/server.log` in the server folder), and the server keeps trying. A line about the `.local` name means it is not published: devices then find the server only at the addresses they know, and lose it if the computer's address changes. Under them, the server's ID and `.local` name, each with a copy button, and the computer's addresses;
-  - **Settings** (Настройки): the name devices see, the **Device sync port** (Порт синхронизации устройств: the UDP port devices connect to), the **Port of this page** (Порт текущей страницы: the HTTP port) and the **Server folder** (Папка сервера), where everything of this server is kept (see "Where your data lives"); **Change** beside each opens a small window to change it;
+  - **Settings** (Настройки): the name devices see, the **Device sync port** (Порт синхронизации устройств: the UDP port devices connect to), the **Port of this page** (Порт текущей страницы: the HTTP port) and the **Server folder** (Папка сервера), where everything of this server is kept (see "Where your data lives"); **Change** beside each opens a small window to change it. The switch **Start at login** (Запускать при входе в систему) is there too; see "Starting at login";
   - **Upstream server** (Связь с главным сервером): links this server to a main one, as a laptop's server is linked to the PC's; on a main it is the last line of Settings, with **Link…**, and on a linked server a part of its own; see "A laptop as a second server";
   - **Stopping and deleting** (Остановка и удаление), outlined in red: three actions, each of which asks first:
-    - **Stop** (Остановить) stops the server and stops it starting at login, like `stop`. Your data is kept.
+    - **Stop** (Остановить) stops the server, like `stop`. Your data is kept, and a server that starts at login starts again at the next one.
     - **Delete data** starts the server over as if it were new: every app's files, the list of apps and the paired devices are deleted, and every device must pair again. The name, the ports and the server folder are kept. The question lists each app's data, with **Open folder** beside it so that you can copy the files elsewhere first.
     - **Delete everything** (Удалить всё) stops the server and removes it from the computer, like `delete`: its folder with all the data, the program file and the autostart.
 - **Devices** (Устройства):
@@ -208,7 +215,7 @@ The laptop's server can take the main's role over: when the laptop becomes the c
 ## Updating
 
 1. Put the new file in place of the old one, with the same name in the same folder. On Windows, run `stop` first: a running program file cannot be replaced there.
-2. Run `start`. It restarts the server on the new file. On Windows, after `stop`, name the folder, `start -dir <folder>`, or choose it on the page.
+2. Run `start`. It starts the server on the new file, or restarts it there, and turns on its start at login. Without that, open the file instead; on macOS and Linux, stop the old server first.
 
 Your data, settings and pairings are kept, and devices do not need to pair again. On macOS, confirm the Gatekeeper and firewall questions again.
 
@@ -311,7 +318,7 @@ It opens the server in that folder, or makes a new one there. `stop -dir <folder
 
 - **Scope:** local network and IPv4 only. No accounts; the server never merges what two devices wrote.
 - **Windows:** finding the server by its `.local` name takes about a second, but devices also have its IP addresses.
-- **Windows, background mode:** the server started by `start` or at login has no console window. Closing a window therefore no longer stops it: use the Stop button on the web page, or `stop`.
+- **Windows, background mode:** the server started by `start` or at login has no console window. Only the Stop button on the web page, or `stop`, stops it.
 - **Tested so far:**
   - the server and its `.local` name on macOS;
   - on macOS: opening the file (a double click in Finder, a second double click, closing the Terminal window), `start`, `stop`, `delete`, the page's three server controls;
