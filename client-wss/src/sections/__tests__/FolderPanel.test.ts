@@ -23,6 +23,7 @@ const status: Status = {
 	suggested: 'C:\\Users\\me\\workspace-server',
 	dataFree: null,
 	mainServer: true,
+	autostart: { unavailable: '', on: false, program: '', folder: '', other: false, error: '' },
 	lastError: '',
 	role: 'main',
 	term: 0,
@@ -181,5 +182,14 @@ describe('FolderPanel', () => {
 		await press('Stop', dialog());
 		expect(stop).toHaveBeenCalled();
 		expect(stopped.value).toBe('stoppedText');
+	});
+
+	it('says that a stopped server that starts at login starts again', async () => {
+		vi.spyOn(serverApi, 'stop').mockResolvedValue(null);
+		await open({ autostart: { ...status.autostart, on: true } });
+		await press('Stop the server');
+		expect(dialog().textContent).toContain('It starts again by itself at the next login');
+		await press('Stop', dialog());
+		expect(stopped.value).toBe('stoppedTextAutostart');
 	});
 });

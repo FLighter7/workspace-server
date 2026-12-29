@@ -53,9 +53,8 @@ const (
 
 // action is the request that ended a spell.
 type action struct {
-	kind            actionKind
-	removeAutostart bool          // actStop
-	change          *folderChange // actChangeFolder
+	kind   actionKind
+	change *folderChange // actChangeFolder
 }
 
 // folderAction is what the user chose to do with a folder.
@@ -79,7 +78,7 @@ type folderChange struct {
 	ln net.Listener
 }
 
-// The removals of a server that deletes itself, what they and autostart
+// The removals of a server that deletes itself, and what they and autostart
 // need; tests replace them.
 var (
 	removeServerFn      = removeServer
@@ -89,6 +88,9 @@ var (
 	unregisterAutostart = autostart.Unregister
 	readAutostart       = autostart.Read
 	setAutostartDir     = autostart.SetDir
+	enableAutostart     = autostart.Enable
+	disableAutostart    = autostart.Disable
+	autostartSupported  = autostart.Supported
 	binaryPath          = autostart.BinaryPath
 	// resetSignals gives SIGINT, SIGTERM and SIGHUP back their default
 	// action: launchctl bootout, in Unregister, ends the agent it unloads
@@ -162,8 +164,8 @@ type trial struct {
 // runner runs the program from start to exit, in spells: one of serveOnce on
 // the open folder, or, without one, one of choose, the page that asks for a
 // folder. What ends a spell decides on the next. The open folder's path is
-// kept only here, in memory (and in the autostart entry of the computer's own
-// server), so a program started by hand asks again.
+// kept only here, in memory, and in the autostart entry of the computer's own
+// server; without that entry a program started by hand asks again.
 type runner struct {
 	opts   serverOptions
 	main   bool // see serverOptions.main
@@ -184,13 +186,12 @@ type runner struct {
 
 // runServer runs the program until ctx is cancelled or the web page asks it
 // to stop, and returns nil. With opts.Dir it opens that folder, and makes a
-// server there when there is none; without, or when the folder of a server
-// started at login cannot be opened, the page asks for one. A reset or a
-// change of the folder goes on in this process. After a requested stop it
-// removes what was asked (autostart, or the whole server), once the files are
-// closed. Logs go to logw and to server.log in the open folder. An error
-// means that the server could not start; another server using the folder is
-// errAlreadyRunning.
+// server there when there is none; without, or when the folder of the
+// autostart entry cannot be opened, the page asks for one. A reset or a
+// change of the folder goes on in this process. It ends by removing the server
+// if that was asked, once the files are closed. Logs go to logw and to
+// server.log in the open folder. An error means that the server could not
+// start; another server using the folder is errAlreadyRunning.
 func runServer(ctx context.Context, opts serverOptions, logw io.Writer) error {
 	if logw == nil {
 		logw = io.Discard
@@ -300,7 +301,7 @@ func (r *runner) run(ctx context.Context) (action, error) {
 // waits reports whether the program stays up without a folder, its page
 // asking for one, when a folder cannot be opened: every server but one whose
 // folder the user named in the command.
-func (r *runner) waits() bool { return r.opts.Dir == "" || r.opts.Login }
+func (r *runner) waits() bool { return !r.opts.named() }
 
 // waitFor goes on without a folder, trying dir again until it opens.
 func (r *runner) waitFor(dir string, err error) {
@@ -309,17 +310,17 @@ func (r *runner) waitFor(dir string, err error) {
 	r.logger.Printf("%v; the web page asks for a folder, and %s is tried again every %s", err, dir, openRetryEvery)
 }
 
-// open opens the folder dir the user named: its server, or, unless the
-// program was started at login, a new one when it holds none. At login a
-// folder without a server means a disk that is not there yet, or a server
-// that is gone, and an empty one in its place would look like lost data.
+// open opens the folder dir: its server, or, when the user named the folder
+// in the command, a new one when it holds none. A folder of the autostart
+// entry without a server means a disk that is not there yet, or a server that
+// is gone, and an empty one in its place would look like lost data.
 func (r *runner) open(dir string) error {
 	wss := wssDir(dir)
 	if err := checkDev(version, wss); err != nil {
 		return err
 	}
 	if !hasServer(wss) {
-		if r.opts.Login || dir == r.wanted {
+		if !r.opts.named() || dir == r.wanted {
 			return noServerError(wss)
 		}
 		if err := os.MkdirAll(filepath.Dir(wss), 0o700); err != nil {
@@ -608,36 +609,33 @@ func (r *runner) commit(s *server) {
 	s.logf("the server moved from %s to %s", t.prev.wss, r.held.wss)
 }
 
-// exit performs what a requested stop asked for, after the files are closed:
-// deleting the server deletes its folder wss, then (the computer's own
-// server only) the program entry, the program file and autostart, which
-// comes last because on some systems it ends the calling process. Each step
-// runs even if an earlier one failed; failures go to logw, since the log file
-// may be gone.
+// exit deletes the server if act asks for it, after the files are closed: its
+// folder wss, then (the computer's own server only) the program entry, the
+// program file and autostart, which comes last because on some systems it
+// ends the calling process. Each step runs even if an earlier one failed;
+// failures go to logw, since the log file may be gone. Any other stop leaves
+// everything as it is, the autostart entry included.
 func exit(act action, wss string, main bool, logw io.Writer) {
 	report := func(what string, err error) {
 		if err != nil {
 			fmt.Fprintf(logw, "workspace-server: %s: %v\n", what, err)
 		}
 	}
-	switch {
-	case act.kind == actDeleteServer:
-		report("delete the server folder", removeServerFn(wss))
-		if !main {
-			return
-		}
-		report("remove the program from the list of installed programs", unregisterEntry())
-		if exe, err := binaryPath(); err != nil {
-			report("find the program file", err)
-		} else if err := removeProgram(exe); err != nil {
-			fmt.Fprintf(logw, "workspace-server: could not delete the program file %s; delete it by hand: %v\n", exe, err)
-		}
-		resetSignals()
-		report("remove autostart", unregisterAutostart())
-	case act.kind == actStop && act.removeAutostart && main:
-		resetSignals()
-		report("remove autostart", unregisterAutostart())
+	if act.kind != actDeleteServer {
+		return
 	}
+	report("delete the server folder", removeServerFn(wss))
+	if !main {
+		return
+	}
+	report("remove the program from the list of installed programs", unregisterEntry())
+	if exe, err := binaryPath(); err != nil {
+		report("find the program file", err)
+	} else if err := removeProgram(exe); err != nil {
+		fmt.Fprintf(logw, "workspace-server: could not delete the program file %s; delete it by hand: %v\n", exe, err)
+	}
+	resetSignals()
+	report("remove autostart", unregisterAutostart())
 }
 
 // newConfig is the settings of a new server: this computer's name and the

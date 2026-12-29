@@ -43,7 +43,7 @@ type fakeDeps struct {
 	servers     []running
 	stopWorks   bool // requestStop makes the server go
 	stopErr     error
-	osStopFails bool // uninstall's OS-level stop leaves the server running
+	osStopFails bool // the OS-level stop leaves the server running
 	installDead bool // the installed server's page never answers
 	pageSlow    bool // the page does not answer within the wait
 	pagePorts   []int
@@ -149,10 +149,13 @@ func (f *fakeDeps) deps() deps {
 			}
 			was := f.entry != nil
 			f.entry = nil
-			if !f.osStopFails { // the OS-level stop
+			return was, nil
+		},
+		osStop: func() {
+			f.note("osStop")
+			if !f.osStopFails {
 				f.servers = slices.DeleteFunc(f.servers, func(r running) bool { return r.main })
 			}
-			return was, nil
 		},
 		openPage: func(port int, _ time.Duration) (bool, bool) {
 			f.note("openPage")
@@ -245,7 +248,6 @@ func TestInteractiveRunsTheServerAndOpensThePage(t *testing.T) {
 		dir  string
 	}{{nil, ""}, {[]string{"-http-port", "5001"}, ""}, {[]string{"-dir", ws}, ws}} {
 		f := newFakeDeps(t)
-		f.login() // a server that starts at login but does not run
 		if code := f.run(tc.args...); code != 0 {
 			t.Fatalf("%v: exit code %d, stderr %q", tc.args, code, f.errOut.String())
 		}
@@ -254,6 +256,36 @@ func TestInteractiveRunsTheServerAndOpensThePage(t *testing.T) {
 		}
 		if got := f.got(); !slices.Equal(got, []string{"serve", "openPage"}) {
 			t.Errorf("%v: calls %v, want serve then openPage (from OnReady)", tc.args, got)
+		}
+	}
+}
+
+// A server that starts at login but does not run opens its folder without
+// asking when the user starts it by hand; one that has none asks.
+func TestByHandTheEntrysFolderOpens(t *testing.T) {
+	named := filepath.Join(t.TempDir(), "ws")
+	for _, tc := range []struct {
+		name  string
+		args  []string
+		setup func(f *fakeDeps)
+		want  func(f *fakeDeps) serverOptions
+	}{
+		{"opened", nil, func(f *fakeDeps) { f.login() }, func(f *fakeDeps) serverOptions { return serverOptions{Dir: f.wss, FromEntry: true} }},
+		{"run", []string{"run"}, func(f *fakeDeps) { f.login() }, func(f *fakeDeps) serverOptions { return serverOptions{Dir: f.wss, FromEntry: true} }},
+		{"another folder named", []string{"run", "-dir", named}, func(f *fakeDeps) { f.login() }, func(f *fakeDeps) serverOptions { return serverOptions{Dir: named} }},
+		{"no entry", nil, func(f *fakeDeps) {}, func(f *fakeDeps) serverOptions { return serverOptions{} }},
+		{"no folder in it", nil, func(f *fakeDeps) { f.login(); f.entry.Dir = "" }, func(f *fakeDeps) serverOptions { return serverOptions{} }},
+		{"not readable", nil, func(f *fakeDeps) { f.entryErr = errors.New("access denied") }, func(f *fakeDeps) serverOptions { return serverOptions{} }},
+		{"a development build", nil, func(f *fakeDeps) { f.login(); f.version = devVersion }, func(f *fakeDeps) serverOptions { return serverOptions{} }},
+	} {
+		f := newFakeDeps(t)
+		tc.setup(f)
+		if code := f.run(tc.args...); code != 0 || len(f.served) != 1 {
+			t.Fatalf("%s: exit code %d, served %d times, stderr %q", tc.name, code, len(f.served), f.errOut.String())
+		}
+		got, want := f.served[0], tc.want(f)
+		if got.Dir != want.Dir || got.FromEntry != want.FromEntry || got.Login {
+			t.Errorf("%s: served %+v, want %+v", tc.name, got, want)
 		}
 	}
 }
@@ -267,6 +299,7 @@ func TestInteractiveOpensTheRunningServer(t *testing.T) {
 		"its own, waiting for its disk":      func(f *fakeDeps) { f.login(); f.servers = []running{{port: 5001, wanted: f.wss, main: true}} },
 		"without a folder yet":               func(f *fakeDeps) { f.servers = []running{{port: 47800, main: true}} },
 		"one started with run -dir":          func(f *fakeDeps) { f.side(filepath.Join(filepath.Dir(f.wss), "side", "WSSData"), 47800) },
+		"that one, not the one at login":     func(f *fakeDeps) { f.login(); f.side(filepath.Join(filepath.Dir(f.wss), "side", "WSSData"), 47800) },
 	} {
 		f := newFakeDeps(t)
 		setup(f)
@@ -417,7 +450,7 @@ func TestDirIsMadeAbsolute(t *testing.T) {
 	if code := f.run("stop", "-dir", "main"+string(filepath.Separator)); code != 0 {
 		t.Fatalf("stop: exit code %d, stderr %q", code, f.errOut.String())
 	}
-	if !slices.Contains(f.got(), "uninstall") {
+	if !slices.Contains(f.got(), "osStop") {
 		t.Errorf("calls %v: a relative -dir naming its folder is not the computer's own server", f.got())
 	}
 }

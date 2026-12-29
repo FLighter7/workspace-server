@@ -8,14 +8,23 @@ import (
 	"runtime"
 )
 
+// Supported: nothing starts the server at login here.
+const Supported = false
+
 // Install is not available on this operating system.
 func Install(binary, dir string, httpPort int) error { return errUnsupported() }
 
 // Read finds nothing: Install never registers anything here.
 func Read() (*Entry, error) { return nil, nil }
 
-// SetDir does nothing: there is no registration to change.
-func SetDir(dir string) error { return nil }
+// Enable is not available on this operating system.
+func Enable(binary, dir string) error { return errUnsupported() }
+
+// Disable does nothing: there is no registration to remove.
+func Disable() error { return nil }
+
+// Stop does nothing: the system starts no server here.
+func Stop() {}
 
 // LoginDir is dir: nothing starts the server at login here.
 func LoginDir(dir string) string { return dir }

@@ -25,6 +25,7 @@ export interface Status {
 	dataFree: number | null;
 	/** The computer's own server: autostart and the program file belong to it. */
 	mainServer: boolean;
+	autostart: Autostart;
 	/** Why the last reset or change of the folder failed; "" when none did. */
 	lastError: string;
 	/** A subordinate while linked to an upstream server, else a main. */
@@ -33,6 +34,23 @@ export interface Status {
 	term: number;
 	/** The server can show the system's window to choose a folder in, on this computer. */
 	folderPicker: boolean;
+}
+
+/** Whether the computer starts the server at login, and what it starts then. */
+export interface Autostart {
+	/**
+	 * Why this server never starts at login: a development build, a folder named in
+	 * the command (-dir), or an unsupported system; "" when it can.
+	 */
+	unavailable: '' | 'development' | 'named' | 'system';
+	on: boolean;
+	/** The program file that starts, and the folder it opens; "" while off. */
+	program: string;
+	folder: string;
+	/** What starts is not this program file with the open folder. */
+	other: boolean;
+	/** Why the system's entry cannot be read. */
+	error: string;
 }
 
 export type Role = 'main' | 'subordinate';

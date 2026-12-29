@@ -111,6 +111,72 @@ test('the Server page: the card, the settings and the danger zone, light, dark a
 	}
 });
 
+test('the switch that starts the server at login', async ({ browser }) => {
+	const page = await openPage(browser, '#server', { viewport: { width: 1280, height: 1400 } });
+	const login = page.getByRole('switch', { name: 'Start at login' });
+	// The tests' server is a development build, which never starts at login.
+	await expect(login).toBeDisabled();
+	await expect(login).toHaveAccessibleDescription('Not available in a development build.');
+
+	// A stand-in answers for a server that can, so that no test touches the login items.
+	let autostart = { unavailable: '', on: false, program: '', folder: '', other: false, error: '' };
+	await page.route('**/api/status', async (route) => {
+		const response = await route.fetch();
+		await route.fulfill({ response, json: { ...(await response.json()), autostart } });
+	});
+	const asked: unknown[] = [];
+	await page.route('**/api/autostart', async (route) => {
+		const { on } = route.request().postDataJSON() as { on: boolean };
+		asked.push([route.request().method(), on]);
+		const program = on ? 'C:\\Programs\\workspace-server.exe' : '';
+		autostart = { ...autostart, on, program, folder: on ? 'C:\\Data\\WSSData' : '' };
+		await route.fulfill({ json: autostart });
+	});
+	await page.reload();
+
+	await expect(login).not.toBeChecked();
+	await login.focus();
+	await page.keyboard.press('Space');
+	await expect(login).toBeChecked();
+	await expect(login).toBeFocused();
+	await expect(login).toHaveAccessibleDescription(/every time you log in.*workspace-server\.exe/);
+	const shots = join(SCRATCH, 'reports', 'server-page');
+	mkdirSync(shots, { recursive: true });
+	await page.screenshot({ path: join(shots, 'autostart-on.png'), animations: 'disabled' });
+
+	await page
+		.getByRole('region', { name: 'Stopping and deleting' })
+		.getByRole('button', { name: 'Stop', exact: true })
+		.click();
+	const question = page.getByRole('dialog', { name: 'Stop the server?' });
+	await expect(question).toContainText('It starts again by itself at the next login');
+	await question.getByRole('button', { name: 'Cancel' }).click();
+
+	await login.click();
+	await expect(login).not.toBeChecked();
+	expect(asked).toEqual([
+		['PUT', true],
+		['PUT', false],
+	]);
+
+	// After the program file was moved.
+	autostart = {
+		...autostart,
+		on: true,
+		other: true,
+		program: 'C:\\Downloads\\workspace-server.exe',
+		folder: 'C:\\Data\\WSSData',
+	};
+	await page.reload();
+	await expect(login).toHaveAccessibleDescription(/Another program file.*Downloads/);
+	await page.screenshot({ path: join(shots, 'autostart-other.png') });
+	await page.setViewportSize({ width: 390, height: 2000 });
+	await page.screenshot({ path: join(shots, 'autostart-other-phone.png') });
+
+	await expectNoCspViolations(page);
+	await page.context().close();
+});
+
 test('the server folder is chosen in the system window, which a stand-in answers', async ({
 	browser,
 }) => {

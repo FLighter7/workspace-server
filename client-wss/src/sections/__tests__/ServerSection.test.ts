@@ -2,10 +2,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { defineComponent, h } from 'vue';
 import { ApiError, serverApi } from '@/api/client';
-import type { DataDirChange, DataDirCheck, DataDirVerdict, Status } from '@/api/types';
+import type { Autostart, DataDirChange, DataDirCheck, DataDirVerdict, Status } from '@/api/types';
 import ConfirmDialog from '@/components/ConfirmDialog.vue';
 import NotificationCenter from '@/components/NotificationCenter.vue';
 import { resetNotices } from '@/composables/useNotify';
+import { stopped } from '@/composables/useSection';
 import { recentFolders, rememberFolder } from '@/preferences';
 import { mountPage, settle } from '@/testing/mountPage';
 import ServerSection from '../ServerSection.vue';
@@ -29,6 +30,7 @@ const status: Status = {
 	suggested: '',
 	dataFree: 10 * 1024 ** 3,
 	mainServer: true,
+	autostart: { unavailable: '', on: false, program: '', folder: '', other: false, error: '' },
 	lastError: '',
 	role: 'main',
 	term: 0,
@@ -414,6 +416,126 @@ describe('ServerSection: choosing the server folder in the system window', () =>
 	});
 });
 
+describe('ServerSection: starting at login', () => {
+	const off: Autostart = status.autostart;
+	const on: Autostart = {
+		...off,
+		on: true,
+		program: 'C:\\ws\\workspace-server.exe',
+		folder: 'C:\\ws\\WSSData',
+	};
+	const theSwitch = (): HTMLInputElement =>
+		document.querySelector('input[role="switch"]') as HTMLInputElement;
+	const labelled = (attribute: string): string =>
+		document.getElementById(theSwitch().getAttribute(attribute) ?? '')?.textContent?.trim() ?? '';
+
+	async function toggle(): Promise<void> {
+		theSwitch().click();
+		await settle();
+	}
+
+	it('turns it on and off, and says what starts', async () => {
+		const set = vi
+			.spyOn(serverApi, 'setAutostart')
+			.mockImplementation((wanted) => Promise.resolve(wanted ? on : off));
+		mountPage(Page);
+		await settle();
+		expect(labelled('aria-labelledby')).toBe('Start at login');
+		expect(labelled('aria-describedby')).toContain('You start the server yourself');
+		expect(theSwitch().checked).toBe(false);
+
+		await toggle();
+		expect(set).toHaveBeenLastCalledWith(true);
+		expect(theSwitch().checked).toBe(true);
+		expect(labelled('aria-describedby')).toContain('Program file: C:\\ws\\workspace-server.exe');
+		expect(text()).toContain('Saved.');
+
+		await toggle();
+		expect(set).toHaveBeenLastCalledWith(false);
+		expect(theSwitch().checked).toBe(false);
+	});
+
+	it('goes back when the server refuses, and says why', async () => {
+		vi.spyOn(serverApi, 'setAutostart').mockRejectedValue(
+			new ApiError('internal', 'schtasks: access denied'),
+		);
+		mountPage(Page);
+		await settle();
+		await toggle();
+		expect(theSwitch().checked).toBe(false);
+		expect(text()).toContain('schtasks: access denied');
+		expect(text()).not.toContain('Saved.');
+	});
+
+	it('asks once while the server has not answered', async () => {
+		let answer: (value: Autostart) => void = () => {};
+		const set = vi
+			.spyOn(serverApi, 'setAutostart')
+			.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+		mountPage(Page);
+		await settle();
+		await toggle();
+		expect(theSwitch().checked).toBe(true);
+		await toggle();
+		expect(set).toHaveBeenCalledTimes(1);
+		answer(on);
+		await settle();
+		expect(theSwitch().checked).toBe(true);
+	});
+
+	it.each([
+		['development', 'Not available in a development build.'],
+		['named', 'this server was started with its folder in the command'],
+		['system', 'Not available on this operating system.'],
+	] as const)('is switched off for good where it cannot be: %s', async (unavailable, why) => {
+		readStatus.mockResolvedValue({ ...status, autostart: { ...off, unavailable } });
+		mountPage(Page);
+		await settle();
+		expect(theSwitch().disabled).toBe(true);
+		expect(labelled('aria-describedby')).toContain(why);
+	});
+
+	it('says when another program file or folder starts', async () => {
+		readStatus.mockResolvedValue({
+			...status,
+			autostart: {
+				...on,
+				other: true,
+				program: 'C:\\Downloads\\ws.exe',
+				folder: 'D:\\old\\WSSData',
+			},
+		});
+		mountPage(Page);
+		await settle();
+		expect(theSwitch().checked).toBe(true);
+		const said = labelled('aria-describedby');
+		expect(said).toContain('turn this off and on again');
+		expect(said).toContain('C:\\Downloads\\ws.exe');
+		expect(said).toContain('D:\\old\\WSSData');
+	});
+
+	it('says when the system does not tell', async () => {
+		readStatus.mockResolvedValue({ ...status, autostart: { ...off, error: 'access denied' } });
+		mountPage(Page);
+		await settle();
+		expect(text()).toContain('Cannot tell whether the server starts at login. (access denied)');
+	});
+
+	it.each([
+		[off, 'open the program file and choose the server folder', 'stoppedText'],
+		[on, 'It starts again by itself at the next login', 'stoppedTextAutostart'],
+	] as const)('tells before a stop how the server starts again', async (autostart, says, after) => {
+		readStatus.mockResolvedValue({ ...status, autostart });
+		vi.spyOn(serverApi, 'stop').mockResolvedValue(null);
+		mountPage(Page);
+		await settle();
+		await press('Stop');
+		expect(dialog().textContent).toContain(says);
+		await press('Stop', dialog());
+		expect(stopped.value).toBe(after);
+	});
+});
+
 describe('ServerSection: stopping and deleting', () => {
 	it('says what each action does, and asks before it stops the server', async () => {
 		const stop = vi.spyOn(serverApi, 'stop');
@@ -421,7 +543,7 @@ describe('ServerSection: stopping and deleting', () => {
 		await settle();
 		expect(text()).toContain('Stopping and deleting');
 		expect(text()).toContain('Each action asks for confirmation.');
-		expect(text()).toContain('It stops working and starting at login. The data stays.');
+		expect(text()).toContain('It stops working until it is started again. The data stays.');
 
 		await press('Stop');
 		expect(dialog().textContent).toContain('Stop the server?');

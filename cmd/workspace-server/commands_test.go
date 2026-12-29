@@ -166,7 +166,7 @@ func TestStartFallsBackToTheOS(t *testing.T) {
 	if code := f.run("start"); code != 0 {
 		t.Fatalf("exit code %d, stderr %q", code, f.errOut.String())
 	}
-	want := []string{"requestStop 47800", "waitStopped", "uninstall", "waitStopped",
+	want := []string{"requestStop 47800", "waitStopped", "osStop", "waitStopped",
 		f.installCall(f.wss, 47800), "registerEntry /opt/ws/workspace-server", "openPage"}
 	if got := f.got(); !slices.Equal(got, want) {
 		t.Errorf("calls %v, want %v", got, want)
@@ -223,15 +223,18 @@ func TestStartReportsAFailedInstall(t *testing.T) {
 // --- stop ------------------------------------------------------------------
 
 func TestStopMessages(t *testing.T) {
-	const hint = "If a server runs on another port, name its folder: workspace-server stop -dir <folder>\n"
+	const (
+		hint  = "If a server runs on another port, name its folder: workspace-server stop -dir <folder>\n"
+		login = " It starts at the next login; its web page turns that off.\n"
+	)
 	for _, tc := range []struct {
 		up, login bool
 		want      string
 	}{
-		{true, true, "Stopped the server and removed autostart.\n"},
-		{true, false, "Stopped the server; autostart was not installed.\n"},
-		{false, true, "Removed autostart; the server was not running.\n"},
-		{false, false, "Nothing to stop: the server is not running and autostart is not installed.\n" + hint},
+		{true, true, "Stopped the server." + login},
+		{true, false, "Stopped the server.\n"},
+		{false, true, "Nothing to stop: the server is not running." + login},
+		{false, false, "Nothing to stop: the server is not running.\n" + hint},
 	} {
 		f := newFakeDeps(t)
 		if tc.up {
@@ -247,20 +250,24 @@ func TestStopMessages(t *testing.T) {
 			t.Errorf("%+v: stdout %q, want %q", tc, f.out.String(), tc.want)
 		}
 		for _, c := range f.got() {
-			if strings.HasPrefix(c, "unregisterEntry") || strings.HasPrefix(c, "remove") {
+			if strings.HasPrefix(c, "un") || strings.HasPrefix(c, "remove") {
 				t.Errorf("%+v: stop removed something: %v", tc, f.got())
 			}
 		}
 	}
 }
 
-func TestStopAsksTheServerThenUnregisters(t *testing.T) {
+// stop leaves autostart, and the folder it names, for the next login.
+func TestStopAsksTheServerAndKeepsAutostart(t *testing.T) {
 	f := newFakeDeps(t)
 	f.up()
 	f.login()
 	f.run("stop")
-	if got, want := f.got(), []string{"requestStop 47800", "waitStopped", "uninstall", "waitStopped"}; !slices.Equal(got, want) {
+	if got, want := f.got(), []string{"requestStop 47800", "waitStopped"}; !slices.Equal(got, want) {
 		t.Errorf("calls %v, want %v", got, want)
+	}
+	if f.entry == nil || f.entry.Dir != f.wss {
+		t.Errorf("the entry is %+v, want it kept", f.entry)
 	}
 }
 
@@ -276,14 +283,18 @@ func TestStopByTheFolderOfTheComputersOwnServer(t *testing.T) {
 		if code := f.run("stop", "-dir", filepath.Dir(f.wss)); code != 0 {
 			t.Fatalf("%s: exit code %d", name, code)
 		}
-		if got := f.got(); !slices.Contains(got, "uninstall") {
-			t.Errorf("%s: calls %v, want uninstall", name, got)
+		// Only the computer's own is ever stopped through the OS.
+		want := []string{"osStop", "waitStopped"}
+		if name == "by hand" {
+			want = []string{"requestStop 47800", "waitStopped"}
+		}
+		if got := f.got(); !slices.Equal(got, want) {
+			t.Errorf("%s: calls %v, want %v", name, got, want)
 		}
 	}
 }
 
-// A server that does not answer the request is stopped by the OS through
-// Uninstall.
+// A server that does not answer the request is stopped by the OS.
 func TestStopFallsBackToTheOS(t *testing.T) {
 	f := newFakeDeps(t)
 	f.up()
@@ -292,8 +303,11 @@ func TestStopFallsBackToTheOS(t *testing.T) {
 	if code := f.run("stop"); code != 0 {
 		t.Fatalf("exit code %d, stderr %q", code, f.errOut.String())
 	}
-	if got := f.got(); !slices.Contains(got, "uninstall") {
-		t.Errorf("calls %v, want uninstall", got)
+	if got, want := f.got(), []string{"requestStop 47800", "waitStopped", "osStop", "waitStopped"}; !slices.Equal(got, want) {
+		t.Errorf("calls %v, want %v", got, want)
+	}
+	if f.entry == nil {
+		t.Error("autostart is gone")
 	}
 }
 
@@ -316,7 +330,7 @@ func TestStopSideServerKeepsAutostart(t *testing.T) {
 	if code := f.run("stop", "-dir", side); code != 0 {
 		t.Fatalf("exit code %d", code)
 	}
-	if got, want := f.got(), []string{"requestStop 5001", "waitStopped", "waitStopped"}; !slices.Equal(got, want) {
+	if got, want := f.got(), []string{"requestStop 5001", "waitStopped"}; !slices.Equal(got, want) {
 		t.Errorf("calls %v, want %v", got, want)
 	}
 	if f.out.String() != "Stopped the server.\n" {
@@ -422,7 +436,7 @@ func TestDeleteRemovesEverythingInOrder(t *testing.T) {
 			t.Fatalf("answer %q: exit code %d, stderr %q", answer, code, f.errOut.String())
 		}
 		want := []string{
-			"requestStop 47800", "waitStopped", "uninstall", "waitStopped",
+			"requestStop 47800", "waitStopped", "uninstall",
 			"removeServer " + f.wss, "unregisterEntry", "removeProgram /opt/ws/workspace-server",
 		}
 		if got := f.got(); !slices.Equal(got, want) {
@@ -497,7 +511,7 @@ func TestDeleteWithoutAFolder(t *testing.T) {
 		if strings.Contains(out, "the server folder:") || strings.Contains(out, "pair again") {
 			t.Errorf("%s: stdout %q lists a folder that does not exist", name, out)
 		}
-		want := []string{"uninstall", "waitStopped", "unregisterEntry", "removeProgram /opt/ws/workspace-server"}
+		want := []string{"osStop", "waitStopped", "uninstall", "unregisterEntry", "removeProgram /opt/ws/workspace-server"}
 		if got := f.got(); !slices.Equal(got, want) {
 			t.Errorf("%s: calls %v, want %v", name, got, want)
 		}

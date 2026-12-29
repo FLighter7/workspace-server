@@ -52,9 +52,12 @@ type fakeBackend struct {
 	removed     []string
 	issued      int
 
-	// The server controls. calls lists them in order ("stop", "stop+autostart",
-	// "reset", "delete", "restart"); onCall runs at each, so that a test can
-	// look at the response written so far.
+	autostarts   []bool // per SetAutostart
+	autostartErr error
+
+	// The server controls. calls lists them in order ("stop", "reset",
+	// "delete", "restart"); onCall runs at each, so that a test can look at
+	// the response written so far.
 	calls      []string
 	onCall     func(string)
 	check      DataDirCheck
@@ -109,12 +112,18 @@ func (f *fakeBackend) record(call string) {
 	}
 }
 
-func (f *fakeBackend) Stop(removeAutostart bool) {
-	if removeAutostart {
-		f.record("stop+autostart")
-	} else {
-		f.record("stop")
+func (f *fakeBackend) Stop() { f.record("stop") }
+
+func (f *fakeBackend) SetAutostart(on bool) (Autostart, error) {
+	f.autostarts = append(f.autostarts, on)
+	if f.autostartErr != nil {
+		return Autostart{}, f.autostartErr
 	}
+	f.status.Autostart = Autostart{On: on}
+	if on {
+		f.status.Autostart.Program, f.status.Autostart.Folder = f.status.Program, f.status.DataDir
+	}
+	return f.status.Autostart, nil
 }
 
 func (f *fakeBackend) Upstream() UpstreamStatus { return f.upstream }
@@ -563,6 +572,7 @@ func TestGuardMutatingNeedsHeader(t *testing.T) {
 	// never reaches the backend.
 	for _, tc := range []struct{ method, path, body string }{
 		{http.MethodPut, "/api/config", `{"udpPort":1}`},
+		{http.MethodPut, "/api/autostart", `{"on":true}`},
 		{http.MethodPost, "/api/apps", `{"id":"notes"}`},
 		{http.MethodDelete, "/api/apps/todo", `{"confirm":"todo"}`},
 		{http.MethodPut, "/api/apps/todo", `{"quota":2097152}`},
@@ -573,7 +583,7 @@ func TestGuardMutatingNeedsHeader(t *testing.T) {
 		{http.MethodPut, "/api/machines/M1", `{"name":"x"}`},
 		{http.MethodDelete, "/api/machines/M1", ""},
 		{http.MethodOptions, "/api/pairing", ""},
-		{http.MethodPost, "/api/server/stop", `{"removeAutostart":true}`},
+		{http.MethodPost, "/api/server/stop", ""},
 		{http.MethodDelete, "/api/data", ""},
 		{http.MethodDelete, "/api/server", ""},
 		{http.MethodPut, "/api/data-dir", `{"path":"/x","verdict":"empty","action":"new"}`},
@@ -588,7 +598,7 @@ func TestGuardMutatingNeedsHeader(t *testing.T) {
 			t.Errorf("%s %s without the header: status %d, want 403", tc.method, tc.path, w.Code)
 		}
 	}
-	if len(f.configCalls)+len(f.added)+len(f.deleted)+len(f.removed)+len(f.calls)+len(f.dataDirs)+len(f.linkCodes)+f.unlinks+len(f.resumed)+len(f.quotas)+len(f.opened)+len(f.moved) != 0 || f.issued != 1 {
+	if len(f.configCalls)+len(f.autostarts)+len(f.added)+len(f.deleted)+len(f.removed)+len(f.calls)+len(f.dataDirs)+len(f.linkCodes)+f.unlinks+len(f.resumed)+len(f.quotas)+len(f.opened)+len(f.moved) != 0 || f.issued != 1 {
 		t.Errorf("refused requests reached the backend: %+v", f)
 	}
 }
@@ -632,7 +642,8 @@ func TestGuardOrigin(t *testing.T) {
 
 	// The server controls refuse a foreign Origin and a foreign Host.
 	for _, tc := range []struct{ method, path, body string }{
-		{http.MethodPost, "/api/server/stop", `{}`},
+		{http.MethodPut, "/api/autostart", `{"on":true}`},
+		{http.MethodPost, "/api/server/stop", ""},
 		{http.MethodDelete, "/api/data", ""},
 		{http.MethodDelete, "/api/server", ""},
 		{http.MethodPut, "/api/data-dir", `{"path":"/x","verdict":"empty","action":"new"}`},
@@ -646,7 +657,7 @@ func TestGuardOrigin(t *testing.T) {
 		r.Host = "evil.example:47801"
 		wantError(t, serve(h, r), http.StatusForbidden, "forbidden")
 	}
-	if len(f.calls)+len(f.dataDirs)+len(f.resumed) != 0 {
+	if len(f.calls)+len(f.autostarts)+len(f.dataDirs)+len(f.resumed) != 0 {
 		t.Errorf("refused requests reached the backend: %v %v %v", f.calls, f.dataDirs, f.resumed)
 	}
 }
@@ -672,27 +683,51 @@ func wantJSONBody(t *testing.T, w *httptest.ResponseRecorder, want string) {
 	}
 }
 
+// The body is not read: the commands send {}, the page nothing.
 func TestStopServer(t *testing.T) {
-	for _, tc := range []struct{ body, call string }{
-		{`{}`, "stop"},
-		{`{"removeAutostart":false}`, "stop"},
-		{`{"removeAutostart":true}`, "stop+autostart"},
-	} {
+	for _, body := range []string{"", `{}`} {
 		f := newFake()
-		w, answered := controlCall(t, f, http.MethodPost, "/api/server/stop", tc.body)
+		w, answered := controlCall(t, f, http.MethodPost, "/api/server/stop", body)
 		wantStatus(t, w, http.StatusAccepted)
 		wantJSONBody(t, w, `{"stopping":true}`)
-		if !slices.Equal(f.calls, []string{tc.call}) || !slices.Equal(answered, []bool{true}) {
-			t.Errorf("%s: calls %v (answered first %v), want [%s] after the answer", tc.body, f.calls, answered, tc.call)
+		if !slices.Equal(f.calls, []string{"stop"}) || !slices.Equal(answered, []bool{true}) || len(f.autostarts) != 0 {
+			t.Errorf("%q: calls %v (answered first %v), autostart %v; want [stop] after the answer", body, f.calls, answered, f.autostarts)
 		}
 	}
-	for _, body := range []string{``, `{"deleteServer":true}`, `{"removeAutostart":"yes"}`} {
-		f := newFake()
-		w, _ := controlCall(t, f, http.MethodPost, "/api/server/stop", body)
-		wantError(t, w, http.StatusBadRequest, "invalid")
-		if len(f.calls) != 0 {
-			t.Errorf("%q reached the backend: %v", body, f.calls)
-		}
+}
+
+func TestSetAutostart(t *testing.T) {
+	f := newFake()
+	h := newTestHandler(f)
+	for _, tc := range []struct{ body, want string }{
+		{`{"on":true}`, `{"unavailable":"","on":true,"program":"/Applications/ws/workspace-server","folder":"/Users/a/Data/WSSData","other":false,"error":""}`},
+		{`{"on":false}`, `{"unavailable":"","on":false,"program":"","folder":"","other":false,"error":""}`},
+	} {
+		w := serve(h, request(http.MethodPut, "/api/autostart", tc.body))
+		wantStatus(t, w, http.StatusOK)
+		wantJSONBody(t, w, tc.want)
+	}
+	if !slices.Equal(f.autostarts, []bool{true, false}) {
+		t.Errorf("SetAutostart got %v", f.autostarts)
+	}
+
+	for _, body := range []string{``, `{}`, `{"on":"yes"}`, `{"on":true,"path":"/x"}`} {
+		wantError(t, serve(h, request(http.MethodPut, "/api/autostart", body)), http.StatusBadRequest, "invalid")
+	}
+	if len(f.autostarts) != 2 {
+		t.Errorf("a refused body reached the backend: %v", f.autostarts)
+	}
+	for _, tc := range []struct {
+		err    error
+		status int
+		code   string
+	}{
+		{ErrNoAutostart, http.StatusConflict, "unsupported"},
+		{ErrBusy, http.StatusConflict, "busy"},
+		{errors.New("schtasks: access denied"), http.StatusInternalServerError, "internal"},
+	} {
+		f.autostartErr = tc.err
+		wantError(t, serve(h, request(http.MethodPut, "/api/autostart", `{"on":true}`)), tc.status, tc.code)
 	}
 }
 
@@ -1316,7 +1351,7 @@ func TestJSONShape(t *testing.T) {
 	}
 
 	for path, want := range map[string][]string{
-		"/api/status":   {"addresses", "dataDir", "dataFree", "folderPicker", "httpPort", "lastError", "listening", "mainServer", "mdnsName", "mdnsRunning", "name", "program", "role", "serverId", "suggested", "term", "udpPort", "wanted"},
+		"/api/status":   {"addresses", "autostart", "dataDir", "dataFree", "folderPicker", "httpPort", "lastError", "listening", "mainServer", "mdnsName", "mdnsRunning", "name", "program", "role", "serverId", "suggested", "term", "udpPort", "wanted"},
 		"/api/upstream": {"apps", "connected", "halted", "linked", "subordinates", "term"},
 	} {
 		if got := keysOf(t, getObject(path)); !reflect.DeepEqual(got, want) {

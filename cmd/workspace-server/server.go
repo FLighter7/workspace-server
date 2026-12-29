@@ -84,18 +84,20 @@ type serverOptions struct {
 	HTTPPort   int
 	Background bool // -background: the console was released (Windows)
 	Login      bool // -login: started by autostart
+	FromEntry  bool // Dir is the autostart entry's: the user opened the program and named none
 	// OnReady, if set, is called once in a goroutine with the HTTP port, when
 	// the page first answers; interactive mode opens the browser with it.
 	OnReady func(httpPort int)
 }
 
+// named reports whether the user named the folder in the command.
+func (o serverOptions) named() bool { return o.Dir != "" && !o.Login && !o.FromEntry }
+
 // main reports whether this is the computer's own server, the one that
 // autostart, the program file and the Windows program entry belong to: every
 // one but a development build's, and one whose folder the user named in the
 // command.
-func (o serverOptions) main() bool {
-	return version != devVersion && (o.Dir == "" || o.Login)
-}
+func (o serverOptions) main() bool { return version != devVersion && !o.named() }
 
 // servedPorts are the ports a run ended with, the page's changes included.
 type servedPorts struct{ udp, http int }

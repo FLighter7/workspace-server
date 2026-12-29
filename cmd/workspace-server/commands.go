@@ -44,6 +44,9 @@ type target struct {
 	main bool   // the computer's own server, which autostart and the program file belong to
 	up   bool   // its page answers, on port
 	port int
+	// login: something is registered to start at login, which is the
+	// computer's own server.
+	login bool
 	// other is a server that is not the computer's own but answers on the
 	// default port, when the computer's own was meant and does not answer.
 	other *running
@@ -62,7 +65,7 @@ func locate(d deps, dir string) target {
 	if entry != nil && entry.Dir != "" {
 		entryWSS = wssDir(entry.Dir)
 	}
-	t := target{main: dir == "", wss: entryWSS}
+	t := target{main: dir == "", wss: entryWSS, login: entry != nil}
 	if dir != "" {
 		t.wss = wssDir(dir)
 		t.main = sameFolder(t.wss, entryWSS)
@@ -92,8 +95,12 @@ func locate(d deps, dir string) target {
 // that one's page and exits. Without -dir any server that answers counts:
 // they run one at a time.
 func interactive(ctx context.Context, d deps, opts serverOptions) int {
+	named := ""
+	if opts.named() {
+		named = opts.Dir
+	}
 	runs := func() (int, bool) {
-		t := locate(d, opts.Dir)
+		t := locate(d, named)
 		if t.other != nil {
 			return t.other.port, true
 		}
@@ -177,10 +184,7 @@ func start(d deps, dir string) int {
 			continue
 		}
 		if old.main {
-			// As stop does: through the OS, for a server that does not answer.
-			if _, err := d.uninstall(); err != nil {
-				fmt.Fprintf(d.stderr, "workspace-server: %v\n", err)
-			}
+			d.osStop() // as stop does, for a server that does not answer
 		}
 		if !d.waitStopped(old.port, old.wss, stopWait) {
 			return fail(d, errors.New("the running server did not stop; close its window, or run \"workspace-server stop\", and try again"))
@@ -224,50 +228,39 @@ func prepareFolder(dir string) (string, error) {
 	return wss, nil
 }
 
-// stopServer asks the server t to stop and, for the computer's own, removes
-// autostart, which also stops through the OS a server that did not answer. It
-// reports whether autostart was there, and whether a server still runs
-// afterwards.
-func stopServer(d deps, t target) (wasRegistered, stillRunning bool, err error) {
+// stopServer asks the server t to stop, and stops the computer's own through
+// the OS when it does not answer. It reports whether a server still runs
+// afterwards. The autostart entry stays.
+func stopServer(d deps, t target) (stillRunning bool) {
 	if t.up {
 		if err := d.requestStop(t.port); err != nil {
 			fmt.Fprintf(d.stderr, "workspace-server: %v\n", err)
 		}
-		d.waitStopped(t.port, t.wss, stopWait)
-	}
-	if t.main {
-		if wasRegistered, err = d.uninstall(); err != nil {
-			return wasRegistered, false, err
+		if d.waitStopped(t.port, t.wss, stopWait) {
+			return false
 		}
 	}
-	// The OS-level stop of Uninstall ends a server asynchronously, and it
-	// may stop one the search did not find: wait until the folder is free.
-	return wasRegistered, !d.waitStopped(t.port, t.wss, stopWait), nil
+	if t.main {
+		// Also for one the search did not find.
+		d.osStop()
+	}
+	// The OS ends a server asynchronously: wait until the folder is free.
+	return !d.waitStopped(t.port, t.wss, stopWait)
 }
 
 func stopCommand(d deps, dir string) int {
 	t := locate(d, dir)
-	registered, still, err := stopServer(d, t)
-	if err != nil {
-		return fail(d, err)
-	}
-	if still {
+	if stopServer(d, t) {
 		return fail(d, errors.New("the server is still running; close its window and try again"))
 	}
-	switch {
-	case !t.main && t.up:
-		fmt.Fprintln(d.stdout, "Stopped the server.")
-	case !t.main:
-		fmt.Fprintln(d.stdout, "Nothing to stop: the server is not running.")
-	case t.up && registered:
-		fmt.Fprintln(d.stdout, "Stopped the server and removed autostart.")
-	case t.up:
-		fmt.Fprintln(d.stdout, "Stopped the server; autostart was not installed.")
-	case registered:
-		fmt.Fprintln(d.stdout, "Removed autostart; the server was not running.")
-	default:
-		fmt.Fprintln(d.stdout, "Nothing to stop: the server is not running and autostart is not installed.")
+	said := "Nothing to stop: the server is not running."
+	if t.up {
+		said = "Stopped the server."
 	}
+	if t.main && t.login {
+		said += " It starts at the next login; its web page turns that off."
+	}
+	fmt.Fprintln(d.stdout, said)
 	if !t.up && t.main {
 		describeOther(d, t, "stop")
 	}
@@ -352,12 +345,13 @@ func deleteCommand(ctx context.Context, d deps, o controlOptions) int {
 		}
 	}
 	hasFiles := t.wss != "" && hasServer(t.wss)
-	_, still, err := stopServer(d, t)
-	if err != nil {
-		return fail(d, fmt.Errorf("%w; nothing was deleted", err))
-	}
-	if still {
+	if stopServer(d, t) {
 		return fail(d, errors.New("the server is still running; nothing was deleted. Close its window and try again"))
+	}
+	if t.main {
+		if _, err := d.uninstall(); err != nil {
+			return fail(d, fmt.Errorf("%w; nothing was deleted", err))
+		}
 	}
 
 	failed := false

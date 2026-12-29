@@ -41,6 +41,32 @@ func (r *exitRecorder) note(name string) error {
 	return r.fail[name]
 }
 
+// registered returns the login entry, register replaces it.
+func (r *exitRecorder) registered() *autostart.Entry {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.entry
+}
+
+func (r *exitRecorder) register(e *autostart.Entry) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.entry = e
+}
+
+// failed returns the error name is to fail with, and setFail sets it.
+func (r *exitRecorder) failed(name string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.fail[name]
+}
+
+func (r *exitRecorder) setFail(name string, err error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.fail[name] = err
+}
+
 func (r *exitRecorder) got() []string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -56,7 +82,10 @@ func TestMain(m *testing.M) {
 	removeProgram = func(string) error { return refuse("removeProgram") }
 	unregisterAutostart = func() error { return refuse("unregisterAutostart") }
 	setAutostartDir = func(string) error { return refuse("setAutostartDir") }
+	enableAutostart = func(string, string) error { return refuse("enableAutostart") }
+	disableAutostart = func() error { return refuse("disableAutostart") }
 	readAutostart = func() (*autostart.Entry, error) { return nil, nil }
+	autostartSupported = true // on every system the tests run on
 	resetSignals = func() {}
 	os.Exit(m.Run())
 }
@@ -67,7 +96,7 @@ func TestMain(m *testing.M) {
 func recordExits(t *testing.T, dir string, main bool) *exitRecorder {
 	t.Helper()
 	r := &exitRecorder{dir: dir, fail: map[string]error{}, existed: map[string]bool{}}
-	saved := []any{removeServerFn, unregisterEntry, removeProgram, unregisterAutostart, setAutostartDir, readAutostart, binaryPath, resetSignals}
+	saved := []any{removeServerFn, unregisterEntry, removeProgram, unregisterAutostart, setAutostartDir, readAutostart, binaryPath, resetSignals, enableAutostart, disableAutostart}
 	savedVersion := version
 	if main {
 		version = "1.0.0-test"
@@ -91,12 +120,26 @@ func recordExits(t *testing.T, dir string, main bool) *exitRecorder {
 		if err := r.note("login " + dir); err != nil {
 			return err
 		}
-		if r.entry != nil {
-			r.entry.Dir = dir
+		if e := r.registered(); e != nil {
+			r.register(&autostart.Entry{Binary: e.Binary, Dir: dir})
 		}
 		return nil
 	}
-	readAutostart = func() (*autostart.Entry, error) { return r.entry, nil }
+	enableAutostart = func(binary, dir string) error {
+		if err := r.note("enable " + dir); err != nil {
+			return err
+		}
+		r.register(&autostart.Entry{Binary: binary, Dir: dir})
+		return nil
+	}
+	disableAutostart = func() error {
+		if err := r.note("disable"); err != nil {
+			return err
+		}
+		r.register(nil)
+		return nil
+	}
+	readAutostart = func() (*autostart.Entry, error) { return r.registered(), r.failed("read") }
 	binaryPath = func() (string, error) { return "/opt/ws/workspace-server", nil }
 	t.Cleanup(func() {
 		removeServerFn = saved[0].(func(string) error)
@@ -107,6 +150,8 @@ func recordExits(t *testing.T, dir string, main bool) *exitRecorder {
 		readAutostart = saved[5].(func() (*autostart.Entry, error))
 		binaryPath = saved[6].(func() (string, error))
 		resetSignals = saved[7].(func())
+		enableAutostart = saved[8].(func(string, string) error)
+		disableAutostart = saved[9].(func() error)
 		version = savedVersion
 	})
 	return r
@@ -176,27 +221,106 @@ func TestStopRequestStopsTheServer(t *testing.T) {
 	}
 }
 
-func TestStopRequestRemovesAutostartOfTheMainServer(t *testing.T) {
-	for _, main := range []bool{true, false} {
-		dir := t.TempDir()
-		rec := recordExits(t, dir, true)
-		udp, port := freePorts(t)
-		start := startMain
-		if !main {
-			start = startServer // a release build too, but with run -dir
+// setAutostart asks what the page's switch does, and returns the answer.
+func (ts *testServer) setAutostart(t *testing.T, on bool) (int, web.Autostart, string) {
+	t.Helper()
+	code, body := ts.send(t, http.MethodPut, "/api/autostart", fmt.Sprintf(`{"on":%v}`, on))
+	var st web.Autostart
+	if code == http.StatusOK {
+		if err := json.Unmarshal([]byte(body), &st); err != nil {
+			t.Fatalf("PUT /api/autostart: %v: %s", err, body)
 		}
-		ts := start(t, dir, udp, port)
-		ts.send(t, http.MethodPost, "/api/server/stop", `{"removeAutostart":true}`)
-		if err := ts.exited(t); err != nil {
-			t.Fatal(err)
+	}
+	return code, st, body
+}
+
+// The page turns autostart on and off while the server runs on, and stopping
+// the server leaves it as it is.
+func TestAutostartOnThePage(t *testing.T) {
+	dir := t.TempDir()
+	rec := recordExits(t, dir, true)
+	udp, port := freePorts(t)
+	ts := startMain(t, dir, udp, port)
+	if st := ts.status(t).Autostart; st != (web.Autostart{}) {
+		t.Errorf("at first %+v, want it off and available", st)
+	}
+	on := web.Autostart{On: true, Program: "/opt/ws/workspace-server", Folder: wssDir(dir)}
+	if code, st, body := ts.setAutostart(t, true); code != http.StatusOK || st != on {
+		t.Fatalf("on = %d %s", code, body)
+	}
+	if st := ts.status(t).Autostart; st != on {
+		t.Errorf("the status says %+v, want %+v", st, on)
+	}
+	if code, st, body := ts.setAutostart(t, false); code != http.StatusOK || st != (web.Autostart{}) {
+		t.Fatalf("off = %d %s", code, body)
+	}
+	ts.setAutostart(t, true)
+	ts.send(t, http.MethodPost, "/api/server/stop", "")
+	if err := ts.exited(t); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := rec.got(), []string{"enable " + wssDir(dir), "disable", "enable " + wssDir(dir)}; !slices.Equal(got, want) {
+		t.Errorf("calls %v, want %v", got, want)
+	}
+}
+
+// What starts at login may be another file, after this one was moved, or
+// another folder; and the entry may not be readable, or not writable.
+func TestAutostartOfSomethingElse(t *testing.T) {
+	dir := t.TempDir()
+	rec := recordExits(t, dir, true)
+	udp, port := freePorts(t)
+	ts := startMain(t, dir, udp, port)
+	for name, e := range map[string]autostart.Entry{
+		"another file":   {Binary: "/downloads/workspace-server", Dir: wssDir(dir)},
+		"another folder": {Binary: "/opt/ws/workspace-server", Dir: filepath.Join(t.TempDir(), "WSSData")},
+		"no folder":      {Binary: "/opt/ws/workspace-server"},
+	} {
+		rec.register(&e)
+		if st, want := ts.status(t).Autostart, (web.Autostart{On: true, Other: true, Program: e.Binary, Folder: e.Dir}); st != want {
+			t.Errorf("%s: %+v, want %+v", name, st, want)
 		}
-		want := []string{"signals", "autostart"}
-		if !main {
-			want = nil
-		}
-		if got := rec.got(); !slices.Equal(got, want) {
-			t.Errorf("main %v: calls %v, want %v", main, got, want)
-		}
+	}
+	rec.setFail("read", errors.New("the task file: access denied"))
+	if st := ts.status(t).Autostart; st.On || st.Error != "the task file: access denied" {
+		t.Errorf("an entry that cannot be read: %+v", st)
+	}
+	rec.setFail("read", nil)
+	rec.setFail("disable", errors.New("schtasks: boom"))
+	if code, _, body := ts.setAutostart(t, false); code != http.StatusInternalServerError || !strings.Contains(body, "boom") {
+		t.Errorf("a refused change = %d %s", code, body)
+	}
+}
+
+// A server that never starts at login says why, and refuses the switch.
+func TestAutostartIsTheMainServersOnly(t *testing.T) {
+	for want, start := range map[string]func(t *testing.T, dir string, udp, port int) (*exitRecorder, *testServer){
+		web.AutostartNamed: func(t *testing.T, dir string, udp, port int) (*exitRecorder, *testServer) {
+			return recordExits(t, dir, true), startServer(t, dir, udp, port) // run -dir
+		},
+		web.AutostartDevelopment: func(t *testing.T, dir string, udp, port int) (*exitRecorder, *testServer) {
+			return recordExits(t, dir, false), startServer(t, dir, udp, port)
+		},
+		web.AutostartSystem: func(t *testing.T, dir string, udp, port int) (*exitRecorder, *testServer) {
+			autostartSupported = false
+			t.Cleanup(func() { autostartSupported = true })
+			return recordExits(t, dir, true), startMain(t, dir, udp, port)
+		},
+	} {
+		t.Run(want, func(t *testing.T) {
+			udp, port := freePorts(t)
+			rec, ts := start(t, t.TempDir(), udp, port)
+			if st := ts.status(t).Autostart; st != (web.Autostart{Unavailable: want}) {
+				t.Errorf("status %+v, want unavailable: %s", st, want)
+			}
+			if code, _, body := ts.setAutostart(t, true); code != http.StatusConflict || !strings.Contains(body, "unsupported") {
+				t.Errorf("on = %d %s", code, body)
+			}
+			ts.stop(t)
+			if got := rec.got(); len(got) != 0 {
+				t.Errorf("calls %v, want none", got)
+			}
+		})
 	}
 }
 

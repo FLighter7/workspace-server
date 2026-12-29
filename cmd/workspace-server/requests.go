@@ -75,9 +75,7 @@ func (q *requests) outcome() action {
 	return *q.pending
 }
 
-func (q *requests) Stop(removeAutostart bool) {
-	q.request(action{kind: actStop, removeAutostart: removeAutostart})
-}
+func (q *requests) Stop() { q.request(action{kind: actStop}) }
 
 // Restart applies the change SetDataDir recorded.
 func (q *requests) Restart() {

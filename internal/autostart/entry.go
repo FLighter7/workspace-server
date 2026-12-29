@@ -21,11 +21,24 @@ type Entry struct {
 	Dir    string
 }
 
-// Read returns the registration, or nil when the server does not start at
-// login. SetDir makes the server open dir at the next login, without stopping
-// or starting anything now: the server that calls it is the one that runs.
-// With nothing registered SetDir does nothing. Both live in one file per OS;
-// the parsers below are pure.
+// The functions of each OS live in a file of its own; the parsers below are
+// pure. Read returns the registration, or nil when the server does not start
+// at login. Enable registers binary to run on the server folder dir at the
+// next login, replacing what is registered, and Disable removes the
+// registration: neither stops or starts anything now, since the server that
+// calls it is the one that runs. Stop ends the server the system started and
+// keeps the registration; it is best effort, and the caller looks whether the
+// server is gone.
+
+// SetDir makes the server open dir at the next login, as Enable does. With
+// nothing registered it does nothing.
+func SetDir(dir string) error {
+	e, err := Read()
+	if err != nil || e == nil || e.Dir == dir {
+		return err
+	}
+	return Enable(e.Binary, dir)
+}
 
 // readEntry reads the registration file at path with parse; a missing file is
 // no registration.

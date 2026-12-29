@@ -52,6 +52,7 @@ const status: Status = {
 	suggested: '',
 	dataFree: null,
 	mainServer: true,
+	autostart: { unavailable: '', on: false, program: '', folder: '', other: false, error: '' },
 	lastError: '',
 	role: 'main',
 	term: 0,

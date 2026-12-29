@@ -107,11 +107,12 @@ func (c *chooser) failed(err error) {
 
 func (c *chooser) Status() web.Status {
 	program, _ := binaryPath()
+	login := autostartStatus(c.main, c.wanted)
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	st := web.Status{
 		HTTPPort: c.port, Program: program, MainServer: c.main, LastError: c.lastErr,
-		Suggested: suggestedDir(), FolderPicker: c.folderPicker(),
+		Suggested: suggestedDir(), FolderPicker: c.folderPicker(), Autostart: login,
 	}
 	if c.wanted != "" {
 		st.Wanted = &web.WantedFolder{Path: c.wanted, Reason: c.wantedErr}

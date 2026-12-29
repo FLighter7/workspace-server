@@ -136,6 +136,8 @@ import { forgetFolder } from '@/preferences';
  * Stopping the server, deleting its data, and deleting it with everything it
  * keeps: each asks first, the deletions listing what they remove.
  */
+const props = defineProps<{ /** The server starts at login. */ autostart: boolean }>();
+
 const { t } = useI18n();
 const stopId = useId();
 const resetId = useId();
@@ -151,14 +153,16 @@ function confirmWipe(question: Wipe): void {
 }
 
 async function stopServer(): Promise<void> {
-	if (!(await ask({ title: 'stopTitle', text: 'stopText', ok: 'stopOk' }))) return;
+	const login = props.autostart;
+	const text = login ? 'stopTextAutostart' : 'stopText';
+	if (!(await ask({ title: 'stopTitle', text, ok: 'stopOk' }))) return;
 	try {
 		await serverApi.stop();
 	} catch (error) {
 		message.value = errorMessage(error);
 		return;
 	}
-	showStopped('stoppedText');
+	showStopped(login ? 'stoppedTextAutostart' : 'stoppedText');
 }
 
 /** What a reset or a deletion removes, and the status it was read with. */

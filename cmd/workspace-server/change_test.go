@@ -170,14 +170,14 @@ func TestTheFolderIsChosenOnThePage(t *testing.T) {
 func TestStopWithoutAFolder(t *testing.T) {
 	rec := recordExits(t, t.TempDir(), true)
 	ts := startWithoutFolder(t, freeUDPPort(t))
-	if code, body := ts.send(t, http.MethodPost, "/api/server/stop", `{"removeAutostart":true}`); code != http.StatusAccepted {
+	if code, body := ts.send(t, http.MethodPost, "/api/server/stop", ""); code != http.StatusAccepted {
 		t.Fatalf("stop = %d %s", code, body)
 	}
 	if err := ts.exited(t); err != nil {
 		t.Errorf("runServer = %v", err)
 	}
-	if got, want := rec.got(), []string{"signals", "autostart"}; !slices.Equal(got, want) {
-		t.Errorf("calls %v, want %v", got, want)
+	if got := rec.got(); len(got) != 0 {
+		t.Errorf("stopping removed %v", got)
 	}
 }
 
@@ -558,6 +558,26 @@ func TestAtLoginAMissingFolderIsWaitedFor(t *testing.T) {
 	udp, port := freePorts(t)
 	onDefaultPort(t, freeTCPPort(t, udp, port))
 	ts := startWith(t, serverOptions{Dir: dir, Login: true}, defaultPagePort)
+	waitsForItsFolder(t, ts, root, dir, udp, port)
+}
+
+// A program opened by hand while the server starts at login treats the
+// entry's folder the same way.
+func TestByHandTheEntrysMissingFolderIsWaitedFor(t *testing.T) {
+	quick(t)
+	recordExits(t, t.TempDir(), true)
+	root := t.TempDir()
+	dir := filepath.Join(root, "disk", "ws")
+	udp, port := freePorts(t)
+	onDefaultPort(t, freeTCPPort(t, udp, port))
+	ts := startWith(t, serverOptions{Dir: dir, FromEntry: true}, defaultPagePort)
+	waitsForItsFolder(t, ts, root, dir, udp, port)
+}
+
+// waitsForItsFolder checks that the program, whose folder dir under root is
+// missing, says why, makes nothing in its place, and opens it once it is there.
+func waitsForItsFolder(t *testing.T, ts *testServer, root, dir string, udp, port int) {
+	t.Helper()
 	st := ts.status(t)
 	if st.DataDir != "" || st.Wanted == nil || st.Wanted.Path != wssDir(dir) || !strings.Contains(st.Wanted.Reason, "its disk may not be connected") {
 		t.Fatalf("status %+v, want the folder waited for", st)
@@ -626,8 +646,8 @@ func TestAtLoginAnotherFolderCanBeChosenInstead(t *testing.T) {
 	if st := ts.changed(t, dir, "open"); st.Name != "Desk" || st.Wanted != nil {
 		t.Errorf("opened %+v", st)
 	}
-	if rec.entry.Dir != wssDir(dir) {
-		t.Errorf("the entry names %s, want %s", rec.entry.Dir, wssDir(dir))
+	if e := rec.registered(); e.Dir != wssDir(dir) {
+		t.Errorf("the entry names %s, want %s", e.Dir, wssDir(dir))
 	}
 }
 

@@ -1,5 +1,6 @@
 import type {
 	AppInfo,
+	Autostart,
 	ConfigChange,
 	DataDirChange,
 	DataDirCheck,
@@ -107,6 +108,8 @@ const scoped = (path: string, scope?: Scope): string => (scope ? `${path}?scope=
 export const serverApi = {
 	status: () => request<Status>('GET', '/api/status'),
 	setConfig: (change: ConfigChange) => request<null>('PUT', '/api/config', change),
+	/** Makes the server start at login, or not; it runs on either way. */
+	setAutostart: (on: boolean) => request<Autostart>('PUT', '/api/autostart', { on }),
 	checkDataDir: (path: string) =>
 		request<DataDirCheck>('GET', `/api/data-dir?path=${encodeURIComponent(path)}`),
 	/**
@@ -122,7 +125,8 @@ export const serverApi = {
 	 */
 	pickFolder: (title: string, start: string, signal?: AbortSignal) =>
 		request<{ path: string | null }>('POST', '/api/data-dir/pick', { title, start }, signal),
-	stop: () => request<unknown>('POST', '/api/server/stop', { removeAutostart: true }),
+	/** Stops the server; it still starts at the next login if it did. */
+	stop: () => request<unknown>('POST', '/api/server/stop'),
 	reset: () => request<unknown>('DELETE', '/api/data'),
 	deleteServer: () => request<unknown>('DELETE', '/api/server'),
 

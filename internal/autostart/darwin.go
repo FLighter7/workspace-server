@@ -13,6 +13,9 @@ import (
 	"github.com/FLighter7/workspace-server/internal/fsutil"
 )
 
+// Supported: the server can start at login here.
+const Supported = true
+
 // Install writes the LaunchAgent that runs binary on the server folder dir
 // and loads it, replacing a loaded one so the current binary runs. If it
 // cannot load the agent it removes the plist again, so that launchd does not
@@ -62,24 +65,39 @@ func Read() (*Entry, error) {
 	return readEntry(launchdPlistPath(home), parsePlist)
 }
 
-// SetDir rewrites the plist and loads nothing: launchd reads it at the next
-// login. Until then it restarts a crashed server with the old one, which is
-// what LoginDir is for.
-func SetDir(dir string) error {
-	e, err := Read()
-	if err != nil || e == nil || e.Dir == dir {
-		return err
-	}
+// Enable writes the plist and loads nothing: launchd reads it at the next
+// login. Until then it restarts a crashed server with the definition it has,
+// which is what LoginDir is for.
+func Enable(binary, dir string) error {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return fmt.Errorf("find the home directory: %w", err)
 	}
-	return fsutil.WriteFileAtomic(launchdPlistPath(home), []byte(LaunchdPlist(e.Binary, dir)), 0o644)
+	plist := launchdPlistPath(home)
+	if err := os.MkdirAll(filepath.Dir(plist), 0o755); err != nil {
+		return err
+	}
+	return fsutil.WriteFileAtomic(plist, []byte(LaunchdPlist(binary, dir)), 0o644)
 }
+
+// Disable deletes the plist; an agent launchd has loaded, which may run the
+// server that calls this, stays loaded until the user logs out.
+func Disable() error {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return fmt.Errorf("find the home directory: %w", err)
+	}
+	_, err = runSteps(disableSteps("darwin", home, os.Getuid()), runCommand)
+	return err
+}
+
+// Stop unloads the agent, which ends the server it runs; the plist stays, and
+// launchd loads it again at the next login.
+func Stop() { _, _ = runSteps(stopSteps("darwin", os.Getuid()), runCommand) }
 
 // LoginDir returns the folder a server that launchd started with dir opens:
 // the plist's, since launchd may still run the definition it read at login,
-// from before a SetDir. A plist that cannot be read leaves dir.
+// from before an Enable or a SetDir. A plist that cannot be read leaves dir.
 func LoginDir(dir string) string {
 	if e, err := Read(); err == nil && e != nil {
 		return e.Dir

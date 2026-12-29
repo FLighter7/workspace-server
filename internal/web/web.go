@@ -26,24 +26,25 @@ import (
 )
 
 // Status is what the Server section shows. Without a server folder only
-// HTTPPort, Program, MainServer, LastError, FolderPicker, Wanted and
-// Suggested mean anything.
+// HTTPPort, Program, MainServer, Autostart, LastError, FolderPicker, Wanted
+// and Suggested mean anything.
 type Status struct {
-	Name        string   `json:"name"`
-	ServerID    string   `json:"serverId"`
-	MDNSName    string   `json:"mdnsName"`
-	MDNSRunning bool     `json:"mdnsRunning"`
-	Listening   bool     `json:"listening"` // the UDP port is open; false: devices cannot connect
-	Addresses   []string `json:"addresses"`
-	UDPPort     int      `json:"udpPort"`
-	HTTPPort    int      `json:"httpPort"`
-	Program     string   `json:"program"`    // the program file
-	DataDir     string   `json:"dataDir"`    // the WSSData folder of the server; "" while none is open
-	DataFree    *int64   `json:"dataFree"`   // bytes still free for the folder on its volume; nil when unknown
-	MainServer  bool     `json:"mainServer"` // the computer's own server: owns autostart and the program file
-	LastError   string   `json:"lastError"`  // why the last reset, restart or change of the folder failed; "" when none did
-	Role        string   `json:"role"`       // "main", or "subordinate" while linked to an upstream server
-	Term        int      `json:"term"`       // the family's term (see docs/architecture.md, "Switching the main")
+	Name        string    `json:"name"`
+	ServerID    string    `json:"serverId"`
+	MDNSName    string    `json:"mdnsName"`
+	MDNSRunning bool      `json:"mdnsRunning"`
+	Listening   bool      `json:"listening"` // the UDP port is open; false: devices cannot connect
+	Addresses   []string  `json:"addresses"`
+	UDPPort     int       `json:"udpPort"`
+	HTTPPort    int       `json:"httpPort"`
+	Program     string    `json:"program"`    // the program file
+	DataDir     string    `json:"dataDir"`    // the WSSData folder of the server; "" while none is open
+	DataFree    *int64    `json:"dataFree"`   // bytes still free for the folder on its volume; nil when unknown
+	MainServer  bool      `json:"mainServer"` // the computer's own server: owns autostart and the program file
+	Autostart   Autostart `json:"autostart"`
+	LastError   string    `json:"lastError"` // why the last reset, restart or change of the folder failed; "" when none did
+	Role        string    `json:"role"`      // "main", or "subordinate" while linked to an upstream server
+	Term        int       `json:"term"`      // the family's term (see docs/architecture.md, "Switching the main")
 	// FolderPicker: the server can show the system's window to choose a
 	// folder in (PickFolder), on this computer.
 	FolderPicker bool `json:"folderPicker"`
@@ -52,6 +53,26 @@ type Status struct {
 	Wanted *WantedFolder `json:"wanted"`
 	// Suggested is the folder to offer first, while none is open.
 	Suggested string `json:"suggested"`
+}
+
+// Why a server never starts at login, Autostart.Unavailable.
+const (
+	AutostartDevelopment = "development" // a development build
+	AutostartNamed       = "named"       // its folder was named in the command (run -dir)
+	AutostartSystem      = "system"      // the operating system is not supported
+)
+
+// Autostart is whether the computer starts the server at login, and what it
+// starts then.
+type Autostart struct {
+	Unavailable string `json:"unavailable"` // why this server never does; "" when it can
+	On          bool   `json:"on"`
+	Program     string `json:"program"` // the program file that starts; "" while off
+	Folder      string `json:"folder"`  // the WSSData folder it opens; "" while off, or when it asks for one
+	// Other: what starts is not this program file with the open folder, as
+	// after the file was moved.
+	Other bool   `json:"other"`
+	Error string `json:"error"` // why the login entry cannot be read; On is false then
 }
 
 // WantedFolder is a server folder that does not open now, and why.
@@ -101,6 +122,8 @@ var (
 	ErrDataInvalid = errors.New("the folder cannot be used")
 	// ErrBusy: the server is already changing its folder or stopping.
 	ErrBusy = errors.New("the server is already being changed or stopped")
+	// ErrNoAutostart: this server never starts at login (Autostart.Unavailable).
+	ErrNoAutostart = errors.New("this server cannot start at login")
 	// ErrPickerOpen: the window to choose a folder in is open already.
 	ErrPickerOpen = errors.New("the window to choose a folder in is open already")
 	// ErrNoPicker: this computer has no window to choose a folder in that
@@ -204,9 +227,8 @@ type FolderBackend interface {
 	// what runs once the answer is out. A call while one is pending is
 	// ignored.
 
-	// Stop stops the server; removeAutostart also removes it from the login
-	// items as it exits.
-	Stop(removeAutostart bool)
+	// Stop stops the server. Whether it starts at login stays as it is.
+	Stop()
 	// CheckDataDir tells what the folder path holds. Its error is a failure
 	// to read the open one.
 	CheckDataDir(path string) (DataDirCheck, error)
@@ -234,6 +256,11 @@ type Backend interface {
 	// SetConfig changes the fields that are not nil. Its error is shown to
 	// the user as the reason the values were refused.
 	SetConfig(name *string, udpPort, httpPort *int) error
+	// SetAutostart makes this program file start at login with the open
+	// folder, or nothing start any more; the server runs on either way. It
+	// returns how things are then. Its errors wrap ErrNoAutostart or
+	// ErrBusy, or are internal.
+	SetAutostart(on bool) (Autostart, error)
 	Apps() []AppInfo
 	// AddApp applies the defaults to zero fields and adds the app. Its
 	// errors wrap apps.ErrInvalid or apps.ErrExists.
@@ -381,6 +408,7 @@ func newHandler(b Backend, port func() int, ui fs.FS) http.Handler {
 	a := &api{b: b}
 	mux := folderMux(b, ui)
 	mux.HandleFunc("PUT /api/config", a.setConfig)
+	mux.HandleFunc("PUT /api/autostart", a.setAutostart)
 	mux.HandleFunc("GET /api/apps", a.listApps)
 	mux.HandleFunc("POST /api/apps", a.addApp)
 	mux.HandleFunc("PUT /api/apps/{id}", a.setApp)

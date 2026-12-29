@@ -29,12 +29,14 @@ const usage = `usage: workspace-server [-dir <dir>] [-udp-port <n>] [-http-port 
 
 commands:
   (none)   run the server here and open its web page, which asks for the
-           server folder; if a server already runs, open its page (this is
-           what opening the program file does)
+           server folder unless the server starts at login; if a server
+           already runs, open its page (this is what opening the program
+           file does)
   run      run the server here, without opening the page (for scripts)
   start    run the server in the background, start it at every login, and
            open its web page; a running server is restarted
-  stop     stop the server and stop starting it at login; nothing is deleted
+  stop     stop the server; nothing is deleted, and it still starts at the
+           next login if it did (the web page turns that on and off)
   delete   stop the server, stop starting it at login, and delete its folder
            and the program file, after asking
   version  print the version
@@ -42,9 +44,9 @@ commands:
 flags:
   -dir <dir>        the server folder: everything of the server is in its
                     WSSData folder. run and start make a new server where
-                    there is none. Without it, run asks for the folder on the
-                    web page, and start, stop and delete take the server that
-                    runs or that starts at login.
+                    there is none. Without it, every command takes the server
+                    that starts at login or, for start, stop and delete, that
+                    runs; with none, the web page asks for the folder.
   -udp-port <n>     the UDP port devices connect to, for this run only
   -http-port <n>    the port of the web page on 127.0.0.1, for this run only
   -background       release the console window at start (Windows; for
@@ -88,6 +90,7 @@ type deps struct {
 	loginDir  func(dir string) string
 	install   func(binary, dir string, httpPort int) error
 	uninstall func() (removed bool, err error)
+	osStop    func() // ends the server the system started; best effort
 	openPage  func(httpPort int, wait time.Duration) (answered, opened bool)
 
 	registerEntry   func(exe, version string) error
@@ -122,6 +125,7 @@ func realDeps() deps {
 		loginDir:        autostart.LoginDir,
 		install:         autostart.Install,
 		uninstall:       autostart.Uninstall,
+		osStop:          autostart.Stop,
 		openPage:        autostart.OpenPage,
 		registerEntry:   program.Register,
 		unregisterEntry: program.Unregister,
@@ -173,6 +177,15 @@ func run(ctx context.Context, args []string, d deps) int {
 		}
 		if opts.Dir, err = absDir(opts.Dir); err != nil {
 			return fail(d, err)
+		}
+		// A development build has no entry of its own, and leaves the folder
+		// of the user's server alone.
+		if opts.Dir == "" && !opts.Login && d.version != devVersion {
+			if e, err := d.readEntry(); err != nil {
+				fmt.Fprintf(d.stderr, "workspace-server: warning: %v\n", err)
+			} else if e != nil && e.Dir != "" {
+				opts.Dir, opts.FromEntry = e.Dir, true
+			}
 		}
 		if cmd == "run" {
 			if err := d.serve(ctx, opts, d.stderr); err != nil {

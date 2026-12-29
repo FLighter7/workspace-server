@@ -412,6 +412,36 @@ func TestUnregisterNeverStopsTheCaller(t *testing.T) {
 	}
 }
 
+// The server that turns autostart off on its page runs on: on macOS a bootout
+// would end the agent that runs it.
+func TestDisableLeavesTheServerRunning(t *testing.T) {
+	homes := map[string]string{"darwin": "/Users/a", "linux": "/home/a", "windows": `C:\Users\a`}
+	for goos, home := range homes {
+		got := stepStrings(disableSteps(goos, home, 501))
+		want := stepStrings(unregisterSteps(goos, home, 501))
+		if goos == "darwin" {
+			want = want[:1] // the plist alone
+		}
+		if strings.Join(got, "\n") != strings.Join(want, "\n") {
+			t.Errorf("%s: steps %v, want %v", goos, got, want)
+		}
+	}
+}
+
+// Stop keeps the registration: the server starts again at the next login.
+func TestStopKeepsTheRegistration(t *testing.T) {
+	for goos, want := range map[string]string{
+		"darwin":  "launchctl bootout gui/501/io.github.flighter7.workspace-server",
+		"linux":   "systemctl --user stop workspace-server.service",
+		"windows": "schtasks /End /TN workspace-server",
+		"freebsd": "",
+	} {
+		if got := strings.Join(stepStrings(stopSteps(goos, 501)), "\n"); got != want {
+			t.Errorf("%s: %q, want %q", goos, got, want)
+		}
+	}
+}
+
 func TestUninstallStopsTheServer(t *testing.T) {
 	cases := map[string][]string{
 		"darwin": {

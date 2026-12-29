@@ -12,6 +12,9 @@ import (
 	"github.com/FLighter7/workspace-server/internal/fsutil"
 )
 
+// Supported: the server can start at login here.
+const Supported = true
+
 // Install writes the systemd user unit that runs binary on the server folder
 // dir, enables and starts it, and restarts it so the current binary runs. If
 // a systemctl step fails it disables the unit and removes the file again.
@@ -55,24 +58,43 @@ func Read() (*Entry, error) {
 	return readEntry(systemdUnitPath(home), parseUnit)
 }
 
-// SetDir rewrites the unit and has systemd read it again, which leaves the
-// running service alone.
-func SetDir(dir string) error {
-	e, err := Read()
-	if err != nil || e == nil || e.Dir == dir {
+// Enable writes the unit, has systemd read it and enables it, which starts
+// nothing and leaves a running service alone. If a step fails, a unit that was
+// not there before goes again.
+func Enable(binary, dir string) error {
+	if err := checkSystemdBinary(binary); err != nil {
 		return err
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return fmt.Errorf("find the home directory: %w", err)
 	}
-	if err := fsutil.WriteFileAtomic(systemdUnitPath(home), []byte(SystemdUnit(e.Binary, dir)), 0o644); err != nil {
+	unit := systemdUnitPath(home)
+	_, statErr := os.Stat(unit)
+	if err := os.MkdirAll(filepath.Dir(unit), 0o755); err != nil {
 		return err
 	}
-	return runCommand("systemctl", "--user", "daemon-reload")
+	if err := fsutil.WriteFileAtomic(unit, []byte(SystemdUnit(binary, dir)), 0o644); err != nil {
+		return err
+	}
+	for _, args := range [][]string{{"--user", "daemon-reload"}, {"--user", "enable", systemdUnitName}} {
+		if err := runCommand("systemctl", args...); err != nil {
+			if errors.Is(statErr, os.ErrNotExist) {
+				_, _ = runSteps(disableSteps("linux", home, os.Getuid()), runCommand)
+			}
+			return err
+		}
+	}
+	return nil
 }
 
-// LoginDir is dir on Linux: systemd runs the unit as SetDir left it.
+// Disable is Unregister on Linux, which leaves the running service alone.
+func Disable() error { return Unregister() }
+
+// Stop stops the service; the unit stays enabled.
+func Stop() { _, _ = runSteps(stopSteps("linux", os.Getuid()), runCommand) }
+
+// LoginDir is dir on Linux: systemd runs the unit as Enable left it.
 func LoginDir(dir string) string { return dir }
 
 // Unregister disables the unit and deletes its file without stopping the

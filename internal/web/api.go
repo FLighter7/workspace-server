@@ -164,6 +164,32 @@ func (a *api) setConfig(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// autostartRequest is the body of PUT /api/autostart.
+type autostartRequest struct {
+	On *bool `json:"on"`
+}
+
+func (a *api) setAutostart(w http.ResponseWriter, r *http.Request) {
+	var req autostartRequest
+	if !readJSON(w, r, &req) {
+		return
+	}
+	if req.On == nil {
+		writeError(w, http.StatusBadRequest, codeInvalid, "on is missing")
+		return
+	}
+	switch st, err := a.b.SetAutostart(*req.On); {
+	case errors.Is(err, ErrNoAutostart):
+		writeError(w, http.StatusConflict, codeUnsupported, err.Error())
+	case errors.Is(err, ErrBusy):
+		writeError(w, http.StatusConflict, codeBusy, err.Error())
+	case err != nil:
+		writeError(w, http.StatusInternalServerError, codeInternal, err.Error())
+	default:
+		writeJSON(w, http.StatusOK, st)
+	}
+}
+
 // dataDirRequest is the body of PUT /api/data-dir: the folder, what the page
 // saw in it (GET /api/data-dir's verdict), and what to do with it.
 type dataDirRequest struct {
@@ -210,17 +236,8 @@ func answerThen(w http.ResponseWriter, body any, then func()) {
 	then()
 }
 
-// stopRequest is the body of POST /api/server/stop.
-type stopRequest struct {
-	RemoveAutostart bool `json:"removeAutostart"`
-}
-
 func (a *folderAPI) stopServer(w http.ResponseWriter, r *http.Request) {
-	var req stopRequest
-	if !readJSON(w, r, &req) {
-		return
-	}
-	answerThen(w, map[string]bool{"stopping": true}, func() { a.b.Stop(req.RemoveAutostart) })
+	answerThen(w, map[string]bool{"stopping": true}, a.b.Stop)
 }
 
 func (a *api) deleteServer(w http.ResponseWriter, r *http.Request) {

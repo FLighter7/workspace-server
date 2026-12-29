@@ -14,6 +14,9 @@ import (
 	"golang.org/x/sys/windows"
 )
 
+// Supported: the server can start at login here.
+const Supported = true
+
 // Install creates the logon task that runs binary on the server folder dir
 // (replacing an earlier one) and starts the server now, detached and without
 // a console window. It does not use "schtasks /Run": that would start the
@@ -85,15 +88,16 @@ func Read() (*Entry, error) {
 	return readEntry(filepath.Join(system, "Tasks", taskName), parseTaskXML)
 }
 
-// SetDir replaces the logon task's definition, which leaves a running
-// instance alone; see Read.
-func SetDir(dir string) error {
-	e, err := Read()
-	if err != nil || e == nil || e.Dir == dir {
-		return err
-	}
-	return createTask(e.Binary, dir)
-}
+// Enable creates the logon task, or replaces its definition, which leaves a
+// running instance alone.
+func Enable(binary, dir string) error { return createTask(binary, dir) }
+
+// Disable is Unregister on Windows, which leaves a running instance alone.
+func Disable() error { return Unregister() }
+
+// Stop ends the instance the task started; the task stays. A server that start
+// or the user started is not the task's, and goes on.
+func Stop() { _, _ = runSteps(stopSteps("windows", 0), runCommand) }
 
 // LoginDir is dir on Windows: the task runs its current definition.
 func LoginDir(dir string) string { return dir }

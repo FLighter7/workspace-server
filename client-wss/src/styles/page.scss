@@ -33,3 +33,17 @@ code {
 .v-card-text > :first-child {
 	margin-top: 0;
 }
+
+// Vuetify draws an off switch as a pale track at 60% and a white thumb, 1.1:1
+// against the surface, so it hardly shows. Off, the track is solid in the muted
+// text colour and the thumb in the surface colour, as in the todo app.
+.v-selection-control:not(.v-selection-control--dirty) {
+	.v-switch__track {
+		opacity: 1;
+		background-color: rgb(var(--v-theme-on-surface-variant));
+	}
+
+	.v-switch__thumb {
+		background-color: rgb(var(--v-theme-surface));
+	}
+}

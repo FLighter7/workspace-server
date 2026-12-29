@@ -33,6 +33,10 @@
 	min-width: 7.5rem;
 }
 
+.switch {
+	flex: none;
+}
+
 // The space free on the folder's volume: smaller than the path, and bold, so it stands out.
 // Nested to outweigh the typography class's own weight, whatever order the styles load in.
 .what .free {
@@ -120,6 +124,43 @@
 							{{ t('change') }}
 						</VBtn>
 					</li>
+					<li :class="$style.setting">
+						<div :class="$style.what">
+							<p :id="autostartId">{{ t('autostart') }}</p>
+							<div :id="autostartTextId" class="text-body-medium text-medium-emphasis">
+								<p v-if="autostartOther">{{ t('autostartOther') }}</p>
+								<I18nT v-else-if="autostartOn" keypath="autostartOn" tag="p" scope="global">
+									<template #program>
+										<code>{{ status.autostart.program }}</code>
+									</template>
+								</I18nT>
+								<p v-else>{{ t(autostartOffText) }}</p>
+								<template v-if="autostartOther">
+									<p>
+										<code>{{ status.autostart.program }}</code>
+									</p>
+									<p v-if="status.autostart.folder">
+										<code>{{ status.autostart.folder }}</code>
+									</p>
+								</template>
+							</div>
+							<StatusLine :message="autostartMessage" />
+						</div>
+						<VSwitch
+							role="switch"
+							:class="$style.switch"
+							:model-value="autostartOn"
+							:disabled="status.autostart.unavailable !== ''"
+							:readonly="autostartWanted !== null"
+							:loading="autostartWanted !== null"
+							:aria-labelledby="autostartId"
+							:aria-describedby="autostartTextId"
+							color="primary"
+							density="compact"
+							hide-details
+							@update:model-value="setAutostart($event === true)"
+						/>
+					</li>
 					<!-- A main's link: none, and a way to make one. A subordinate's has a section below. -->
 					<li v-if="upstream && !upstream.linked" :class="$style.setting">
 						<div :class="$style.what">
@@ -150,7 +191,7 @@
 
 			<UpstreamPanel v-if="upstream?.linked" v-model:upstream="upstream" :reload="loadUpstream" />
 
-			<ManagePanel />
+			<ManagePanel :autostart="status.autostart.on" />
 		</template>
 
 		<SettingDialog v-model="fieldOpen" :field="field" />
@@ -160,10 +201,10 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue';
+import { computed, onMounted, ref, useId } from 'vue';
 import { I18nT, useI18n } from 'vue-i18n';
 import { serverApi } from '@/api/client';
-import type { ConfigChange, Role, Status, UpstreamStatus } from '@/api/types';
+import type { Autostart, ConfigChange, Role, Status, UpstreamStatus } from '@/api/types';
 import SettingDialog from '@/components/SettingDialog.vue';
 import type { SettingField } from '@/components/settingField';
 import StatusLine from '@/components/StatusLine.vue';
@@ -177,6 +218,7 @@ import { useFormat } from '@/composables/useFormat';
 import { notify } from '@/composables/useNotify';
 import { ownCode } from '@/composables/usePairingCode';
 import { usePolling } from '@/composables/usePolling';
+import type { MessageKey } from '@/i18n';
 import s from '@/styles/section.module.scss';
 import LinkDialog from './LinkDialog.vue';
 import ManagePanel from './ManagePanel.vue';
@@ -188,6 +230,14 @@ import UpstreamPanel from './UpstreamPanel.vue';
  * own, the link to a main (a row on a main, a section on a subordinate), and
  * the danger zone.
  */
+/** What the row says while the server does not start at login, by why it cannot. */
+const AUTOSTART_OFF: Record<Autostart['unavailable'], MessageKey> = {
+	'': 'autostartOff',
+	development: 'autostartDevelopment',
+	named: 'autostartNamed',
+	system: 'autostartSystem',
+};
+
 const { t } = useI18n();
 const format = useFormat();
 const rules = useRules();
@@ -239,6 +289,41 @@ async function loadUpstream(): Promise<void> {
 
 onMounted(loadStatus);
 usePolling(loadUpstream);
+
+// ---- Starting at login ------------------------------------------------------
+
+const autostartId = useId();
+const autostartTextId = useId();
+/** What the switch was set to, until the server has answered; null otherwise. */
+const autostartWanted = ref<boolean | null>(null);
+const autostartFailure = ref<Message | null>(null);
+
+const autostartOn = computed(() => autostartWanted.value ?? status.value?.autostart.on ?? false);
+/** Something else starts at login; not said while the switch is changing it. */
+const autostartOther = computed(
+	() => autostartWanted.value === null && (status.value?.autostart.other ?? false),
+);
+const autostartOffText = computed(() => AUTOSTART_OFF[status.value?.autostart.unavailable ?? '']);
+const autostartMessage = computed((): Message | null => {
+	const error = status.value?.autostart.error;
+	if (autostartFailure.value || !error) return autostartFailure.value;
+	return { key: 'autostartUnknown', detail: error, error: true };
+});
+
+/** The switch follows the click at once, and goes back when the server refuses. */
+async function setAutostart(on: boolean): Promise<void> {
+	if (autostartWanted.value !== null) return;
+	autostartWanted.value = on;
+	autostartFailure.value = null;
+	try {
+		const autostart = await serverApi.setAutostart(on);
+		if (status.value) status.value = { ...status.value, autostart };
+		notify(info('saved'));
+	} catch (error) {
+		autostartFailure.value = errorMessage(error);
+	}
+	autostartWanted.value = null;
+}
 
 // ---- The settings -----------------------------------------------------------
 

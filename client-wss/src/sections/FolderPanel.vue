@@ -155,13 +155,15 @@ function choose(): void {
 }
 
 async function stop(): Promise<void> {
-	if (!(await ask({ title: 'stopTitle', text: 'stopText', ok: 'stopOk' }))) return;
+	const login = status.value.autostart.on;
+	const text = login ? 'stopTextAutostart' : 'stopText';
+	if (!(await ask({ title: 'stopTitle', text, ok: 'stopOk' }))) return;
 	try {
 		await serverApi.stop();
 	} catch (error) {
 		message.value = errorMessage(error);
 		return;
 	}
-	showStopped('stoppedText');
+	showStopped(login ? 'stoppedTextAutostart' : 'stoppedText');
 }
 </script>

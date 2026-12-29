@@ -1,7 +1,7 @@
 // Package autostart registers the server to start at login: a LaunchAgent on
 // macOS, a systemd user unit on Linux and a logon task on Windows. The
 // builders of the registration files and command lines are pure and build on
-// every OS; Install, Unregister and Uninstall live in one file per OS.
+// every OS; what acts on the system lives in one file per OS.
 package autostart
 
 import (
@@ -314,6 +314,30 @@ func unregisterSteps(goos, home string, uid int) []step {
 		}
 	case "windows":
 		return []step{{Cmd: []string{"schtasks", "/Delete", "/TN", taskName, "/F"}, Must: true}}
+	}
+	return nil
+}
+
+// disableSteps lists what Disable does on goos, in order: it takes the
+// registration away and leaves the running server alone. Only macOS differs
+// from unregisterSteps: bootout would end the agent's server.
+func disableSteps(goos, home string, uid int) []step {
+	if goos == "darwin" {
+		return []step{{Remove: launchdPlistPath(home)}}
+	}
+	return unregisterSteps(goos, home, uid)
+}
+
+// stopSteps lists what Stop does on goos: it ends the server the system
+// started, and leaves the registration for the next login.
+func stopSteps(goos string, uid int) []step {
+	switch goos {
+	case "darwin":
+		return []step{{Cmd: []string{"launchctl", "bootout", launchdTarget(uid)}}}
+	case "linux":
+		return []step{{Cmd: []string{"systemctl", "--user", "stop", systemdUnitName}}}
+	case "windows":
+		return []step{{Cmd: []string{"schtasks", "/End", "/TN", taskName}}}
 	}
 	return nil
 }
