@@ -120,9 +120,6 @@ func (f *fakeBackend) SetAutostart(on bool) (Autostart, error) {
 		return Autostart{}, f.autostartErr
 	}
 	f.status.Autostart = Autostart{On: on}
-	if on {
-		f.status.Autostart.Program, f.status.Autostart.Folder = f.status.Program, f.status.DataDir
-	}
 	return f.status.Autostart, nil
 }
 
@@ -700,8 +697,8 @@ func TestSetAutostart(t *testing.T) {
 	f := newFake()
 	h := newTestHandler(f)
 	for _, tc := range []struct{ body, want string }{
-		{`{"on":true}`, `{"unavailable":"","on":true,"program":"/Applications/ws/workspace-server","folder":"/Users/a/Data/WSSData","other":false,"error":""}`},
-		{`{"on":false}`, `{"unavailable":"","on":false,"program":"","folder":"","other":false,"error":""}`},
+		{`{"on":true}`, `{"unavailable":"","on":true}`},
+		{`{"on":false}`, `{"unavailable":"","on":false}`},
 	} {
 		w := serve(h, request(http.MethodPut, "/api/autostart", tc.body))
 		wantStatus(t, w, http.StatusOK)

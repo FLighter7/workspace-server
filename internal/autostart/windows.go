@@ -76,7 +76,8 @@ func taskExists() (bool, error) {
 	return taskInList(list, taskName), nil
 }
 
-// Read returns the logon task, or nil when there is none. It reads the file
+// Read returns the logon task, or nil when there is none or it is disabled, as
+// Task Scheduler and "schtasks /Change /DISABLE" do. It reads the file
 // Windows keeps the task in, always UTF-16: "schtasks /Query /XML" writes the
 // definition in the console's code page, which loses the letters of a path
 // that the page lacks.
@@ -88,8 +89,8 @@ func Read() (*Entry, error) {
 	return readEntry(filepath.Join(system, "Tasks", taskName), parseTaskXML)
 }
 
-// Enable creates the logon task, or replaces its definition, which leaves a
-// running instance alone.
+// Enable creates the logon task, or replaces its definition, which enables a
+// disabled one and leaves a running instance alone.
 func Enable(binary, dir string) error { return createTask(binary, dir) }
 
 // Disable is Unregister on Windows, which leaves a running instance alone.

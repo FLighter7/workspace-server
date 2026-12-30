@@ -32,7 +32,11 @@ func Install(binary, dir string, httpPort int) error {
 	if err := os.WriteFile(plist, []byte(LaunchdPlist(binary, dir)), 0o644); err != nil {
 		return err
 	}
-	domain := "gui/" + strconv.Itoa(os.Getuid())
+	if err := allowAgent(); err != nil {
+		_ = os.Remove(plist)
+		return err
+	}
+	domain := launchdDomain()
 	// Unload what an earlier install loaded; it fails when nothing is loaded.
 	unloaded := runCommand("launchctl", "bootout", launchdTarget(os.Getuid())) == nil
 	// launchd finishes a bootout asynchronously, and a bootstrap right after
@@ -56,13 +60,41 @@ func Install(binary, dir string, httpPort int) error {
 	return nil
 }
 
-// Read returns the LaunchAgent, or nil when there is none.
+func launchdDomain() string { return "gui/" + strconv.Itoa(os.Getuid()) }
+
+// Read returns the LaunchAgent, or nil when there is none or launchd is told
+// not to load it.
 func Read() (*Entry, error) {
+	e, err := readPlist()
+	if err != nil || e == nil || disabledAgent() {
+		return nil, err
+	}
+	return e, nil
+}
+
+func readPlist() (*Entry, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return nil, fmt.Errorf("find the home directory: %w", err)
 	}
 	return readEntry(launchdPlistPath(home), parsePlist)
+}
+
+// disabledAgent reports whether the user has disabled the agent, which
+// launchd remembers apart from the plist. A launchctl that does not say
+// leaves the plist to count.
+func disabledAgent() bool {
+	list, err := exec.Command("launchctl", "print-disabled", launchdDomain()).Output()
+	return err == nil && agentDisabled(list)
+}
+
+// allowAgent lets launchd load an agent the user had disabled; it starts
+// nothing.
+func allowAgent() error {
+	if !disabledAgent() {
+		return nil
+	}
+	return runCommand("launchctl", "enable", launchdTarget(os.Getuid()))
 }
 
 // Enable writes the plist and loads nothing: launchd reads it at the next
@@ -77,7 +109,10 @@ func Enable(binary, dir string) error {
 	if err := os.MkdirAll(filepath.Dir(plist), 0o755); err != nil {
 		return err
 	}
-	return fsutil.WriteFileAtomic(plist, []byte(LaunchdPlist(binary, dir)), 0o644)
+	if err := fsutil.WriteFileAtomic(plist, []byte(LaunchdPlist(binary, dir)), 0o644); err != nil {
+		return err
+	}
+	return allowAgent()
 }
 
 // Disable deletes the plist; an agent launchd has loaded, which may run the
@@ -99,7 +134,7 @@ func Stop() { _, _ = runSteps(stopSteps("darwin", os.Getuid()), runCommand) }
 // the plist's, since launchd may still run the definition it read at login,
 // from before an Enable or a SetDir. A plist that cannot be read leaves dir.
 func LoginDir(dir string) string {
-	if e, err := Read(); err == nil && e != nil {
+	if e, err := readPlist(); err == nil && e != nil {
 		return e.Dir
 	}
 	return dir

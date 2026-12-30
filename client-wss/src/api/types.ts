@@ -36,21 +36,15 @@ export interface Status {
 	folderPicker: boolean;
 }
 
-/** Whether the computer starts the server at login, and what it starts then. */
+/** Whether the computer starts this server at login. */
 export interface Autostart {
 	/**
 	 * Why this server never starts at login: a development build, a folder named in
 	 * the command (-dir), or an unsupported system; "" when it can.
 	 */
 	unavailable: '' | 'development' | 'named' | 'system';
+	/** This program file starts with the open folder; another file or folder is off. */
 	on: boolean;
-	/** The program file that starts, and the folder it opens; "" while off. */
-	program: string;
-	folder: string;
-	/** What starts is not this program file with the open folder. */
-	other: boolean;
-	/** Why the system's entry cannot be read. */
-	error: string;
 }
 
 export type Role = 'main' | 'subordinate';

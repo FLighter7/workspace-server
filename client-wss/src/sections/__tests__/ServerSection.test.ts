@@ -30,7 +30,7 @@ const status: Status = {
 	suggested: '',
 	dataFree: 10 * 1024 ** 3,
 	mainServer: true,
-	autostart: { unavailable: '', on: false, program: '', folder: '', other: false, error: '' },
+	autostart: { unavailable: '', on: false },
 	lastError: '',
 	role: 'main',
 	term: 0,
@@ -418,36 +418,39 @@ describe('ServerSection: choosing the server folder in the system window', () =>
 
 describe('ServerSection: starting at login', () => {
 	const off: Autostart = status.autostart;
-	const on: Autostart = {
-		...off,
-		on: true,
-		program: 'C:\\ws\\workspace-server.exe',
-		folder: 'C:\\ws\\WSSData',
-	};
+	const on: Autostart = { ...off, on: true };
 	const theSwitch = (): HTMLInputElement =>
 		document.querySelector('input[role="switch"]') as HTMLInputElement;
 	const labelled = (attribute: string): string =>
 		document.getElementById(theSwitch().getAttribute(attribute) ?? '')?.textContent?.trim() ?? '';
+	/** All the row says: its name, and what stands under it. */
+	const row = (): string => theSwitch().closest('li')?.textContent?.trim() ?? '';
 
 	async function toggle(): Promise<void> {
 		theSwitch().click();
 		await settle();
 	}
 
-	it('turns it on and off, and says what starts', async () => {
+	it('is the first setting', async () => {
+		mountPage(Page);
+		await settle();
+		expect(theSwitch().closest('ul')?.firstElementChild).toBe(theSwitch().closest('li'));
+	});
+
+	it('turns it on and off, with nothing but its name beside it', async () => {
 		const set = vi
 			.spyOn(serverApi, 'setAutostart')
 			.mockImplementation((wanted) => Promise.resolve(wanted ? on : off));
 		mountPage(Page);
 		await settle();
 		expect(labelled('aria-labelledby')).toBe('Start at login');
-		expect(labelled('aria-describedby')).toContain('You start the server yourself');
+		expect(row()).toBe('Start at login');
 		expect(theSwitch().checked).toBe(false);
 
 		await toggle();
 		expect(set).toHaveBeenLastCalledWith(true);
 		expect(theSwitch().checked).toBe(true);
-		expect(labelled('aria-describedby')).toContain('Program file: C:\\ws\\workspace-server.exe');
+		expect(row()).toBe('Start at login');
 		expect(text()).toContain('Saved.');
 
 		await toggle();
@@ -483,43 +486,30 @@ describe('ServerSection: starting at login', () => {
 		expect(theSwitch().checked).toBe(true);
 	});
 
-	it.each([
-		['development', 'Not available in a development build.'],
-		['named', 'this server was started with its folder in the command'],
-		['system', 'Not available on this operating system.'],
-	] as const)('is switched off for good where it cannot be: %s', async (unavailable, why) => {
-		readStatus.mockResolvedValue({ ...status, autostart: { ...off, unavailable } });
-		mountPage(Page);
-		await settle();
-		expect(theSwitch().disabled).toBe(true);
-		expect(labelled('aria-describedby')).toContain(why);
-	});
-
-	it('says when another program file or folder starts', async () => {
+	it('says in red why a development build has none', async () => {
 		readStatus.mockResolvedValue({
 			...status,
-			autostart: {
-				...on,
-				other: true,
-				program: 'C:\\Downloads\\ws.exe',
-				folder: 'D:\\old\\WSSData',
-			},
+			autostart: { ...off, unavailable: 'development' },
 		});
 		mountPage(Page);
 		await settle();
-		expect(theSwitch().checked).toBe(true);
-		const said = labelled('aria-describedby');
-		expect(said).toContain('turn this off and on again');
-		expect(said).toContain('C:\\Downloads\\ws.exe');
-		expect(said).toContain('D:\\old\\WSSData');
+		expect(theSwitch().disabled).toBe(true);
+		expect(labelled('aria-describedby')).toBe('Not available in a development build.');
+		const said = document.getElementById(theSwitch().getAttribute('aria-describedby') ?? '');
+		expect(said?.classList.contains('text-error')).toBe(true);
 	});
 
-	it('says when the system does not tell', async () => {
-		readStatus.mockResolvedValue({ ...status, autostart: { ...off, error: 'access denied' } });
-		mountPage(Page);
-		await settle();
-		expect(text()).toContain('Cannot tell whether the server starts at login. (access denied)');
-	});
+	it.each(['named', 'system'] as const)(
+		'is switched off for good, with no text: %s',
+		async (why) => {
+			readStatus.mockResolvedValue({ ...status, autostart: { ...off, unavailable: why } });
+			mountPage(Page);
+			await settle();
+			expect(theSwitch().disabled).toBe(true);
+			expect(theSwitch().hasAttribute('aria-describedby')).toBe(false);
+			expect(row()).toBe('Start at login');
+		},
+	);
 
 	it.each([
 		[off, 'open the program file and choose the server folder', 'stoppedText'],

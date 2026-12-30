@@ -266,6 +266,12 @@ func systemdUnitPath(home string) string {
 	return path.Join(home, ".config", "systemd", "user", systemdUnitName)
 }
 
+// systemdWantsPath is the link that "systemctl --user enable" makes for the
+// unit, in the folder of its WantedBy target.
+func systemdWantsPath(home string) string {
+	return path.Join(path.Dir(systemdUnitPath(home)), "default.target.wants", systemdUnitName)
+}
+
 // commandLine renders a command for error messages.
 func commandLine(name string, args []string) string {
 	return strings.Join(append([]string{name}, args...), " ")

@@ -49,13 +49,13 @@ func Install(binary, dir string, httpPort int) error {
 	return nil
 }
 
-// Read returns the unit, or nil when there is none.
+// Read returns the unit, or nil when there is none or it is not enabled.
 func Read() (*Entry, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return nil, fmt.Errorf("find the home directory: %w", err)
 	}
-	return readEntry(systemdUnitPath(home), parseUnit)
+	return readUnit(home)
 }
 
 // Enable writes the unit, has systemd read it and enables it, which starts

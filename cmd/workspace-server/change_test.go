@@ -105,9 +105,11 @@ func sendsTo(port, to int) error {
 // quick makes the retries short for the test.
 func quick(t *testing.T) {
 	t.Helper()
-	every, for_, change, open := restartRetryEvery, restartRetryFor, changeRetryFor, openRetryEvery
-	restartRetryEvery, restartRetryFor, changeRetryFor, openRetryEvery = 20*time.Millisecond, 5*time.Second, 100*time.Millisecond, 50*time.Millisecond
-	t.Cleanup(func() { restartRetryEvery, restartRetryFor, changeRetryFor, openRetryEvery = every, for_, change, open })
+	every, for_, change, open, lock := restartRetryEvery, restartRetryFor, changeRetryFor, openRetryEvery, lockRetryFor
+	restartRetryEvery, restartRetryFor, changeRetryFor, openRetryEvery, lockRetryFor = 20*time.Millisecond, 5*time.Second, 100*time.Millisecond, 50*time.Millisecond, 0
+	t.Cleanup(func() {
+		restartRetryEvery, restartRetryFor, changeRetryFor, openRetryEvery, lockRetryFor = every, for_, change, open, lock
+	})
 }
 
 // putRunnable makes a stopped server in dir that can start, with a document
@@ -608,7 +610,27 @@ func waitsForItsFolder(t *testing.T, ts *testServer, root, dir string, udp, port
 	}
 }
 
-// So does one whose files do not read, or whose port is taken.
+// The file opened right after a stop finds the folder still held by the server
+// that is on its way out, and waits for it rather than for openRetryEvery.
+func TestAFolderJustLetGoOfOpensSoon(t *testing.T) {
+	recordExits(t, t.TempDir(), true)
+	dir := t.TempDir()
+	udp, port := freePorts(t)
+	onDefaultPort(t, freeTCPPort(t, udp, port))
+	putRunnable(t, dir, "Desk", udp, port)
+	unlock, err := lockFolder(wssDir(dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.AfterFunc(500*time.Millisecond, unlock)
+	ts := startWith(t, serverOptions{Dir: dir, FromEntry: true}, port)
+	if st := ts.status(t); st.DataDir != wssDir(dir) {
+		t.Errorf("opened %q (%+v), want %s", st.DataDir, st.Wanted, wssDir(dir))
+	}
+}
+
+// A server whose files do not read, or whose port is taken, is waited for as
+// one whose folder is missing.
 func TestAtLoginAServerThatCannotStartIsWaitedFor(t *testing.T) {
 	quick(t)
 	recordExits(t, t.TempDir(), true)

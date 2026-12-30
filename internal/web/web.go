@@ -62,17 +62,12 @@ const (
 	AutostartSystem      = "system"      // the operating system is not supported
 )
 
-// Autostart is whether the computer starts the server at login, and what it
-// starts then.
+// Autostart is whether the computer starts this server at login.
 type Autostart struct {
 	Unavailable string `json:"unavailable"` // why this server never does; "" when it can
-	On          bool   `json:"on"`
-	Program     string `json:"program"` // the program file that starts; "" while off
-	Folder      string `json:"folder"`  // the WSSData folder it opens; "" while off, or when it asks for one
-	// Other: what starts is not this program file with the open folder, as
-	// after the file was moved.
-	Other bool   `json:"other"`
-	Error string `json:"error"` // why the login entry cannot be read; On is false then
+	// On: this program file starts with the open folder. Another file, as
+	// after this one was moved, or another folder is off.
+	On bool `json:"on"`
 }
 
 // WantedFolder is a server folder that does not open now, and why.

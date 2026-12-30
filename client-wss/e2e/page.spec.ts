@@ -117,9 +117,15 @@ test('the switch that starts the server at login', async ({ browser }) => {
 	// The tests' server is a development build, which never starts at login.
 	await expect(login).toBeDisabled();
 	await expect(login).toHaveAccessibleDescription('Not available in a development build.');
+	const settings = page.getByRole('list', { name: 'Settings' });
+	const row = settings.getByRole('listitem').first();
+	await expect(row).toContainText('Start at login');
+	const shots = join(SCRATCH, 'reports', 'server-page');
+	mkdirSync(shots, { recursive: true });
+	await page.screenshot({ path: join(shots, 'autostart-development.png') });
 
 	// A stand-in answers for a server that can, so that no test touches the login items.
-	let autostart = { unavailable: '', on: false, program: '', folder: '', other: false, error: '' };
+	let autostart = { unavailable: '', on: false };
 	await page.route('**/api/status', async (route) => {
 		const response = await route.fetch();
 		await route.fulfill({ response, json: { ...(await response.json()), autostart } });
@@ -128,20 +134,19 @@ test('the switch that starts the server at login', async ({ browser }) => {
 	await page.route('**/api/autostart', async (route) => {
 		const { on } = route.request().postDataJSON() as { on: boolean };
 		asked.push([route.request().method(), on]);
-		const program = on ? 'C:\\Programs\\workspace-server.exe' : '';
-		autostart = { ...autostart, on, program, folder: on ? 'C:\\Data\\WSSData' : '' };
+		autostart = { ...autostart, on };
 		await route.fulfill({ json: autostart });
 	});
 	await page.reload();
 
+	await expect(login).toBeEnabled();
 	await expect(login).not.toBeChecked();
+	await expect(row).toHaveText('Start at login');
 	await login.focus();
 	await page.keyboard.press('Space');
 	await expect(login).toBeChecked();
 	await expect(login).toBeFocused();
-	await expect(login).toHaveAccessibleDescription(/every time you log in.*workspace-server\.exe/);
-	const shots = join(SCRATCH, 'reports', 'server-page');
-	mkdirSync(shots, { recursive: true });
+	await expect(row).toHaveText('Start at login');
 	await page.screenshot({ path: join(shots, 'autostart-on.png'), animations: 'disabled' });
 
 	await page
@@ -159,19 +164,8 @@ test('the switch that starts the server at login', async ({ browser }) => {
 		['PUT', false],
 	]);
 
-	// After the program file was moved.
-	autostart = {
-		...autostart,
-		on: true,
-		other: true,
-		program: 'C:\\Downloads\\workspace-server.exe',
-		folder: 'C:\\Data\\WSSData',
-	};
-	await page.reload();
-	await expect(login).toHaveAccessibleDescription(/Another program file.*Downloads/);
-	await page.screenshot({ path: join(shots, 'autostart-other.png') });
 	await page.setViewportSize({ width: 390, height: 2000 });
-	await page.screenshot({ path: join(shots, 'autostart-other-phone.png') });
+	await page.screenshot({ path: join(shots, 'autostart-off-phone.png') });
 
 	await expectNoCspViolations(page);
 	await page.context().close();

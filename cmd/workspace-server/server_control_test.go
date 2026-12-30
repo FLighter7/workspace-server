@@ -244,7 +244,7 @@ func TestAutostartOnThePage(t *testing.T) {
 	if st := ts.status(t).Autostart; st != (web.Autostart{}) {
 		t.Errorf("at first %+v, want it off and available", st)
 	}
-	on := web.Autostart{On: true, Program: "/opt/ws/workspace-server", Folder: wssDir(dir)}
+	on := web.Autostart{On: true}
 	if code, st, body := ts.setAutostart(t, true); code != http.StatusOK || st != on {
 		t.Fatalf("on = %d %s", code, body)
 	}
@@ -265,7 +265,8 @@ func TestAutostartOnThePage(t *testing.T) {
 }
 
 // What starts at login may be another file, after this one was moved, or
-// another folder; and the entry may not be readable, or not writable.
+// another folder: the switch is off, and turning it on puts this server there.
+// The entry may also be unreadable, or not writable.
 func TestAutostartOfSomethingElse(t *testing.T) {
 	dir := t.TempDir()
 	rec := recordExits(t, dir, true)
@@ -277,13 +278,22 @@ func TestAutostartOfSomethingElse(t *testing.T) {
 		"no folder":      {Binary: "/opt/ws/workspace-server"},
 	} {
 		rec.register(&e)
-		if st, want := ts.status(t).Autostart, (web.Autostart{On: true, Other: true, Program: e.Binary, Folder: e.Dir}); st != want {
-			t.Errorf("%s: %+v, want %+v", name, st, want)
+		if st := ts.status(t).Autostart; st != (web.Autostart{}) {
+			t.Errorf("%s: %+v, want it off", name, st)
+		}
+		if code, st, body := ts.setAutostart(t, true); code != http.StatusOK || !st.On {
+			t.Errorf("%s: on = %d %s", name, code, body)
+		}
+		if got, want := *rec.registered(), (autostart.Entry{Binary: "/opt/ws/workspace-server", Dir: wssDir(dir)}); got != want {
+			t.Errorf("%s: the entry is %+v, want %+v", name, got, want)
 		}
 	}
 	rec.setFail("read", errors.New("the task file: access denied"))
-	if st := ts.status(t).Autostart; st.On || st.Error != "the task file: access denied" {
+	if st := ts.status(t).Autostart; st != (web.Autostart{}) {
 		t.Errorf("an entry that cannot be read: %+v", st)
+	}
+	if code, _, body := ts.setAutostart(t, true); code != http.StatusInternalServerError || !strings.Contains(body, "access denied") {
+		t.Errorf("a change that cannot be read back = %d %s", code, body)
 	}
 	rec.setFail("read", nil)
 	rec.setFail("disable", errors.New("schtasks: boom"))

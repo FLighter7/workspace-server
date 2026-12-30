@@ -101,13 +101,15 @@ var (
 )
 
 // The retries, variables for tests: of a restart that cannot start, of the
-// first start on a folder just changed to, and of the folder a server
-// without one waits for.
+// first start on a folder just changed to, of the folder a server without one
+// waits for, and of a folder another server holds as the program starts.
 var (
 	restartRetryEvery = 2 * time.Second
 	restartRetryFor   = time.Minute
 	changeRetryFor    = 6 * time.Second
 	openRetryEvery    = 30 * time.Second
+	lockRetryEvery    = 200 * time.Millisecond
+	lockRetryFor      = stopWait
 	// beforeRestart runs before each in-process restart.
 	beforeRestart = func() {}
 )
@@ -259,7 +261,7 @@ func (r *runner) letGo() {
 // runner's, and returns it.
 func (r *runner) run(ctx context.Context) (action, error) {
 	if r.opts.Dir != "" {
-		if err := r.open(r.opts.Dir); err != nil {
+		if err := r.openFirst(ctx, r.opts.Dir); err != nil {
 			if !r.waits() {
 				return action{}, err
 			}
@@ -302,6 +304,24 @@ func (r *runner) run(ctx context.Context) (action, error) {
 // asking for one, when a folder cannot be opened: every server but one whose
 // folder the user named in the command.
 func (r *runner) waits() bool { return !r.opts.named() }
+
+// openFirst opens the folder dir the program starts with. One that another
+// server holds is tried again for a few seconds, unless the user named it: a
+// server just stopped closes its page first and lets go of its folder last,
+// up to 5 s later while a browser still holds a connection, so a program
+// started right after would find it taken.
+func (r *runner) openFirst(ctx context.Context, dir string) error {
+	err := r.open(dir)
+	for end := time.Now().Add(lockRetryFor); r.waits() && errors.Is(err, errAlreadyRunning) && time.Now().Before(end); {
+		select {
+		case <-ctx.Done():
+			return err
+		case <-time.After(lockRetryEvery):
+		}
+		err = r.open(dir)
+	}
+	return err
+}
 
 // waitFor goes on without a folder, trying dir again until it opens.
 func (r *runner) waitFor(dir string, err error) {

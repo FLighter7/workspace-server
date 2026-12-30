@@ -107,7 +107,7 @@ func (c *chooser) failed(err error) {
 
 func (c *chooser) Status() web.Status {
 	program, _ := binaryPath()
-	login := autostartStatus(c.main, c.wanted)
+	login, _ := autostartStatus(c.main, c.wanted)
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	st := web.Status{

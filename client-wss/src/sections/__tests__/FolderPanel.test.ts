@@ -23,7 +23,7 @@ const status: Status = {
 	suggested: 'C:\\Users\\me\\workspace-server',
 	dataFree: null,
 	mainServer: true,
-	autostart: { unavailable: '', on: false, program: '', folder: '', other: false, error: '' },
+	autostart: { unavailable: '', on: false },
 	lastError: '',
 	role: 'main',
 	term: 0,

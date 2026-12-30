@@ -69,6 +69,75 @@ func TestParseTaskXMLAsWindowsStoresIt(t *testing.T) {
 	}
 }
 
+// A task the user has turned off in Task Scheduler, as a whole or its trigger,
+// is still there, but does not start at login.
+func TestDisabledTaskIsNoEntry(t *testing.T) {
+	doc := SchtasksTaskXML(`C:\ws.exe`, `D:\data`, `D\u`)
+	trigger := "    <LogonTrigger>\n      <Enabled>true</Enabled>"
+	settings := "    <Enabled>true</Enabled>\n    <ExecutionTimeLimit>"
+	block := doc[strings.Index(doc, "    <LogonTrigger>") : strings.Index(doc, "</LogonTrigger>")+len("</LogonTrigger>")]
+	off := func(part string) string { return strings.Replace(part, "true", "false", 1) }
+	for name, tc := range map[string]struct {
+		old, new string
+		on       bool
+	}{
+		"as written":              {"", "", true},
+		"the task disabled":       {settings, off(settings), false},
+		"the trigger disabled":    {trigger, off(trigger), false},
+		"no trigger":              {block, "", false},
+		"one trigger of two left": {block, off(block) + "\n" + block, true},
+		"nothing said":            {settings, "    <ExecutionTimeLimit>", true},
+	} {
+		if !strings.Contains(doc, tc.old) {
+			t.Fatalf("%s: the task holds no %q", name, tc.old)
+		}
+		e, err := parseTaskXML(utf16LEWithBOM(strings.Replace(doc, tc.old, tc.new, 1)))
+		if err != nil || (e != nil) != tc.on {
+			t.Errorf("%s: %v, %v; want an entry: %v", name, e, err, tc.on)
+		}
+	}
+}
+
+// systemctl disable leaves the unit file and takes the link to it away.
+func TestDisabledUnitIsNoEntry(t *testing.T) {
+	home := t.TempDir()
+	write := func(path, body string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if e, err := readUnit(home); e != nil || err != nil {
+		t.Errorf("no unit = %v, %v", e, err)
+	}
+	write(systemdUnitPath(home), SystemdUnit("/opt/ws", "/data"))
+	if e, err := readUnit(home); e != nil || err != nil {
+		t.Errorf("a disabled unit = %v, %v; want no entry", e, err)
+	}
+	write(systemdWantsPath(home), "") // a link in life
+	if e, err := readUnit(home); err != nil || e == nil || *e != (Entry{Binary: "/opt/ws", Dir: "/data"}) {
+		t.Errorf("an enabled unit = %v, %v", e, err)
+	}
+}
+
+func TestAgentDisabled(t *testing.T) {
+	list := func(state string) []byte {
+		return []byte("\tdisabled services = {\n\t\t\"com.example.other\" => disabled\n\t\t\"" +
+			launchdLabel + "\" => " + state + "\n\t\t\"" + launchdLabel + ".x\" => disabled\n\t}\n")
+	}
+	for state, want := range map[string]bool{"disabled": true, "true": true, "enabled": false, "false": false} {
+		if got := agentDisabled(list(state)); got != want {
+			t.Errorf("%s: %v", state, got)
+		}
+	}
+	if agentDisabled([]byte("\tdisabled services = {\n\t\t\"com.example.other\" => disabled\n\t}\n")) || agentDisabled(nil) {
+		t.Error("an agent that is not listed counts as disabled")
+	}
+}
+
 func TestParseRefusesWhatIsNoEntry(t *testing.T) {
 	for name, parse := range map[string]func([]byte) (*Entry, error){
 		"task": parseTaskXML, "plist": parsePlist, "unit": parseUnit,

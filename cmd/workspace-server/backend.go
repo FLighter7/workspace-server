@@ -26,7 +26,7 @@ import (
 func (s *server) Status() web.Status {
 	program, _ := binaryPath()
 	picker := s.folderPicker()
-	login := autostartStatus(s.main, s.wss)
+	login, _ := autostartStatus(s.main, s.wss)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var dataFree *int64

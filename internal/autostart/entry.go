@@ -23,12 +23,13 @@ type Entry struct {
 
 // The functions of each OS live in a file of its own; the parsers below are
 // pure. Read returns the registration, or nil when the server does not start
-// at login. Enable registers binary to run on the server folder dir at the
-// next login, replacing what is registered, and Disable removes the
-// registration: neither stops or starts anything now, since the server that
-// calls it is the one that runs. Stop ends the server the system started and
-// keeps the registration; it is best effort, and the caller looks whether the
-// server is gone.
+// at login: there is none, or the user has turned it off in the system's own
+// settings, which leaves it there, disabled. Enable registers binary to run on
+// the server folder dir at the next login, replacing what is registered,
+// disabled or not, and Disable removes the registration: neither stops or
+// starts anything now, since the server that calls it is the one that runs.
+// Stop ends the server the system started and keeps the registration; it is
+// best effort, and the caller looks whether the server is gone.
 
 // SetDir makes the server open dir at the next login, as Enable does. With
 // nothing registered it does nothing.
@@ -71,6 +72,7 @@ func entryOf(argv []string) (*Entry, error) {
 
 // parseTaskXML reads the definition of the logon task, as SchtasksTaskXML
 // builds it and Windows stores it: UTF-16 with a byte order mark, or UTF-8.
+// A task that is disabled, or has no enabled logon trigger, is nil.
 func parseTaskXML(data []byte) (*Entry, error) {
 	text, err := decodeUTF16(data)
 	if err != nil {
@@ -81,13 +83,58 @@ func parseTaskXML(data []byte) (*Entry, error) {
 		text = text[i+2:]
 	}
 	var task struct {
+		Triggers []struct {
+			Enabled *bool // absent: true, here and below
+		} `xml:"Triggers>LogonTrigger"`
+		Enabled   *bool  `xml:"Settings>Enabled"`
 		Command   string `xml:"Actions>Exec>Command"`
 		Arguments string `xml:"Actions>Exec>Arguments"`
 	}
 	if err := xml.Unmarshal([]byte(text), &task); err != nil {
 		return nil, err
 	}
-	return entryOf(append([]string{task.Command}, splitWindowsArgs(task.Arguments)...))
+	e, err := entryOf(append([]string{task.Command}, splitWindowsArgs(task.Arguments)...))
+	if err != nil {
+		return nil, err
+	}
+	if task.Enabled == nil || *task.Enabled {
+		for _, t := range task.Triggers {
+			if t.Enabled == nil || *t.Enabled {
+				return e, nil
+			}
+		}
+	}
+	return nil, nil
+}
+
+// readUnit returns the systemd unit in the home directory home, or nil when
+// there is none or it is not enabled: "systemctl enable" links it into the
+// folder of the target that wants it, and "disable" takes the link away.
+func readUnit(home string) (*Entry, error) {
+	e, err := readEntry(systemdUnitPath(home), parseUnit)
+	if err != nil || e == nil {
+		return nil, err
+	}
+	if _, err := os.Lstat(systemdWantsPath(home)); errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	} else if err != nil {
+		return nil, err
+	}
+	return e, nil
+}
+
+// agentDisabled reports whether list, the output of "launchctl
+// print-disabled", names the LaunchAgent as disabled. A line is
+// "<label>" => disabled, or => true before macOS 13.
+func agentDisabled(list []byte) bool {
+	for line := range strings.Lines(string(list)) {
+		label, state, ok := strings.Cut(line, "=>")
+		if ok && strings.Trim(label, " \t\"") == launchdLabel {
+			state = strings.TrimSpace(state)
+			return state == "disabled" || state == "true"
+		}
+	}
+	return false
 }
 
 // decodeUTF16 returns data as text: decoded when it starts with a UTF-16
