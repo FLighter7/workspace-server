@@ -93,7 +93,9 @@ On the web page, open **Server** and, under **Settings**, turn on **Start at log
 - **The window of a server you started by hand stays** until you log out: closing it stops the server. To be rid of the window at once, use `start` (below).
 - **If the folder cannot be opened,** say because its disk is not connected, the page says why, and the server opens it by itself as soon as it can. It never makes a new empty server in place of a missing one.
 - **Stopping the server does not turn this off:** it starts again at the next login. To turn it off, use the same switch; your server and its data stay.
-- **The path of the program file** is shown under the switch. If you move or rename the file, it no longer starts at login: open it at its new place and turn the switch off and on.
+- **If you move or rename the program file,** it no longer starts at login: open it at its new place and turn the switch on again.
+- **If you turn the server off in the system's own settings,** such as Task Scheduler, the switch shows it as off too, and turns it on again.
+- **The switch cannot be used** in a server started with `run -dir`.
 - It registers a LaunchAgent on macOS, a logon task for your user on Windows (no administrator rights needed), or a `systemd --user` service on Linux. **On Windows,** a console window may flash briefly at login.
 - **After a crash,** macOS and Linux start again a server they started themselves; on Windows it starts at the next login, or when you open the file.
 
@@ -119,7 +121,7 @@ On the web page, open **Server** and, under **Settings**, turn on **Start at log
 
 - **Server** (Сервер):
   - at the top, the server itself: its name, whether it is the main or a linked one, and whether devices can connect. A red line under it means they cannot at the moment (the reason is in `settings/server.log` in the server folder), and the server keeps trying. A line about the `.local` name means it is not published: devices then find the server only at the addresses they know, and lose it if the computer's address changes. Under them, the server's ID and `.local` name, each with a copy button, and the computer's addresses;
-  - **Settings** (Настройки): the name devices see, the **Device sync port** (Порт синхронизации устройств: the UDP port devices connect to), the **Port of this page** (Порт текущей страницы: the HTTP port) and the **Server folder** (Папка сервера), where everything of this server is kept (see "Where your data lives"); **Change** beside each opens a small window to change it. The switch **Start at login** (Запускать при входе в систему) is there too; see "Starting at login";
+  - **Settings** (Настройки): the name devices see, the **Device sync port** (Порт синхронизации устройств: the UDP port devices connect to), the **Port of this page** (Порт текущей страницы: the HTTP port) and the **Server folder** (Папка сервера), where everything of this server is kept (see "Where your data lives"); **Change** beside each opens a small window to change it. Above them is the switch **Start at login** (Запускать при входе в систему); see "Starting at login";
   - **Upstream server** (Связь с главным сервером): links this server to a main one, as a laptop's server is linked to the PC's; on a main it is the last line of Settings, with **Link…**, and on a linked server a part of its own; see "A laptop as a second server";
   - **Stopping and deleting** (Остановка и удаление), outlined in red: three actions, each of which asks first:
     - **Stop** (Остановить) stops the server, like `stop`. Your data is kept, and a server that starts at login starts again at the next one.
