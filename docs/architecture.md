@@ -830,7 +830,7 @@ Each step runs even if an earlier one failed; failures go to stderr (the log may
   - `-linux-amd64`, `-linux-arm64`.
 
   The guide has the user rename the file to `workspace-server`; the program does not depend on its own name.
-- **`scripts/build.mjs [version]`** builds a release locally and in CI alike: the web page (`pnpm install --frozen-lockfile`, `build`), then the five binaries with `CGO_ENABLED=0 -trimpath -ldflags "-s -w -X main.version=<version>"`, and `SHA256SUMS` in `sha256sum`'s format, into a clean `dist/`. The platform list lives there only. `dist/` holds nothing else; throwaway binaries, servers' data, e2e data and check reports go to `tmp/`.
+- **`scripts/build.mjs <version>`** builds a release locally and in CI alike: the web page (`pnpm install --frozen-lockfile`, `build`), then the five binaries with `CGO_ENABLED=0 -trimpath -ldflags "-s -w -X main.version=<version>"`, and `SHA256SUMS` in `sha256sum`'s format, into a clean `dist/`. The version is `x.x.x` (a tag's `v` and a suffix such as `-rc.1` included) or `dev` for a development build (D11); without one, or with anything else, the script says so and builds nothing, leaving `dist/` as it was. The platform list lives there only. `dist/` holds nothing else; throwaway binaries, servers' data, e2e data and check reports go to `tmp/`.
 - **No code signing:** the first run meets Gatekeeper and SmartScreen, and the firewall asks once (on macOS again after each update).
 - **`.github/workflows/ci.yml`:** runs on `ubuntu-latest`: `gofmt`, `go vet ./...` natively and for Windows, macOS and FreeBSD, `go test -race ./...`. The cross-vets compile the other systems' code but run none of it.
 - **`.github/workflows/release.yml`:** on a `v*` tag:

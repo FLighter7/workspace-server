@@ -358,10 +358,10 @@ It opens the server in that folder, or makes a new one there. `stop -dir <folder
 You need Go 1.27, and Node.js with pnpm for the web page, which the program carries inside.
 
 ```
-node scripts/build.mjs
+node scripts/build.mjs 1.2.3
 ```
 
-This builds the page, then the program for every system, into `dist/`: the same files as a release, with `SHA256SUMS`. The tests:
+This builds the page, then the program for every system, into `dist/`: the same files as a release, with `SHA256SUMS`. Put your own version in place of `1.2.3`; without one the command builds nothing. With `dev` in its place you get a development build, which cannot start at login and opens only the server folders that a development build made. The tests:
 
 ```
 go test -race ./...
