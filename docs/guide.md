@@ -73,14 +73,15 @@ The file is not code-signed, so the system asks for confirmation once:
 
 **Open the program file:** double-click it, or run `./workspace-server` (macOS, Linux) or `.\workspace-server.exe` (Windows) in a terminal from its folder.
 
-- A window with the server's log opens, and the browser opens the server's web page, `http://localhost:47800/`.
+- The server starts in the background, without a window, and the browser opens its web page, `http://localhost:47800/`. On Windows a console window may flash as the file opens; it stays only to show why the server did not start.
 - **The page asks for the server folder,** the folder where everything of your server is kept (see "Where your data lives"):
   - the first time, press **Choose a folder** (Выбрать папку), type or paste a path or press **Browse…** (Выбрать…), and confirm **a new server** there. An empty folder is best, or one that does not exist yet;
   - later, the folders opened in this browser before are listed: press **Open** (Открыть) beside yours.
 - **Until a folder is open, devices cannot connect.** Every start by hand asks again, unless the server starts at login: then it opens its folder by itself, at login and when you open the file (below).
-- On macOS, a double click in Finder opens the file in Terminal.
-- **If the server is already running,** no second one starts: the browser opens the running server's page, and the second program ends at once. On macOS, Terminal keeps its window open with the message `workspace-server is already running`; close it, or set Terminal → Settings → Profiles → Shell → "When the shell exits" to close the window.
-- **To stop it,** press Ctrl+C in its window, close the window, or press **Stop** on the page.
+- On macOS, a double click in Finder opens the file in Terminal. Its window says that the server runs, and you can close it: the server goes on. To have it close by itself, set Terminal → Settings → Profiles → Shell → "When the shell exits".
+- **If the server is already running,** no second one starts: the browser opens the running server's page.
+- **Closing the browser tab does not stop the server.** To see its page again, open the file again.
+- **To stop it,** press **Stop** on the page, or run `stop` (see "Commands"). Otherwise it runs until you log out.
 
 A new server has an entry for the `todo` app already, so the todo app can pair right away.
 
@@ -90,30 +91,44 @@ On the web page, open **Server** and, under **Settings**, turn on **Start at log
 
 - **From the next login on,** the server starts by itself in the background, with no window, and opens the folder that is open now. If you change the folder on the page later, the next login opens the new one.
 - **If you open the program file yourself,** it opens that folder too, without asking.
-- **The window of a server you started by hand stays** until you log out: closing it stops the server. To be rid of the window at once, use `start` (below).
 - **If the folder cannot be opened,** say because its disk is not connected, the page says why, and the server opens it by itself as soon as it can. It never makes a new empty server in place of a missing one.
 - **Stopping the server does not turn this off:** it starts again at the next login. To turn it off, use the same switch; your server and its data stay.
 - **If you move or rename the program file,** it no longer starts at login: open it at its new place and turn the switch on again.
 - **If you turn the server off in the system's own settings,** such as Task Scheduler, the switch shows it as off too, and turns it on again.
-- **The switch cannot be used** in a server started with `run -dir`.
+- **The switch cannot be used** in a server started with `start -dir` (see "Commands").
 - It registers a LaunchAgent on macOS, a logon task for your user on Windows (no administrator rights needed), or a `systemd --user` service on Linux. **On Windows,** a console window may flash briefly at login.
 - **After a crash,** macOS and Linux start again a server they started themselves; on Windows it starts at the next login, or when you open the file.
 
 ## Commands
 
+Run them in a terminal, from the program's folder:
+
 ```
-./workspace-server start      # macOS, Linux
-./workspace-server stop
-./workspace-server delete
-.\workspace-server.exe start  # Windows
+./workspace-server stop      # macOS, Linux
+.\workspace-server.exe stop  # Windows
 ```
 
-- **`start`** runs the server in the background, turns on its start at login, and opens the web page. No window stays open.
-  - It keeps the folder that is open, or the one that opens at login. With neither, the page asks for it once. To name it yourself, run `start -dir <folder>`.
-  - On Windows it also lists the program in Settings → Apps.
-  - If a server is already running, `start` restarts it, so that a new file you just put in place is the one that runs.
-- **`stop`** stops the server, like **Stop** on the page. Nothing is deleted, and if the server starts at login, it does so at the next one. To start it sooner, run `start` or open the file.
-- **`delete`** removes the server from the computer; see "Removing it".
+| Command | What it does |
+| --- | --- |
+| none | The same as opening the file: starts the server in the background, or shows the page of the one that runs |
+| `start` | Runs the server in this terminal, with its log; it ends with Ctrl+C or the window. A server already running on the same folder is stopped first |
+| `stop` | Stops the server, like **Stop** on the page. Nothing is deleted, and if the server starts at login, it does so at the next one |
+| `delete` | Removes the server from the computer; see "Removing it" |
+| `version` | Prints the version |
+
+| Flag | With | What it does |
+| --- | --- | --- |
+| `-dir <folder>` | `start`, `stop`, `delete` | The server folder. `start` makes a new server there when there is none |
+| `-background` | `start` | Turns on the start at login and runs the server in the background. On Windows it also lists the program in Settings → Apps |
+| `-open` | `start` | Opens the web page in the browser |
+| `-http <port>` | `start` | The port of the web page, for this run only |
+| `-udp <port>` | `start` | The port devices connect to, for this run only |
+| `-yes` | `delete` | Deletes without asking |
+
+- **Without `-dir`** the commands take the server that runs, or the one that starts at login. If there is neither, `start` has the web page ask for the folder.
+- **A server started with `-dir`** is a separate one: the switch "Start at login" cannot be used in it, and removing it leaves the program file alone. With `-background` too, that folder becomes the one that opens at login, and the server that did so until now stops.
+- **`start` takes the place of a background server** of the same folder: once you close the terminal, no server runs until the next login or until you open the file.
+- **`-http` and `-udp` do not go with `-background`:** change the ports on the web page instead, where they stay.
 
 ## The web page
 
@@ -216,8 +231,9 @@ The laptop's server can take the main's role over: when the laptop becomes the c
 
 ## Updating
 
-1. Put the new file in place of the old one, with the same name in the same folder. On Windows, run `stop` first: a running program file cannot be replaced there.
-2. Run `start`. It starts the server on the new file, or restarts it there, and turns on its start at login. Without that, open the file instead; on macOS and Linux, stop the old server first.
+1. Stop the server: **Stop** on its page, or `stop`.
+2. Put the new file in place of the old one, with the same name in the same folder.
+3. Open the file.
 
 Your data, settings and pairings are kept, and devices do not need to pair again. On macOS, confirm the Gatekeeper and firewall questions again.
 
@@ -232,7 +248,7 @@ Run `delete`, or press **Delete everything** on the web page, or, on Windows, un
 - **This deletes the server's copy of every app's data and all pairings.**
   - The devices keep their own copies; turn sync off in each app.
   - To keep an app's files, open its folder with the folder icon in its card on the Apps page, and copy the files elsewhere first.
-- `delete --yes` deletes without asking.
+- `delete -yes` deletes without asking.
 - **Left behind:**
   - Firewall entries. Windows keeps the rule created on the first run; removing it needs administrator rights: Windows Security → Firewall & network protection → Allow an app through firewall. On macOS the entry is in System Settings → Network → Firewall → Options.
   - On Windows, if you delete the program file by hand, its entry in Settings → Apps stays. Windows does not clean it up.
@@ -253,6 +269,7 @@ WSSData/settings/upstream.json     the link to the main server, on a server link
 WSSData/settings/family.json       on a server that took the main's role over
 WSSData/settings/server.log        the log; it never grows past 1 MiB
 WSSData/settings/server.lock       keeps a second server off this folder
+WSSData/settings/server.port       the web page's port, only while the server runs
 ```
 
 Nothing is kept anywhere else, except the folder's path in the autostart.
@@ -287,7 +304,7 @@ Nothing is kept anywhere else, except the folder's path in the autostart.
 To run a second server beside the first, by hand and on other ports:
 
 ```
-./workspace-server run -dir <folder> -udp-port <n> -http-port <n>
+./workspace-server start -dir <folder> -http <port> -udp <port>
 ```
 
 It opens the server in that folder, or makes a new one there. `stop -dir <folder>` and `delete -dir <folder>` act on such a server only; they leave the autostart and the program file alone.
@@ -309,8 +326,8 @@ It opens the server in that folder, or makes a new one there. `stop -dir <folder
   - Check that the server is running: the web page opens.
   - Check that the server folder is open: the page shows the server, not "Choose the server folder".
   - `settings/server.log` in the server folder says which addresses the server listens on.
-- **"another workspace-server is already using …":** a server is already running on that folder, but not on the port in its settings. Stop it, or open its page at the port you gave it.
-- **The window closes at once:** a server is probably running already, and its page opened in the browser. Otherwise run the file from a terminal to see the message.
+- **"another server … has its web page on port …":** a server of another folder is running. Stop it as the message says, or start this one on other ports with `-http` and `-udp`.
+- **"the web page's port is taken":** another program uses port 47800. Close it, or run the server with `start -http <port>`.
 - **The pairing code expired:** the Pair a device window replaces it by itself; if it says the code expired, it could not reach the server for a new one: press "Get a new code" once the server runs. When pairing the laptop's browser, press "New code".
 - **The app says the server does not know it:** the Pair a device window offers to add the app. Add it, then pair again.
 - **The web page does not open:** check that the server is running. If you changed the HTTP port, use the new one; `settings/server.log` in the server folder names the page's address. Without an open folder the page is on port 47800.
@@ -320,11 +337,11 @@ It opens the server in that folder, or makes a new one there. `stop -dir <folder
 
 - **Scope:** local network and IPv4 only. No accounts; the server never merges what two devices wrote.
 - **Windows:** finding the server by its `.local` name takes about a second, but devices also have its IP addresses.
-- **Windows, background mode:** the server started by `start` or at login has no console window. Only the Stop button on the web page, or `stop`, stops it.
+- **In the background** the server has no window. Only the Stop button on the web page, or `stop`, stops it.
 - **Tested so far:**
   - the server and its `.local` name on macOS;
-  - on macOS: opening the file (a double click in Finder, a second double click, closing the Terminal window), `start`, `stop`, `delete`, the page's three server controls;
-  - on Windows 10 as a standard user: opening the file (a second launch opens the page of the running server, closing the window stops it), `start`, `stop`, `delete` (the program file included, even in a folder whose name holds quotes and spaces), the page's server controls, the log's size limit, and the background mode with no console window (all from a command line and the page's address, with nobody looking at the screen);
+  - on macOS, before the commands changed (2027-01-01): `start` at login, `stop`, `delete`, the page's three server controls. Opening the file as it works now is not tried there;
+  - on Windows 10 as a standard user: `start` at login, `stop`, `delete` (the program file included, even in a folder whose name holds quotes and spaces), the page's server controls, the log's size limit, and the background mode with no console window (all from a command line and the page's address, with nobody looking at the screen). Opening the file without a window is not tried by a person yet;
   - the server and its lock on Windows 10 as a standard user;
   - on Windows 10, by a person at the screen: the entry in Settings → Apps and its Uninstall button, and starting at login (no console window flashed);
   - iPhone Safari and Chrome, and Mac Chrome, as clients.

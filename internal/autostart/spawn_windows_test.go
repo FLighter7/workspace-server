@@ -37,8 +37,8 @@ func TestStartDetachedHasNoConsole(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := startDetached(exe, "-test.run=^TestDetachedHelper$"); err != nil {
-		t.Fatalf("startDetached = %v", err)
+	if err := StartDetached(exe, []string{"-test.run=^TestDetachedHelper$"}, nil); err != nil {
+		t.Fatalf("StartDetached = %v", err)
 	}
 	deadline := time.Now().Add(15 * time.Second)
 	for {
@@ -58,8 +58,8 @@ func TestStartDetachedHasNoConsole(t *testing.T) {
 }
 
 func TestStartDetachedReportsAMissingProgram(t *testing.T) {
-	err := startDetached(filepath.Join(t.TempDir(), "missing.exe"), "run")
+	err := StartDetached(filepath.Join(t.TempDir(), "missing.exe"), []string{"start"}, nil)
 	if err == nil {
-		t.Fatal("startDetached = nil for a program that does not exist")
+		t.Fatal("StartDetached = nil for a program that does not exist")
 	}
 }

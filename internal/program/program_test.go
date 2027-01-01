@@ -18,7 +18,7 @@ func TestEntry(t *testing.T) {
 		{Name: "Publisher", String: "FLighter7"},
 		{Name: "InstallLocation", String: `C:\Users\a b\Downloads`},
 		{Name: "DisplayIcon", String: exe},
-		{Name: "UninstallString", String: `"C:\Users\a b\Downloads\workspace-server.exe" delete --pause`},
+		{Name: "UninstallString", String: `"C:\Users\a b\Downloads\workspace-server.exe" delete -pause`},
 		{Name: "NoModify", DWord: &one},
 		{Name: "NoRepair", DWord: &one},
 	}

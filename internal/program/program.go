@@ -29,7 +29,7 @@ type Value struct {
 
 // Entry returns the values of the uninstall entry for the program file exe
 // at version. Windows runs UninstallString in a console window; "delete
-// --pause" asks before deleting and keeps the window open at the end.
+// -pause" asks before deleting and keeps the window open at the end.
 func Entry(exe, version string) []Value {
 	one := uint32(1)
 	return []Value{
@@ -38,7 +38,7 @@ func Entry(exe, version string) []Value {
 		{Name: "Publisher", String: "FLighter7"},
 		{Name: "InstallLocation", String: windowsDir(exe)},
 		{Name: "DisplayIcon", String: exe},
-		{Name: "UninstallString", String: `"` + exe + `" delete --pause`},
+		{Name: "UninstallString", String: `"` + exe + `" delete -pause`},
 		{Name: "NoModify", DWord: &one},
 		{Name: "NoRepair", DWord: &one},
 	}

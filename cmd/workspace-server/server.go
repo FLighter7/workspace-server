@@ -23,6 +23,7 @@ import (
 	"github.com/FLighter7/workspace-server/internal/autostart"
 	"github.com/FLighter7/workspace-server/internal/config"
 	"github.com/FLighter7/workspace-server/internal/devices"
+	"github.com/FLighter7/workspace-server/internal/fsutil"
 	"github.com/FLighter7/workspace-server/internal/hub"
 	"github.com/FLighter7/workspace-server/internal/identity"
 	"github.com/FLighter7/workspace-server/internal/mdns"
@@ -55,6 +56,7 @@ const (
 	familyFile   = "family.json"
 	logName      = "server.log"
 	lockFile     = "server.lock"
+	portFile     = "server.port" // the page's port while a server runs on the folder; see notePort
 )
 
 const (
@@ -76,22 +78,23 @@ const (
 	maxNameRunes = 64
 )
 
-// serverOptions are the flags of run. A zero port means the one in
+// serverOptions say how to run the server. A zero port means the one in
 // config.json.
 type serverOptions struct {
-	Dir        string // the server folder; "": the page asks for one
-	UDPPort    int
-	HTTPPort   int
-	Background bool // -background: the console was released (Windows)
-	Login      bool // -login: started by autostart
-	FromEntry  bool // Dir is the autostart entry's: the user opened the program and named none
+	Dir      string // the server folder; "": the page asks for one
+	UDPPort  int
+	HTTPPort int
+	Login    bool // started by autostart
+	// Own: Dir is the folder of the computer's own server, which the command
+	// found: the autostart entry's, or the one that server had open.
+	Own bool
 	// OnReady, if set, is called once in a goroutine with the HTTP port, when
-	// the page first answers; interactive mode opens the browser with it.
+	// the page first answers.
 	OnReady func(httpPort int)
 }
 
 // named reports whether the user named the folder in the command.
-func (o serverOptions) named() bool { return o.Dir != "" && !o.Login && !o.FromEntry }
+func (o serverOptions) named() bool { return o.Dir != "" && !o.Login && !o.Own }
 
 // main reports whether this is the computer's own server, the one that
 // autostart, the program file and the Windows program entry belong to: every
@@ -236,7 +239,7 @@ func newServer(wss string, opts serverOptions, logger *log.Logger) (*server, err
 	}
 	eff := fileCfg.WithOverrides(opts.UDPPort, opts.HTTPPort)
 	if err := eff.Validate(); err != nil {
-		return nil, fmt.Errorf("the ports of %s with -udp-port and -http-port: %w", s.cfgPath, err)
+		return nil, fmt.Errorf("the ports of %s with -udp and -http: %w", s.cfgPath, err)
 	}
 	s.fileCfg, s.cfg = *fileCfg, eff
 
@@ -408,10 +411,21 @@ func (s *server) start(ln net.Listener) error {
 	s.setListening(true)
 	s.logf("devices connect on UDP port %d at %s", udpPort, formatAddrs(withLoopback(addrs)))
 	s.startResponder()
+	s.notePort(httpPort) // before the page answers, so that whoever sees it finds the note
 	s.page = s.serveHTTP(ln)
 	s.logf("the web page is at http://localhost:%d/", httpPort)
 	s.link.Start()
 	return nil
+}
+
+// notePort writes the page's port into the folder, where the commands look for
+// the server: -http sets one that config.json does not name. A file that a
+// crash left behind misleads nobody: whoever answers on the port says which
+// folder it has open.
+func (s *server) notePort(port int) {
+	if err := fsutil.WriteFileAtomic(settingsPath(s.wss, portFile), []byte(strconv.Itoa(port)+"\n"), 0o600); err != nil {
+		s.logf("the commands find this server only on the port of its settings: %v", err)
+	}
 }
 
 // watch starts the watchers, which run until ctx is cancelled.
@@ -448,6 +462,7 @@ func (s *server) stop() {
 		stopPage(srv)
 	}
 	s.httpWG.Wait()
+	_ = os.Remove(settingsPath(s.wss, portFile))
 	if l != nil {
 		if err := l.Close(); err != nil {
 			s.logf("close the UDP listener: %v", err)

@@ -36,8 +36,11 @@ type fakeDeps struct {
 	// serve
 	served   []serverOptions
 	serveErr error
-	port     int      // of the page of what serve runs
-	appears  *running // answers once serve has returned
+	port     int // of the page of what serve and launch run
+
+	launchErr error
+	appears   *running // answers once launch has returned
+	window    bool     // the console window is the program's alone
 
 	// the servers whose pages answer
 	servers     []running
@@ -75,7 +78,7 @@ func (f *fakeDeps) up() {
 }
 func (f *fakeDeps) login() { f.entry = &autostart.Entry{Binary: f.exe, Dir: f.wss} }
 
-// side makes a server run that the user started with run -dir, on the
+// side makes a server run that the user started with start -dir, on the
 // WSSData folder wss.
 func (f *fakeDeps) side(wss string, port int) {
 	f.servers = append(f.servers, running{port: port, folder: wss})
@@ -102,10 +105,14 @@ func (f *fakeDeps) deps() deps {
 			if opts.OnReady != nil && f.serveErr == nil {
 				opts.OnReady(f.port)
 			}
+			return f.serveErr
+		},
+		launch: func(exe string) (int, error) {
+			f.note("launch " + exe)
 			if f.appears != nil {
 				f.servers = append(f.servers, *f.appears)
 			}
-			return f.serveErr
+			return f.port, f.launchErr
 		},
 		find: func(wss string) (running, bool) {
 			for _, r := range f.servers {
@@ -172,12 +179,18 @@ func (f *fakeDeps) deps() deps {
 		removeServer:  func(wss string) error { f.note("removeServer " + wss); return f.failRemove["removeServer"] },
 		binaryPath:    func() (string, error) { return f.exe, nil },
 		detachConsole: func() { f.note("detachConsole") },
-		stdin:         f.stdinReader(),
-		isTerminal:    func() bool { return f.terminal },
-		stdout:        &f.out,
-		stderr:        &f.errOut,
-		retryFor:      200 * time.Millisecond,
-		pageWait:      200 * time.Millisecond,
+		hideConsole: func() func() {
+			if !f.window {
+				return nil
+			}
+			f.note("hide")
+			return func() { f.note("show") }
+		},
+		stdin:      f.stdinReader(),
+		isTerminal: func() bool { return f.terminal },
+		stdout:     &f.out,
+		stderr:     &f.errOut,
+		pageWait:   200 * time.Millisecond,
 	}
 }
 
@@ -212,7 +225,7 @@ func TestVersionCommand(t *testing.T) {
 }
 
 func TestUnknownCommands(t *testing.T) {
-	for _, cmd := range []string{"bogus", "install", "uninstall"} {
+	for _, cmd := range []string{"bogus", "install", "uninstall", "run"} {
 		f := newFakeDeps(t)
 		if code := f.run(cmd); code != 2 {
 			t.Errorf("%s: exit code %d, want 2", cmd, code)
@@ -227,78 +240,43 @@ func TestUnknownCommands(t *testing.T) {
 }
 
 func TestUsageListsTheCommands(t *testing.T) {
-	for _, want := range []string{"workspace-server start", "workspace-server stop", "workspace-server delete", "workspace-server run", "-background", "-login", "-dir", "--yes", "--pause"} {
+	for _, want := range []string{"workspace-server start", "workspace-server stop", "workspace-server delete", "-dir", "-http", "-udp", "-open", "-background", "-yes"} {
 		if !strings.Contains(usage, want) {
 			t.Errorf("usage lacks %q", want)
 		}
 	}
-	for _, gone := range []string{"workspace-server install", "workspace-server uninstall", "-data"} {
+	for _, gone := range []string{"workspace-server install", "workspace-server uninstall", "workspace-server run", "-http-port", "-udp-port", "-data", "--"} {
 		if strings.Contains(usage, gone) {
 			t.Errorf("usage still names %q", gone)
 		}
 	}
 }
 
-// --- Interactive and run ---------------------------------------------------
+// --- Opening the program file ----------------------------------------------
 
-func TestInteractiveRunsTheServerAndOpensThePage(t *testing.T) {
-	ws := filepath.Join(t.TempDir(), "ws")
-	for _, tc := range []struct {
-		args []string
-		dir  string
-	}{{nil, ""}, {[]string{"-http-port", "5001"}, ""}, {[]string{"-dir", ws}, ws}} {
-		f := newFakeDeps(t)
-		if code := f.run(tc.args...); code != 0 {
-			t.Fatalf("%v: exit code %d, stderr %q", tc.args, code, f.errOut.String())
-		}
-		if len(f.served) != 1 || f.served[0].Dir != tc.dir || f.served[0].OnReady == nil || f.served[0].Login {
-			t.Fatalf("%v: served %+v, want the folder %q with OnReady", tc.args, f.served, tc.dir)
-		}
-		if got := f.got(); !slices.Equal(got, []string{"serve", "openPage"}) {
-			t.Errorf("%v: calls %v, want serve then openPage (from OnReady)", tc.args, got)
-		}
+func TestOpeningTheFileStartsAServerInTheBackground(t *testing.T) {
+	f := newFakeDeps(t)
+	f.port = 5001
+	if code := f.run(); code != 0 {
+		t.Fatalf("exit code %d, stderr %q", code, f.errOut.String())
 	}
-}
-
-// A server that starts at login but does not run opens its folder without
-// asking when the user starts it by hand; one that has none asks.
-func TestByHandTheEntrysFolderOpens(t *testing.T) {
-	named := filepath.Join(t.TempDir(), "ws")
-	for _, tc := range []struct {
-		name  string
-		args  []string
-		setup func(f *fakeDeps)
-		want  func(f *fakeDeps) serverOptions
-	}{
-		{"opened", nil, func(f *fakeDeps) { f.login() }, func(f *fakeDeps) serverOptions { return serverOptions{Dir: f.wss, FromEntry: true} }},
-		{"run", []string{"run"}, func(f *fakeDeps) { f.login() }, func(f *fakeDeps) serverOptions { return serverOptions{Dir: f.wss, FromEntry: true} }},
-		{"another folder named", []string{"run", "-dir", named}, func(f *fakeDeps) { f.login() }, func(f *fakeDeps) serverOptions { return serverOptions{Dir: named} }},
-		{"no entry", nil, func(f *fakeDeps) {}, func(f *fakeDeps) serverOptions { return serverOptions{} }},
-		{"no folder in it", nil, func(f *fakeDeps) { f.login(); f.entry.Dir = "" }, func(f *fakeDeps) serverOptions { return serverOptions{} }},
-		{"not readable", nil, func(f *fakeDeps) { f.entryErr = errors.New("access denied") }, func(f *fakeDeps) serverOptions { return serverOptions{} }},
-		{"a development build", nil, func(f *fakeDeps) { f.login(); f.version = devVersion }, func(f *fakeDeps) serverOptions { return serverOptions{} }},
-	} {
-		f := newFakeDeps(t)
-		tc.setup(f)
-		if code := f.run(tc.args...); code != 0 || len(f.served) != 1 {
-			t.Fatalf("%s: exit code %d, served %d times, stderr %q", tc.name, code, len(f.served), f.errOut.String())
-		}
-		got, want := f.served[0], tc.want(f)
-		if got.Dir != want.Dir || got.FromEntry != want.FromEntry || got.Login {
-			t.Errorf("%s: served %+v, want %+v", tc.name, got, want)
-		}
+	if got, want := f.got(), []string{"launch " + f.exe, "openPage"}; !slices.Equal(got, want) || f.pagePorts[0] != 5001 {
+		t.Errorf("calls %v on %v, want %v on 5001", got, f.pagePorts, want)
+	}
+	if want := "The server runs in the background; opened http://localhost:5001/\n"; f.out.String() != want {
+		t.Errorf("stdout %q, want %q", f.out.String(), want)
 	}
 }
 
 // Opening the program file while a server runs opens that server's page,
 // wherever its folder is: the servers run one at a time.
-func TestInteractiveOpensTheRunningServer(t *testing.T) {
+func TestOpeningTheFileOpensTheRunningServer(t *testing.T) {
 	for name, setup := range map[string]func(f *fakeDeps){
 		"the computer's own":                 func(f *fakeDeps) { f.up() },
 		"its own, on the port of its folder": func(f *fakeDeps) { f.login(); f.servers = []running{{port: 5001, folder: f.wss, main: true}} },
 		"its own, waiting for its disk":      func(f *fakeDeps) { f.login(); f.servers = []running{{port: 5001, wanted: f.wss, main: true}} },
 		"without a folder yet":               func(f *fakeDeps) { f.servers = []running{{port: 47800, main: true}} },
-		"one started with run -dir":          func(f *fakeDeps) { f.side(filepath.Join(filepath.Dir(f.wss), "side", "WSSData"), 47800) },
+		"one started with start -dir":        func(f *fakeDeps) { f.side(filepath.Join(filepath.Dir(f.wss), "side", "WSSData"), 47800) },
 		"that one, not the one at login":     func(f *fakeDeps) { f.login(); f.side(filepath.Join(filepath.Dir(f.wss), "side", "WSSData"), 47800) },
 	} {
 		f := newFakeDeps(t)
@@ -316,74 +294,208 @@ func TestInteractiveOpensTheRunningServer(t *testing.T) {
 	}
 }
 
-// A folder named in the command is another server than the one that runs.
-func TestInteractiveOnAnotherFolderRunsIt(t *testing.T) {
+// A file opened twice in a row starts two; the second finds the port or the
+// folder taken and ends, and the page of the first opens.
+func TestOpeningTheFileFindsAServerThatWasStarting(t *testing.T) {
 	f := newFakeDeps(t)
-	f.up()
-	ws := filepath.Join(t.TempDir(), "ws")
-	if code := f.run("-dir", ws, "-http-port", "5001"); code != 0 {
-		t.Fatalf("exit code %d", code)
+	f.launchErr, f.appears = errors.New("the web page's port is taken"), &running{port: 47800, main: true}
+	if code := f.run(); code != 0 {
+		t.Fatalf("exit code %d, stderr %q", code, f.errOut.String())
 	}
-	if len(f.served) != 1 || f.served[0].Dir != ws {
-		t.Errorf("served %+v, want %s", f.served, ws)
+	if got, want := f.got(), []string{"launch " + f.exe, "openPage"}; !slices.Equal(got, want) {
+		t.Errorf("calls %v, want %v", got, want)
+	}
+	if !strings.Contains(f.out.String(), "already running") {
+		t.Errorf("stdout %q", f.out.String())
 	}
 }
 
-// A server the search did not find holds the page's port or the folder; once
-// it answers, its page opens.
-func TestInteractiveRetriesTheSearch(t *testing.T) {
-	ws := filepath.Join(t.TempDir(), "WSSData")
-	for _, tc := range []struct {
-		err     error
-		args    []string
-		appears running
+// The window that Windows opens for the file stays hidden, except to say why
+// the server did not start.
+func TestOpeningTheFileHidesItsWindow(t *testing.T) {
+	f := newFakeDeps(t)
+	f.window = true
+	if code := f.run(); code != 0 {
+		t.Fatalf("exit code %d, stderr %q", code, f.errOut.String())
+	}
+	if got, want := f.got(), []string{"hide", "launch " + f.exe, "openPage"}; !slices.Equal(got, want) {
+		t.Errorf("calls %v, want %v", got, want)
+	}
+	for _, window := range []bool{true, false} {
+		f := newFakeDeps(t)
+		f.window, f.launchErr, f.stdin = window, errors.New("the port is taken"), "\n"
+		if code := f.run(); code != 1 {
+			t.Fatalf("window %v: exit code %d, want 1", window, code)
+		}
+		if got := f.errOut.String(); got != "workspace-server: the port is taken\n" {
+			t.Errorf("window %v: stderr %q", window, got)
+		}
+		if shown, asked := slices.Contains(f.got(), "show"), strings.Contains(f.out.String(), "Press Enter"); shown != window || asked != window {
+			t.Errorf("window %v: shown %v, waited for Enter %v", window, shown, asked)
+		}
+	}
+}
+
+// What serveOpened writes, readReport reads.
+func TestReadReport(t *testing.T) {
+	for said, want := range map[string]struct {
+		port int
+		err  string
 	}{
-		{fmt.Errorf("%w: in use", errPageBusy), nil, running{port: 47800, main: true}},
-		{alreadyRunningError{ws}, []string{"-dir", ws}, running{port: 5001, folder: ws}},
+		"ready 5001\n":        {5001, ""},
+		"ready 5001\nmore\n":  {5001, ""},
+		"the port is taken\n": {0, "the port is taken"},
+		"two\nlines\n":        {0, "two\nlines"},
+		"":                    {0, "the server ended as it started, without saying why"},
+	} {
+		port, err := readReport(strings.NewReader(said))
+		if got := fmt.Sprint(err); port != want.port || (err == nil) != (want.err == "") || err != nil && got != want.err {
+			t.Errorf("%q: %d, %v; want %d, %q", said, port, err, want.port, want.err)
+		}
+	}
+}
+
+// The server of an opened file: on the folder that opens at login, or asking
+// for one, never on one the user named.
+func TestServeOpened(t *testing.T) {
+	for name, tc := range map[string]struct {
+		setup func(f *fakeDeps)
+		want  func(f *fakeDeps) serverOptions
+	}{
+		"it starts at login":  {func(f *fakeDeps) { f.login() }, func(f *fakeDeps) serverOptions { return serverOptions{Dir: f.wss, Own: true} }},
+		"no entry":            {func(f *fakeDeps) {}, func(f *fakeDeps) serverOptions { return serverOptions{} }},
+		"no folder in it":     {func(f *fakeDeps) { f.login(); f.entry.Dir = "" }, func(f *fakeDeps) serverOptions { return serverOptions{} }},
+		"not readable":        {func(f *fakeDeps) { f.entryErr = errors.New("access denied") }, func(f *fakeDeps) serverOptions { return serverOptions{} }},
+		"a development build": {func(f *fakeDeps) { f.login(); f.version = devVersion }, func(f *fakeDeps) serverOptions { return serverOptions{} }},
 	} {
 		f := newFakeDeps(t)
-		f.serveErr, f.appears = tc.err, &tc.appears
-		if code := f.run(tc.args...); code != 0 {
-			t.Fatalf("%v: exit code %d, stderr %q", tc.err, code, f.errOut.String())
+		tc.setup(f)
+		f.port = 5001
+		if code := f.run("start", "-opened"); code != 0 || len(f.served) != 1 {
+			t.Fatalf("%s: exit code %d, served %d times, stderr %q", name, code, len(f.served), f.errOut.String())
 		}
-		if got := f.got(); !slices.Equal(got, []string{"serve", "openPage"}) || f.pagePorts[0] != tc.appears.port {
-			t.Errorf("%v: calls %v on %v", tc.err, got, f.pagePorts)
+		got, want := f.served[0], tc.want(f)
+		if got.Dir != want.Dir || got.Own != want.Own || got.Login {
+			t.Errorf("%s: served %+v, want %+v", name, got, want)
 		}
-		if !strings.Contains(f.out.String(), "already running") {
-			t.Errorf("%v: stdout %q", tc.err, f.out.String())
+		if f.out.String() != "ready 5001\n" || !slices.Equal(f.got(), []string{"serve"}) {
+			t.Errorf("%s: reported %q, calls %v", name, f.out.String(), f.got())
+		}
+	}
+	f := newFakeDeps(t)
+	f.serveErr = errors.New("the port is taken")
+	if code := f.run("start", "-opened"); code != 1 || f.out.String() != "the port is taken\n" {
+		t.Errorf("a failure: exit code %d, reported %q", code, f.out.String())
+	}
+}
+
+// --- start in the terminal -------------------------------------------------
+
+func TestStartRunsTheServerHere(t *testing.T) {
+	named := filepath.Join(t.TempDir(), "ws")
+	for name, tc := range map[string]struct {
+		args  []string
+		setup func(f *fakeDeps)
+		want  func(f *fakeDeps) serverOptions
+		calls []string
+	}{
+		"nothing known": {nil, func(f *fakeDeps) {}, func(f *fakeDeps) serverOptions { return serverOptions{} }, []string{"serve"}},
+		"the folder that opens at login": {nil, func(f *fakeDeps) { f.login() },
+			func(f *fakeDeps) serverOptions { return serverOptions{Dir: f.wss, Own: true} }, []string{"serve"}},
+		"the open folder": {nil, func(f *fakeDeps) { f.up() },
+			func(f *fakeDeps) serverOptions { return serverOptions{Dir: f.wss, Own: true} }, []string{"requestStop 47800", "waitStopped", "serve"}},
+		"still asking for a folder": {nil, func(f *fakeDeps) { f.servers = []running{{port: 47800, main: true}} },
+			func(f *fakeDeps) serverOptions { return serverOptions{} }, []string{"requestStop 47800", "waitStopped", "serve"}},
+		"a folder named": {[]string{"-dir", named}, func(f *fakeDeps) {},
+			func(f *fakeDeps) serverOptions { return serverOptions{Dir: named} }, []string{"serve"}},
+		"a folder named, its server up": {[]string{"-dir", named}, func(f *fakeDeps) { f.up(); f.side(wssDir(named), 5001) },
+			func(f *fakeDeps) serverOptions { return serverOptions{Dir: named} }, nil},
+		"its own folder named": {[]string{"-dir", "own"}, func(f *fakeDeps) { f.login() },
+			func(f *fakeDeps) serverOptions { return serverOptions{Dir: f.wss, Own: true} }, []string{"serve"}},
+		"the page too": {[]string{"-open"}, func(f *fakeDeps) {}, func(f *fakeDeps) serverOptions { return serverOptions{} }, []string{"serve", "openPage"}},
+	} {
+		f := newFakeDeps(t)
+		tc.setup(f)
+		args := append([]string{"start"}, tc.args...)
+		if i := slices.Index(args, "own"); i > 0 {
+			args[i] = filepath.Dir(f.wss)
+		}
+		if name == "a folder named, its server up" {
+			// It restarts on the ports it is given, beside the other.
+			args = append(args, "-http", "5002", "-udp", "5003")
+			tc.calls = []string{"requestStop 5001", "waitStopped", "serve"}
+		}
+		if code := f.run(args...); code != 0 || len(f.served) != 1 {
+			t.Fatalf("%s: exit code %d, served %d times, stderr %q", name, code, len(f.served), f.errOut.String())
+		}
+		got, want := f.served[0], tc.want(f)
+		if got.Dir != want.Dir || got.Own != want.Own || got.Login || (got.OnReady != nil) != slices.Contains(args, "-open") {
+			t.Errorf("%s: served %+v, want %+v", name, got, want)
+		}
+		if calls := f.got(); !slices.Equal(calls, tc.calls) {
+			t.Errorf("%s: calls %v, want %v", name, calls, tc.calls)
 		}
 	}
 }
 
-func TestInteractiveGivesUpWhenTheServerNeverAnswers(t *testing.T) {
-	f := newFakeDeps(t)
-	f.serveErr = alreadyRunningError{f.wss}
-	if code := f.run(); code != 1 {
-		t.Fatalf("exit code %d, want 1", code)
+// Only the server of the same folder makes way; another one that has the
+// page's port is the user's to stop.
+func TestStartHereLeavesAnotherServerAlone(t *testing.T) {
+	named := filepath.Join(t.TempDir(), "ws")
+	side := filepath.Join(t.TempDir(), "WSSData")
+	for name, tc := range map[string]struct {
+		args  []string
+		setup func(f *fakeDeps)
+		says  string
+	}{
+		"its own runs, another named": {[]string{"start", "-dir", named}, func(f *fakeDeps) { f.up() }, `workspace-server stop -dir "`},
+		"another runs, its own meant": {[]string{"start"}, func(f *fakeDeps) { f.login(); f.side(side, 47800) }, `workspace-server stop -dir "` + side + `"`},
+		"another runs, its own beside": {[]string{"start"}, func(f *fakeDeps) {
+			f.login()
+			f.side(side, 47800)
+			f.servers = append(f.servers, running{port: 5001, folder: f.wss, main: true})
+		}, side},
+		"one without a folder": {[]string{"start", "-dir", named}, func(f *fakeDeps) { f.servers = []running{{port: 47800, main: true}} }, "stop it there first"},
+		"the same port given":  {[]string{"start", "-dir", named, "-http", "47800"}, func(f *fakeDeps) { f.up() }, "-http <port>"},
+	} {
+		f := newFakeDeps(t)
+		tc.setup(f)
+		if code := f.run(tc.args...); code != 1 {
+			t.Errorf("%s: exit code %d, want 1", name, code)
+		}
+		if got := f.got(); len(got) != 0 || !strings.Contains(f.errOut.String(), tc.says) {
+			t.Errorf("%s: calls %v, stderr %q; want none, and %q", name, got, f.errOut.String(), tc.says)
+		}
 	}
-	if !strings.Contains(f.errOut.String(), "another workspace-server is already using") {
+	// On a port of its own it runs beside the other.
+	f := newFakeDeps(t)
+	f.up()
+	if code := f.run("start", "-dir", named, "-http", "5001", "-udp", "5002"); code != 0 {
+		t.Fatalf("exit code %d, stderr %q", code, f.errOut.String())
+	}
+	if got := f.got(); !slices.Equal(got, []string{"serve"}) || f.served[0].Dir != named {
+		t.Errorf("calls %v, served %+v", got, f.served)
+	}
+}
+
+func TestStartHereFailsWhenTheServerDoesNotStop(t *testing.T) {
+	f := newFakeDeps(t)
+	f.up()
+	f.stopWorks, f.osStopFails = false, true
+	if code := f.run("start"); code != 1 || slices.Contains(f.got(), "serve") {
+		t.Fatalf("exit code %d, calls %v; want 1 and no second server", code, f.got())
+	}
+	if !strings.Contains(f.errOut.String(), "did not stop") {
 		t.Errorf("stderr %q", f.errOut.String())
 	}
 }
 
-func TestRunNeitherSearchesNorOpensThePage(t *testing.T) {
-	f := newFakeDeps(t)
-	f.up() // even with a server answering
-	if code := f.run("run"); code != 0 {
-		t.Fatalf("exit code %d", code)
-	}
-	if got := f.got(); !slices.Equal(got, []string{"serve"}) {
-		t.Errorf("calls %v, want serve only", got)
-	}
-	if f.served[0].OnReady != nil || f.served[0].Dir != "" {
-		t.Errorf("served %+v", f.served[0])
-	}
-}
-
 // The folder of a server started at login is read again from the entry:
-// launchd keeps the arguments it loaded at the last login.
-func TestRunAtLoginReadsTheEntrysFolder(t *testing.T) {
+// launchd keeps the arguments it loaded at the last login. Its console goes
+// first, and it stops nothing.
+func TestStartAtLoginReadsTheEntrysFolder(t *testing.T) {
 	f := newFakeDeps(t)
+	f.up()
 	ws := filepath.Join(t.TempDir(), "ws")
 	d := f.deps()
 	d.loginDir = func(dir string) string {
@@ -392,40 +504,29 @@ func TestRunAtLoginReadsTheEntrysFolder(t *testing.T) {
 		}
 		return f.wss
 	}
-	if code := run(context.Background(), []string{"run", "-login", "-dir", ws}, d); code != 0 {
+	if code := run(context.Background(), []string{"start", "-login", "-dir", ws}, d); code != 0 {
 		t.Fatalf("exit code %d", code)
 	}
 	if o := f.served[0]; !o.Login || o.Dir != f.wss {
 		t.Errorf("served %+v, want %s at login", o, f.wss)
 	}
-}
-
-func TestRunBackgroundReleasesTheConsoleFirst(t *testing.T) {
-	f := newFakeDeps(t)
-	ws := filepath.Join(t.TempDir(), "ws")
-	if code := f.run("run", "-background", "-dir", ws); code != 0 {
-		t.Fatalf("exit code %d", code)
-	}
 	if got := f.got(); !slices.Equal(got, []string{"detachConsole", "serve"}) {
 		t.Errorf("calls %v", got)
 	}
-	if !f.served[0].Background || f.served[0].Dir != ws {
-		t.Errorf("served %+v", f.served[0])
-	}
 }
 
-func TestRunFlags(t *testing.T) {
+func TestStartFlags(t *testing.T) {
 	ws := filepath.Join(t.TempDir(), "ws")
 	for _, args := range [][]string{
-		{"run", "-dir", ws, "-udp-port", "5000", "-http-port", "5001"},
-		{"run", "-dir=" + ws, "-http-port=5001", "-udp-port=5000"},
+		{"start", "-dir", ws, "-udp", "5000", "-http", "5001"},
+		{"start", "-dir=" + ws, "-http=5001", "-udp=5000"},
 	} {
 		f := newFakeDeps(t)
 		if code := f.run(args...); code != 0 {
 			t.Fatalf("%q: exit code %d, stderr %q", args, code, f.errOut.String())
 		}
 		o := f.served[0]
-		if o.Dir != ws || o.UDPPort != 5000 || o.HTTPPort != 5001 || o.Background {
+		if o.Dir != ws || o.UDPPort != 5000 || o.HTTPPort != 5001 {
 			t.Errorf("%q: options %+v", args, o)
 		}
 	}
@@ -437,7 +538,7 @@ func TestDirIsMadeAbsolute(t *testing.T) {
 	base := t.TempDir()
 	t.Chdir(base)
 	f := newFakeDeps(t)
-	if code := f.run("run", "-dir", "rel"+string(filepath.Separator)+"x"+string(filepath.Separator)); code != 0 {
+	if code := f.run("start", "-dir", "rel"+string(filepath.Separator)+"x"+string(filepath.Separator)); code != 0 {
 		t.Fatalf("exit code %d, stderr %q", code, f.errOut.String())
 	}
 	if want := filepath.Join(base, "rel", "x"); f.served[0].Dir != want {
@@ -455,9 +556,11 @@ func TestDirIsMadeAbsolute(t *testing.T) {
 	}
 }
 
-func TestRunRefusesBadArguments(t *testing.T) {
+func TestBadArgumentsAreRefused(t *testing.T) {
 	for _, args := range [][]string{
-		{"-bogus"}, {"run", "-bogus"}, {"-udp-port", "many"}, {"run", "extra"}, {"-data", "/tmp/ws"}, {"start", "extra"}, {"start", "--yes"}, {"stop", "-login"},
+		{"-bogus"}, {"-dir", "/tmp/ws"}, {"-open"}, {"start", "-bogus"}, {"start", "-udp", "many"}, {"start", "extra"}, {"start", "-yes"},
+		{"start", "-http-port", "5001"}, {"stop", "-login"}, {"stop", "-open"}, {"delete", "-background"},
+		{"start", "-background", "-http", "5001"}, {"start", "-background", "-udp", "5000"},
 	} {
 		f := newFakeDeps(t)
 		if code := f.run(args...); code != 2 {
@@ -472,20 +575,22 @@ func TestRunRefusesBadArguments(t *testing.T) {
 	}
 }
 
-func TestRunHelp(t *testing.T) {
-	f := newFakeDeps(t)
-	if code := f.run("-h"); code != 0 {
-		t.Fatalf("exit code %d, want 0", code)
-	}
-	if len(f.got()) != 0 || !strings.Contains(f.errOut.String(), "-udp-port") {
-		t.Fatalf("did %v, stderr %q; want the usage only", f.got(), f.errOut.String())
+func TestHelp(t *testing.T) {
+	for _, args := range [][]string{{"-h"}, {"start", "-h"}, {"stop", "-help"}} {
+		f := newFakeDeps(t)
+		if code := f.run(args...); code != 0 {
+			t.Fatalf("%q: exit code %d, want 0", args, code)
+		}
+		if len(f.got()) != 0 || !strings.Contains(f.errOut.String(), "-background") {
+			t.Fatalf("%q did %v, stderr %q; want the usage only", args, f.got(), f.errOut.String())
+		}
 	}
 }
 
-func TestRunReportsAServerThatCannotStart(t *testing.T) {
+func TestStartReportsAServerThatCannotStart(t *testing.T) {
 	f := newFakeDeps(t)
 	f.serveErr = errors.New("port taken")
-	if code := f.run("run", "-dir", t.TempDir()); code != 1 {
+	if code := f.run("start", "-dir", t.TempDir()); code != 1 {
 		t.Fatalf("exit code %d, want 1", code)
 	}
 	if got := f.errOut.String(); got != "workspace-server: port taken\n" {

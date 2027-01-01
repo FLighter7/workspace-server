@@ -139,6 +139,7 @@ func (s *server) SetConfig(name *string, udpPort, httpPort *int) error {
 	}
 	if ln != nil {
 		prev := s.page
+		s.notePort(eff.HTTPPort)
 		s.page = s.serveHTTP(ln)
 		if prev != nil {
 			// In the background: Shutdown waits for the requests in flight,

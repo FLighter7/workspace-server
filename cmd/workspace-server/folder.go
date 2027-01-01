@@ -58,8 +58,11 @@ type folderCheck struct {
 const partialSuffix = ".partial"
 
 // settingsFiles are the server's own files in the settings folder that move
-// with it: all of them but the lock, which belongs to a place.
-var settingsFiles = []string{configFile, identityFile, appsFile, devicesFile, upstreamFile, familyFile, logName}
+// with it; the placeFiles belong to the folder a server runs on, and stay.
+var (
+	settingsFiles = []string{configFile, identityFile, appsFile, devicesFile, upstreamFile, familyFile, logName}
+	placeFiles    = []string{lockFile, portFile}
+)
 
 // readmeText is WSSData's README.txt: what the folder is, for a person who
 // comes across it.
@@ -644,7 +647,7 @@ func createServer(dir, wss string, cfg config.Config) (undo func(), err error) {
 		}
 	}
 	var had []string
-	for _, name := range append(slices.Clone(settingsFiles), lockFile) {
+	for _, name := range slices.Concat(settingsFiles, placeFiles) {
 		if exists(settingsPath(wss, name)) {
 			had = append(had, name)
 		}
@@ -902,7 +905,7 @@ func removeSettingsFile(wss, name string) error {
 // process: on Windows an open file stays.
 func removeSettings(wss string, keep ...string) error {
 	first := os.RemoveAll(filepath.Join(wss, settingsDir+partialSuffix))
-	for _, name := range append(slices.Clone(settingsFiles), lockFile) {
+	for _, name := range slices.Concat(settingsFiles, placeFiles) {
 		if slices.Contains(keep, name) {
 			continue
 		}

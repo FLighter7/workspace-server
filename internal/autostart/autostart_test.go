@@ -50,7 +50,7 @@ func TestLaunchdPlist(t *testing.T) {
 	tokens := plistTokens(t, doc)
 	for _, want := range []string{
 		"key:Label", "string:io.github.flighter7.workspace-server",
-		"key:ProgramArguments", "string:/opt/ws/workspace-server", "string:run",
+		"key:ProgramArguments", "string:/opt/ws/workspace-server", "string:start",
 		"string:-login", "string:-dir", "string:/Users/a/Library/Application Support/workspace-server",
 		"key:RunAtLoad", "key:KeepAlive", "key:SuccessfulExit",
 	} {
@@ -78,9 +78,9 @@ func TestLaunchdPlist(t *testing.T) {
 		t.Errorf("KeepAlive must be a dict, not a bool:\n%s", doc)
 	}
 	bin := idx("string:/opt/ws/workspace-server")
-	want := []string{"string:run", "string:-login", "string:-dir", "string:/Users/a/Library/Application Support/workspace-server", "key:RunAtLoad"}
+	want := []string{"string:start", "string:-login", "string:-dir", "string:/Users/a/Library/Application Support/workspace-server", "key:RunAtLoad"}
 	if bin < 0 || bin+len(want) >= len(tokens) || !slices.Equal(tokens[bin+1:bin+1+len(want)], want) {
-		t.Errorf("ProgramArguments must be [binary, run, -login, -dir, folder]:\n%s", doc)
+		t.Errorf("ProgramArguments must be [binary, start, -login, -dir, folder]:\n%s", doc)
 	}
 }
 
@@ -97,7 +97,7 @@ func TestLaunchdPlistEscapesThePath(t *testing.T) {
 func TestSystemdUnit(t *testing.T) {
 	unit := SystemdUnit("/opt/ws/workspace-server", "/home/a/.local/share/workspace-server")
 	for _, want := range []string{
-		"ExecStart=/opt/ws/workspace-server run -login -dir /home/a/.local/share/workspace-server\n",
+		"ExecStart=/opt/ws/workspace-server start -login -dir /home/a/.local/share/workspace-server\n",
 		"Restart=on-failure\n",
 		"WantedBy=default.target\n",
 		"[Unit]", "[Service]", "[Install]",
@@ -110,19 +110,19 @@ func TestSystemdUnit(t *testing.T) {
 
 func TestSystemdUnitQuotesTheFolder(t *testing.T) {
 	unit := SystemdUnit("/opt/ws", "/home/a b/$x%y")
-	if want := `ExecStart=/opt/ws run -login -dir "/home/a b/$$x%%y"` + "\n"; !strings.Contains(unit, want) {
+	if want := `ExecStart=/opt/ws start -login -dir "/home/a b/$$x%%y"` + "\n"; !strings.Contains(unit, want) {
 		t.Errorf("want line %q in:\n%s", want, unit)
 	}
 }
 
 func TestSystemdUnitQuotesTheExecutable(t *testing.T) {
 	cases := []struct{ path, want string }{
-		{"/opt/my apps/workspace-server", `ExecStart="/opt/my apps/workspace-server" run`},
-		{`/opt/a"b/workspace-server`, `ExecStart="/opt/a\"b/workspace-server" run`},
-		{`/opt/a\b/workspace-server`, `ExecStart="/opt/a\\b/workspace-server" run`},
-		{"/opt/50%/workspace-server", "ExecStart=/opt/50%%/workspace-server run"},
-		{"/opt/it's/ws", `ExecStart="/opt/it's/ws" run`},
-		{"/opt/a b%c/ws", `ExecStart="/opt/a b%%c/ws" run`},
+		{"/opt/my apps/workspace-server", `ExecStart="/opt/my apps/workspace-server" start`},
+		{`/opt/a"b/workspace-server`, `ExecStart="/opt/a\"b/workspace-server" start`},
+		{`/opt/a\b/workspace-server`, `ExecStart="/opt/a\\b/workspace-server" start`},
+		{"/opt/50%/workspace-server", "ExecStart=/opt/50%%/workspace-server start"},
+		{"/opt/it's/ws", `ExecStart="/opt/it's/ws" start`},
+		{"/opt/a b%c/ws", `ExecStart="/opt/a b%%c/ws" start`},
 	}
 	for _, c := range cases {
 		unit := SystemdUnit(c.path, "/d")
@@ -136,7 +136,7 @@ func TestSystemdUnitQuotesTheExecutable(t *testing.T) {
 // holding one is refused, since systemd may not undo it there.
 func TestSystemdDollar(t *testing.T) {
 	unit := SystemdUnit("/opt/ws", "/home/a/$HOME data")
-	if !strings.Contains(unit, `ExecStart=/opt/ws run -login -dir "/home/a/$$HOME data"`+"\n") {
+	if !strings.Contains(unit, `ExecStart=/opt/ws start -login -dir "/home/a/$$HOME data"`+"\n") {
 		t.Errorf("the folder's $ is not escaped:\n%s", unit)
 	}
 	if err := checkSystemdBinary("/opt/$HOME/workspace-server"); err == nil || !strings.Contains(err.Error(), "/opt/$HOME/workspace-server") {
@@ -214,7 +214,7 @@ func TestSchtasksTaskXML(t *testing.T) {
 		"Task/Settings/Enabled":                    "true",
 		"Task/Actions@Context":                     "Author",
 		"Task/Actions/Exec/Command":                `C:\Program Files\Workspace & Co\workspace-server.exe`,
-		"Task/Actions/Exec/Arguments":              `run -login -dir "C:\Users\a b\AppData\Roaming\workspace-server" -background`,
+		"Task/Actions/Exec/Arguments":              `start -login -dir "C:\Users\a b\AppData\Roaming\workspace-server"`,
 	}
 	for k, w := range want {
 		if got, ok := v[k]; !ok || got != w {
@@ -366,7 +366,7 @@ func TestWindowsArg(t *testing.T) {
 
 func TestSchtasksTaskXMLFolderWithoutSpaces(t *testing.T) {
 	v := taskXMLValues(t, SchtasksTaskXML(`C:\ws.exe`, `C:\d`, `u`))
-	if got, want := v["Task/Actions/Exec/Arguments"], `run -login -dir C:\d -background`; got != want {
+	if got, want := v["Task/Actions/Exec/Arguments"], `start -login -dir C:\d`; got != want {
 		t.Errorf("Arguments %q, want %q", got, want)
 	}
 }

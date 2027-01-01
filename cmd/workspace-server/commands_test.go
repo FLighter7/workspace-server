@@ -15,7 +15,7 @@ import (
 	"github.com/FLighter7/workspace-server/internal/config"
 )
 
-// --- start -----------------------------------------------------------------
+// --- start -background -----------------------------------------------------------------
 
 func (f *fakeDeps) installCall(wss string, port int) string {
 	return fmt.Sprintf("install %s %q %d", f.exe, wss, port)
@@ -24,7 +24,7 @@ func (f *fakeDeps) installCall(wss string, port int) string {
 // Without a folder to go by, the server starts without one, and its page asks.
 func TestStartRegistersAndOpensThePage(t *testing.T) {
 	f := newFakeDeps(t)
-	if code := f.run("start"); code != 0 {
+	if code := f.run("start", "-background", "-open"); code != 0 {
 		t.Fatalf("exit code %d, stderr %q", code, f.errOut.String())
 	}
 	want := []string{f.installCall("", 47800), "registerEntry /opt/ws/workspace-server", "openPage"}
@@ -55,7 +55,7 @@ func TestStartKeepsTheFolder(t *testing.T) {
 	} {
 		f := newFakeDeps(t)
 		tc.setup(f)
-		if code := f.run("start"); code != 0 {
+		if code := f.run("start", "-background", "-open"); code != 0 {
 			t.Fatalf("%s: exit code %d, stderr %q", name, code, f.errOut.String())
 		}
 		want := []string{f.installCall(tc.want(f), 47800), "registerEntry /opt/ws/workspace-server", "openPage"}
@@ -75,7 +75,7 @@ func TestStartOnAFolder(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "ws")
 	wss := filepath.Join(dir, "WSSData")
 	writeConfig(t, dir, config.Config{Name: "x", UDPPort: 5000, HTTPPort: 5001})
-	if code := f.run("start", "-dir", dir); code != 0 {
+	if code := f.run("start", "-background", "-open", "-dir", dir); code != 0 {
 		t.Fatalf("exit code %d, stderr %q", code, f.errOut.String())
 	}
 	want := []string{"prepareFolder " + dir, "requestStop 47800", "waitStopped", f.installCall(wss, 5001), "registerEntry /opt/ws/workspace-server", "openPage"}
@@ -84,14 +84,14 @@ func TestStartOnAFolder(t *testing.T) {
 	}
 }
 
-// A server started with run -dir on the folder makes way for the one that
+// A server started with start -dir on the folder makes way for the one that
 // starts at login; one on another folder does so only when it has the port.
 func TestStartAndAServerStartedByHand(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "ws")
 	wss := filepath.Join(dir, "WSSData")
 	f := newFakeDeps(t)
 	f.side(wss, 47800)
-	if code := f.run("start", "-dir", dir); code != 0 {
+	if code := f.run("start", "-background", "-open", "-dir", dir); code != 0 {
 		t.Fatalf("exit code %d, stderr %q", code, f.errOut.String())
 	}
 	want := []string{"prepareFolder " + dir, "requestStop 47800", "waitStopped", f.installCall(wss, 47800), "registerEntry /opt/ws/workspace-server", "openPage"}
@@ -102,7 +102,7 @@ func TestStartAndAServerStartedByHand(t *testing.T) {
 	f = newFakeDeps(t)
 	f.login()
 	f.side(wss, 47800)
-	if code := f.run("start"); code != 1 {
+	if code := f.run("start", "-background", "-open"); code != 1 {
 		t.Fatalf("the port is taken: exit code %d, want 1", code)
 	}
 	if got := f.got(); len(got) != 0 {
@@ -117,7 +117,7 @@ func TestStartFailsOnABadFolder(t *testing.T) {
 	f := newFakeDeps(t)
 	f.up()
 	f.failRemove["prepareFolder"] = errors.New("the disk is full")
-	if code := f.run("start", "-dir", filepath.Join(t.TempDir(), "ws")); code != 1 {
+	if code := f.run("start", "-background", "-open", "-dir", filepath.Join(t.TempDir(), "ws")); code != 1 {
 		t.Fatalf("exit code %d, want 1", code)
 	}
 	if got := f.got(); len(got) != 1 || !strings.Contains(f.errOut.String(), "disk is full") {
@@ -147,7 +147,7 @@ func TestPrepareFolder(t *testing.T) {
 func TestStartStopsTheRunningServerFirst(t *testing.T) {
 	f := newFakeDeps(t)
 	f.up()
-	if code := f.run("start"); code != 0 {
+	if code := f.run("start", "-background", "-open"); code != 0 {
 		t.Fatalf("exit code %d, stderr %q", code, f.errOut.String())
 	}
 	got := f.got()
@@ -163,7 +163,7 @@ func TestStartFallsBackToTheOS(t *testing.T) {
 	f.up()
 	f.login()
 	f.stopWorks = false
-	if code := f.run("start"); code != 0 {
+	if code := f.run("start", "-background", "-open"); code != 0 {
 		t.Fatalf("exit code %d, stderr %q", code, f.errOut.String())
 	}
 	want := []string{"requestStop 47800", "waitStopped", "osStop", "waitStopped",
@@ -173,12 +173,31 @@ func TestStartFallsBackToTheOS(t *testing.T) {
 	}
 }
 
+// Without -open it says where the page is, and with a folder to choose that it
+// is there to be chosen.
+func TestStartInTheBackgroundSaysWhereThePageIs(t *testing.T) {
+	for want, setup := range map[string]func(f *fakeDeps){
+		"The web page: http://localhost:47800/\n":                                   func(f *fakeDeps) { f.login() },
+		"Choose the server folder on the web page: http://localhost:47800/\n":       func(f *fakeDeps) {},
+		"The server is still starting; open http://localhost:47800/ in a moment.\n": func(f *fakeDeps) { f.login(); f.installDead = true },
+	} {
+		f := newFakeDeps(t)
+		setup(f)
+		if code := f.run("start", "-background"); code != 0 {
+			t.Fatalf("%s: exit code %d, stderr %q", want, code, f.errOut.String())
+		}
+		if f.out.String() != want || slices.Contains(f.got(), "openPage") {
+			t.Errorf("stdout %q, calls %v; want %q and no browser", f.out.String(), f.got(), want)
+		}
+	}
+}
+
 // start waits for the page of the server it has just started, and
 // says so when the page is not up yet instead of opening an error.
 func TestStartSaysTheServerIsStillStarting(t *testing.T) {
 	f := newFakeDeps(t)
 	f.pageSlow, f.installDead = true, true
-	if code := f.run("start"); code != 0 {
+	if code := f.run("start", "-background", "-open"); code != 0 {
 		t.Fatalf("exit code %d", code)
 	}
 	if !strings.Contains(f.out.String(), "The server is still starting; open http://localhost:47800/ in a moment.") {
@@ -196,7 +215,7 @@ func TestStartFailsWhenTheServerDoesNotStop(t *testing.T) {
 	f := newFakeDeps(t)
 	f.up()
 	f.stopWorks, f.osStopFails = false, true
-	if code := f.run("start"); code != 1 {
+	if code := f.run("start", "-background", "-open"); code != 1 {
 		t.Fatalf("exit code %d, want 1", code)
 	}
 	for _, c := range f.got() {
@@ -212,7 +231,7 @@ func TestStartFailsWhenTheServerDoesNotStop(t *testing.T) {
 func TestStartReportsAFailedInstall(t *testing.T) {
 	f := newFakeDeps(t)
 	f.installErr = errors.New("launchctl: boom")
-	if code := f.run("start"); code != 1 {
+	if code := f.run("start", "-background", "-open"); code != 1 {
 		t.Fatalf("exit code %d, want 1", code)
 	}
 	if !strings.Contains(f.errOut.String(), "boom") {
@@ -342,7 +361,7 @@ func TestStopSideServerKeepsAutostart(t *testing.T) {
 	}
 }
 
-// stop without -dir leaves a server started with run -dir running, and says
+// stop without -dir leaves a server started with start -dir running, and says
 // how to stop it.
 func TestStopNamesAServerStartedByHand(t *testing.T) {
 	f := newFakeDeps(t)
@@ -393,7 +412,7 @@ func TestDeleteNeedsATerminalOrYes(t *testing.T) {
 	if len(f.got()) != 0 {
 		t.Errorf("delete without a terminal did %v", f.got())
 	}
-	if !strings.Contains(f.errOut.String(), "--yes") {
+	if !strings.Contains(f.errOut.String(), "-yes") {
 		t.Errorf("stderr %q", f.errOut.String())
 	}
 }
@@ -453,7 +472,7 @@ func TestDeleteTakesTheOpenFolder(t *testing.T) {
 	putServer(t, old, "XyZw", "Old")
 	f.up()
 	f.entry.Dir = wssDir(old)
-	if code := f.run("delete", "--yes"); code != 0 {
+	if code := f.run("delete", "-yes"); code != 0 {
 		t.Fatalf("exit code %d, stderr %q", code, f.errOut.String())
 	}
 	if got := f.got(); !slices.Contains(got, "removeServer "+f.wss) || slices.Contains(got, "removeServer "+wssDir(old)) {
@@ -465,11 +484,11 @@ func TestDeleteYesSkipsTheQuestion(t *testing.T) {
 	f := newFakeDeps(t)
 	f.terminal = false
 	ownFolder(t, f)
-	if code := f.run("delete", "--yes"); code != 0 {
+	if code := f.run("delete", "-yes"); code != 0 {
 		t.Fatalf("exit code %d, stderr %q", code, f.errOut.String())
 	}
 	if strings.Contains(f.out.String(), "[y/N]") {
-		t.Error("--yes still asked")
+		t.Error("-yes still asked")
 	}
 }
 
@@ -479,7 +498,7 @@ func TestDeleteAbortsWhenTheServerKeepsRunning(t *testing.T) {
 	putServer(t, side, "XyZw", "Side")
 	f.side(wssDir(side), 5001) // no autostart to stop it through
 	f.stopWorks = false
-	if code := f.run("delete", "--yes", "-dir", side); code != 1 {
+	if code := f.run("delete", "-yes", "-dir", side); code != 1 {
 		t.Fatalf("exit code %d, want 1", code)
 	}
 	for _, c := range f.got() {
@@ -501,7 +520,7 @@ func TestDeleteWithoutAFolder(t *testing.T) {
 	} {
 		f := newFakeDeps(t)
 		tc.setup(f)
-		if code := f.run("delete", "--yes"); code != 0 {
+		if code := f.run("delete", "-yes"); code != 0 {
 			t.Fatalf("%s: exit code %d, stderr %q", name, code, f.errOut.String())
 		}
 		out := f.out.String()
@@ -542,7 +561,7 @@ func TestDeleteStopsWhenTheConsoleCloses(t *testing.T) {
 		time.AfterFunc(50*time.Millisecond, cancel)
 		args := []string{"delete"}
 		if pause {
-			args = append(args, "--pause")
+			args = append(args, "-pause")
 		}
 		done := make(chan int, 1)
 		go func() { done <- f.runCtx(ctx, args...) }()
@@ -568,7 +587,7 @@ func TestDeleteCommandOnASideServer(t *testing.T) {
 	f.login()
 	side := t.TempDir()
 	putServer(t, side, "XyZw", "Side")
-	if code := f.run("delete", "--yes", "-dir", side); code != 0 {
+	if code := f.run("delete", "-yes", "-dir", side); code != 0 {
 		t.Fatalf("exit code %d, stderr %q", code, f.errOut.String())
 	}
 	if got, want := f.got(), []string{"waitStopped", "removeServer " + wssDir(side)}; !slices.Equal(got, want) {
@@ -583,7 +602,7 @@ func TestDeleteReportsAFailedStepAndGoesOn(t *testing.T) {
 	f := newFakeDeps(t)
 	ownFolder(t, f)
 	f.failRemove["removeServer"] = errors.New("busy")
-	if code := f.run("delete", "--yes"); code != 1 {
+	if code := f.run("delete", "-yes"); code != 1 {
 		t.Fatalf("exit code %d, want 1", code)
 	}
 	if got := f.got(); !slices.Contains(got, "removeProgram /opt/ws/workspace-server") {
@@ -598,7 +617,7 @@ func TestDeletePauseWaitsForEnter(t *testing.T) {
 	f := newFakeDeps(t)
 	ownFolder(t, f)
 	f.stdin = "y\n\n"
-	if code := f.run("delete", "--pause"); code != 0 {
+	if code := f.run("delete", "-pause"); code != 0 {
 		t.Fatalf("exit code %d, stderr %q", code, f.errOut.String())
 	}
 	if !strings.Contains(f.out.String(), "Press Enter") {
@@ -616,13 +635,13 @@ func TestDeletePauseWaitsOnEveryOutcome(t *testing.T) {
 		setup func(f *fakeDeps)
 		args  []string
 	}{
-		{"no terminal", func(f *fakeDeps) { f.terminal = false; f.stdin = "\n" }, []string{"delete", "--pause"}},
-		{"answered no", func(f *fakeDeps) { f.stdin = "n\n\n" }, []string{"delete", "--pause"}},
+		{"no terminal", func(f *fakeDeps) { f.terminal = false; f.stdin = "\n" }, []string{"delete", "-pause"}},
+		{"answered no", func(f *fakeDeps) { f.stdin = "n\n\n" }, []string{"delete", "-pause"}},
 		{"server keeps running", func(f *fakeDeps) {
 			f.side(wssDir(side), 5001)
 			f.stopWorks = false
 			f.stdin = "\n"
-		}, []string{"delete", "--pause", "--yes", "-dir", side}},
+		}, []string{"delete", "-pause", "-yes", "-dir", side}},
 	} {
 		f := newFakeDeps(t)
 		tc.setup(f)

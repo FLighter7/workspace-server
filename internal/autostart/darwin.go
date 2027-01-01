@@ -56,7 +56,7 @@ func Install(binary, dir string, httpPort int) error {
 		}
 		time.Sleep(300 * time.Millisecond)
 	}
-	fmt.Fprintf(Out, "Wrote %s and started the server; it starts at login.\n", plist)
+	fmt.Fprintf(Out, "Wrote %s and started the server; it starts at login, until you turn that off on its web page.\n", plist)
 	return nil
 }
 

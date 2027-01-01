@@ -8,6 +8,9 @@ import "os"
 // to release.
 func detachConsole() {}
 
+// hideConsole does nothing: the window, if there is one, is a terminal's.
+func hideConsole() (show func()) { return nil }
+
 // stdinIsTerminal reports whether standard input is a terminal (a character
 // device), where a person can answer a question.
 func stdinIsTerminal() bool {

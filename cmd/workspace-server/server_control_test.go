@@ -77,6 +77,9 @@ func (r *exitRecorder) got() []string {
 // its program file and its place in the list of installed programs. A test
 // that reaches for them without recordExits fails.
 func TestMain(m *testing.M) {
+	if openedForTest() {
+		return
+	}
 	refuse := func(what string) error { panic("a test reached for the computer's own server: " + what) }
 	unregisterEntry = func() error { return refuse("unregisterEntry") }
 	removeProgram = func(string) error { return refuse("removeProgram") }
@@ -306,7 +309,7 @@ func TestAutostartOfSomethingElse(t *testing.T) {
 func TestAutostartIsTheMainServersOnly(t *testing.T) {
 	for want, start := range map[string]func(t *testing.T, dir string, udp, port int) (*exitRecorder, *testServer){
 		web.AutostartNamed: func(t *testing.T, dir string, udp, port int) (*exitRecorder, *testServer) {
-			return recordExits(t, dir, true), startServer(t, dir, udp, port) // run -dir
+			return recordExits(t, dir, true), startServer(t, dir, udp, port) // start -dir
 		},
 		web.AutostartDevelopment: func(t *testing.T, dir string, udp, port int) (*exitRecorder, *testServer) {
 			return recordExits(t, dir, false), startServer(t, dir, udp, port)

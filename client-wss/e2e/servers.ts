@@ -180,11 +180,9 @@ export class Server {
 		this.process = spawn(
 			this.binary,
 			[
-				'run',
+				'start',
 				...(this.dir ? ['-dir', this.dir] : []),
-				...(this.fixedPorts
-					? ['-udp-port', String(this.udpPort), '-http-port', String(this.httpPort)]
-					: []),
+				...(this.fixedPorts ? ['-udp', String(this.udpPort), '-http', String(this.httpPort)] : []),
 			],
 			{ stdio: 'ignore' },
 		);

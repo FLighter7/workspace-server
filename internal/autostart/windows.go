@@ -28,11 +28,11 @@ func Install(binary, dir string, httpPort int) error {
 	if err := createTask(binary, dir); err != nil {
 		return err
 	}
-	if err := startDetached(binary, append(runArgs(dir), "-background")...); err != nil {
+	if err := StartDetached(binary, runArgs(dir), nil); err != nil {
 		_ = runCommand("schtasks", "/Delete", "/TN", taskName, "/F")
 		return err
 	}
-	fmt.Fprintf(Out, "Created the logon task %q and started the server; it starts at login.\n", taskName)
+	fmt.Fprintf(Out, "Created the logon task %q and started the server; it starts at login, until you turn that off on its web page.\n", taskName)
 	return nil
 }
 

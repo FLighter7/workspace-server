@@ -54,20 +54,21 @@ func BinaryPath() (string, error) {
 }
 
 // runArgs are the arguments every registration runs the program with: -login
-// tells it that it is the computer's own server, and dir, empty when the user
-// has not chosen a folder yet, is the server folder to open.
+// tells it that the system started it, as the computer's own server, and dir,
+// empty when the user has not chosen a folder yet, is the server folder to
+// open.
 func runArgs(dir string) []string {
-	args := []string{"run", "-login"}
+	args := []string{"start", "-login"}
 	if dir != "" {
 		args = append(args, "-dir", dir)
 	}
 	return args
 }
 
-// LaunchdPlist returns the LaunchAgent plist that runs "<binary> run -login
-// -dir <dir>" at login and starts it again after a crash. KeepAlive restarts it
-// only after an unsuccessful exit: a stop the user asked for exits 0 and must
-// stay stopped.
+// LaunchdPlist returns the LaunchAgent plist that runs "<binary> start
+// -login -dir <dir>" at login and starts it again after a crash. KeepAlive
+// restarts it only after an unsuccessful exit: a stop the user asked for exits
+// 0 and must stay stopped.
 func LaunchdPlist(binary, dir string) string {
 	var args strings.Builder
 	for _, a := range append([]string{binary}, runArgs(dir)...) {
@@ -94,8 +95,8 @@ func LaunchdPlist(binary, dir string) string {
 `
 }
 
-// SystemdUnit returns the systemd user unit that runs "<binary> run -login
-// -dir <dir>" and restarts it on failure.
+// SystemdUnit returns the systemd user unit that runs "<binary> start
+// -login -dir <dir>" and restarts it on failure.
 func SystemdUnit(binary, dir string) string {
 	words := []string{systemdExec(binary)}
 	for _, a := range runArgs(dir) {
@@ -120,7 +121,7 @@ WantedBy=default.target
 // expanded there too, and "%%" is undone.
 func checkSystemdBinary(binary string) error {
 	if strings.Contains(binary, "$") {
-		return fmt.Errorf("the program's path %s holds a \"$\", which systemd may not run as written; move the program to a folder without one and run start again", binary)
+		return fmt.Errorf("the program's path %s holds a \"$\", which systemd may not run as written; move the program to a folder without one and try again", binary)
 	}
 	return nil
 }
@@ -139,16 +140,15 @@ func systemdExec(binary string) string {
 }
 
 // SchtasksTaskXML returns the Task Scheduler 1.2 definition of the logon task
-// that runs "<binary> run -login -dir <dir> -background" for user
-// (DOMAIN\name). It is built for "schtasks /Create /XML", which a "/SC
-// ONLOGON /TR" command line cannot
-// replace: that form triggers on any user's logon, which a standard user may
+// that runs "<binary> start -login -dir <dir>" for user (DOMAIN\name). It is
+// built for "schtasks /Create /XML", which a "/SC ONLOGON /TR" command line
+// cannot replace: that form triggers on any user's logon, which a standard user may
 // not create, and takes defaults that stop the server on battery and after 72
 // hours. The document declares UTF-16 and must be written with
 // utf16LEWithBOM. Every value is XML-escaped.
 func SchtasksTaskXML(binary, dir, user string) string {
 	var args []string
-	for _, a := range append(runArgs(dir), "-background") {
+	for _, a := range runArgs(dir) {
 		args = append(args, windowsArg(a))
 	}
 	return `<?xml version="1.0" encoding="UTF-16"?>

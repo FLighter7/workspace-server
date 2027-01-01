@@ -71,16 +71,23 @@ func askServer(port int) (r running, ok bool) {
 	return r, true
 }
 
-// findServer finds the running server of the WSSData folder wss, the one
-// that has it open or waits for it, on the port its config.json names or on
-// the default one; another server there is not taken for it. For "" it is
-// whichever server answers on the default port. It creates nothing. A server
-// started with -http-port is not found.
+// findServer finds the running server of the WSSData folder wss: the one that
+// has it open, on the port it noted there (see notePort) or the one
+// config.json names, or the one that waits for it, on the default port.
+// Another server there is not taken for it. For "" it is whichever server
+// answers on the default port. It creates nothing.
 func findServer(wss string) (running, bool) {
 	if wss == "" {
 		return askServer(defaultPagePort)
 	}
-	for _, port := range slices.Compact([]int{savedHTTPPort(wss, io.Discard), defaultPagePort}) {
+	ports := []int{savedHTTPPort(wss, io.Discard), defaultPagePort}
+	if noted := notedPort(wss); noted != 0 {
+		ports = append([]int{noted}, ports...)
+	}
+	for i, port := range ports {
+		if slices.Contains(ports[:i], port) {
+			continue
+		}
 		if r, ok := askServer(port); ok && (sameFolder(r.folder, wss) || sameFolder(r.wanted, wss)) {
 			return r, true
 		}
@@ -136,6 +143,20 @@ func waitStopped(port int, wss string, timeout time.Duration) bool {
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
+}
+
+// notedPort reads the port that the server running on the WSSData folder wss
+// noted there, 0 for none.
+func notedPort(wss string) int {
+	data, err := os.ReadFile(settingsPath(wss, portFile))
+	if err != nil {
+		return 0
+	}
+	port, err := strconv.Atoi(strings.TrimSpace(string(data)))
+	if err != nil || port < 1 || port > 65535 {
+		return 0
+	}
+	return port
 }
 
 // savedHTTPPort reads the page's port from the config.json of the server in

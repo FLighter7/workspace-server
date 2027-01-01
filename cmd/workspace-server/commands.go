@@ -2,13 +2,18 @@ package main
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
+	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/FLighter7/workspace-server/internal/autostart"
@@ -18,9 +23,10 @@ import (
 // asking it to stop.
 const stopWait = 10 * time.Second
 
-// startPageWait is how long start waits for the page of the server it has
-// just started. The first start of a new, unsigned program file can be slow
-// while the system checks it (seen once on macOS: over 10 s).
+// startPageWait is how long the program waits for the page of the server it
+// has just started in the background. The first start of a new, unsigned
+// program file can be slow while the system checks it (seen once on macOS:
+// over 10 s).
 const startPageWait = time.Minute
 
 // showPage opens the page on port, waiting up to wait for it, and tells the
@@ -30,12 +36,16 @@ func showPage(d deps, port int, wait time.Duration, done, open string) {
 	url := autostart.PageURL(port)
 	switch answered, opened := d.openPage(port, wait); {
 	case !answered:
-		fmt.Fprintf(d.stdout, "The server is still starting; open %s in a moment.\n", url)
+		sayStarting(d, port)
 	case opened:
 		fmt.Fprintf(d.stdout, "%s%s\n", done, url)
 	default:
 		fmt.Fprintf(d.stdout, "%s%s\n", open, url)
 	}
+}
+
+func sayStarting(d deps, port int) {
+	fmt.Fprintf(d.stdout, "The server is still starting; open %s in a moment.\n", autostart.PageURL(port))
 }
 
 // target is the server a command means.
@@ -57,10 +67,7 @@ type target struct {
 // entry, the only place on the computer that keeps it; a server started by
 // hand is found on the default port of the page.
 func locate(d deps, dir string) target {
-	entry, err := d.readEntry()
-	if err != nil {
-		fmt.Fprintf(d.stderr, "workspace-server: warning: %v\n", err)
-	}
+	entry := entryOf(d)
 	entryWSS := ""
 	if entry != nil && entry.Dir != "" {
 		entryWSS = wssDir(entry.Dir)
@@ -90,62 +97,245 @@ func locate(d deps, dir string) target {
 	return t
 }
 
-// interactive is what opening the program file does: it runs the server in
-// this console and opens its page, or, when a server already runs, opens
-// that one's page and exits. Without -dir any server that answers counts:
-// they run one at a time.
-func interactive(ctx context.Context, d deps, opts serverOptions) int {
-	named := ""
-	if opts.named() {
-		named = opts.Dir
-	}
-	runs := func() (int, bool) {
-		t := locate(d, named)
-		if t.other != nil {
-			return t.other.port, true
-		}
-		return t.port, t.up
-	}
-	if port, ok := runs(); ok {
+// openProgram is what opening the program file does: it opens the page of the
+// server that runs, or starts one in the background first. Any server that
+// answers counts: they run one at a time. The console window that Windows
+// opens for the file stays hidden unless something goes wrong.
+func openProgram(ctx context.Context, d deps) int {
+	show := d.hideConsole()
+	if port, ok := anyServer(d); ok {
 		alreadyRunning(d, port)
 		return 0
 	}
-	opts.OnReady = func(port int) {
-		showPage(d, port, autostart.PageWait, "Opened the web page: ", "Open the web page: ")
+	exe, err := d.binaryPath()
+	port := 0
+	if err == nil {
+		port, err = d.launch(exe)
 	}
-	err := d.serve(ctx, opts, d.stderr)
-	if errors.Is(err, errAlreadyRunning) || errors.Is(err, errPageBusy) {
-		// A server the search missed holds the folder or the port: one that
-		// was still starting, or one on a port config.json does not name.
-		deadline := time.Now().Add(d.retryFor)
-		for {
-			if port, ok := runs(); ok {
-				alreadyRunning(d, port)
-				return 0
-			}
-			if time.Now().After(deadline) {
-				break
-			}
-			time.Sleep(100 * time.Millisecond)
-		}
+	if err == nil {
+		showPage(d, port, autostart.PageWait,
+			"The server runs in the background; opened ", "The server runs in the background; open ")
+		return 0
 	}
-	if err != nil {
-		return fail(d, err)
+	// It may have met a server that the search missed, one that was still
+	// starting.
+	if port, ok := anyServer(d); ok {
+		alreadyRunning(d, port)
+		return 0
 	}
-	return 0
+	if show != nil {
+		show()
+	}
+	code := fail(d, err)
+	if show != nil {
+		pressEnter(ctx, d, bufio.NewReader(d.stdin))
+	}
+	return code
+}
+
+// anyServer finds the page of a server that runs: the computer's own, or
+// another on the default port.
+func anyServer(d deps) (port int, ok bool) {
+	t := locate(d, "")
+	if t.other != nil {
+		return t.other.port, true
+	}
+	return t.port, t.up
 }
 
 func alreadyRunning(d deps, port int) {
 	showPage(d, port, autostart.PageWait, "workspace-server is already running; opened ", "workspace-server is already running; open ")
 }
 
-// start registers this program file to start at login on a server folder,
-// runs it now (restarting a running server so that this file is the one that
-// runs), lists it among the installed programs on Windows, and opens the
-// page. The folder is dir, where it makes a server when there is none, or
-// else the one the computer's own server has now; with neither, the page
-// asks for one.
-func start(d deps, dir string) int {
+// readyWord starts the line by which a server that launchOpened started says
+// that its page answers, and on which port.
+const readyWord = "ready "
+
+// launchOpened starts exe in the background with start -opened and waits until
+// it reports on its standard output that its page answers, or why it ended.
+func launchOpened(exe string) (httpPort int, err error) {
+	r, w, err := os.Pipe()
+	if err != nil {
+		return 0, err
+	}
+	err = autostart.StartDetached(exe, []string{"start", "-opened"}, w)
+	_ = w.Close()
+	if err != nil {
+		_ = r.Close()
+		return 0, err
+	}
+	type report struct {
+		port int
+		err  error
+	}
+	got := make(chan report, 1)
+	go func() {
+		port, err := readReport(r)
+		_ = r.Close()
+		got <- report{port, err}
+	}()
+	select {
+	case rep := <-got:
+		return rep.port, rep.err
+	case <-time.After(startPageWait):
+		return 0, fmt.Errorf("the server has not started within %s", startPageWait)
+	}
+}
+
+// readReport reads what serveOpened writes: the line that the page answers, or
+// the error it ended with.
+func readReport(r io.Reader) (httpPort int, err error) {
+	in := bufio.NewReader(r)
+	line, _ := in.ReadString('\n')
+	if port, ok := strings.CutPrefix(line, readyWord); ok {
+		return strconv.Atoi(strings.TrimSpace(port))
+	}
+	rest, _ := io.ReadAll(in)
+	if msg := strings.TrimSpace(line + string(rest)); msg != "" {
+		return 0, errors.New(msg)
+	}
+	return 0, errors.New("the server ended as it started, without saying why")
+}
+
+// serveOpened runs the computer's own server for a program file that the user
+// opened: on the folder that opens at login, or asking for one. It reports to
+// launchOpened, which goes away then; so a write that finds nobody must not end
+// this process, as SIGPIPE would.
+func serveOpened(ctx context.Context, d deps) int {
+	signal.Ignore(syscall.SIGPIPE)
+	opts := serverOptions{OnReady: func(port int) { fmt.Fprintf(d.stdout, "%s%d\n", readyWord, port) }}
+	// A development build has no entry of its own, and leaves the folder of the
+	// user's server alone.
+	if d.version != devVersion {
+		if e := entryOf(d); e != nil && e.Dir != "" {
+			opts.Dir, opts.Own = e.Dir, true
+		}
+	}
+	if err := d.serve(ctx, opts, io.Discard); err != nil {
+		fmt.Fprintln(d.stdout, err)
+		return 1
+	}
+	return 0
+}
+
+// serveAtLogin runs the server that the system starts.
+func serveAtLogin(ctx context.Context, d deps, o options) int {
+	d.detachConsole()
+	dir, err := absDir(d.loginDir(o.dir))
+	if err != nil {
+		return fail(d, err)
+	}
+	if err := d.serve(ctx, serverOptions{Dir: dir, Login: true}, d.stderr); err != nil {
+		return fail(d, err)
+	}
+	return 0
+}
+
+// entryOf returns the autostart entry, nil for none. One that cannot be read
+// is none, with a warning.
+func entryOf(d deps) *autostart.Entry {
+	e, err := d.readEntry()
+	if err != nil {
+		fmt.Fprintf(d.stderr, "workspace-server: warning: %v\n", err)
+		return nil
+	}
+	return e
+}
+
+// startHere runs the server in this terminal: the one of the folder that -dir
+// names, or the computer's own. When that one runs already, it is stopped
+// first, so that this program file and these flags are what runs.
+func startHere(ctx context.Context, d deps, o options) int {
+	t, err := toStart(d, o.dir)
+	if err != nil {
+		return fail(d, err)
+	}
+	opts := serverOptions{Dir: o.dir, UDPPort: o.udp, HTTPPort: o.http}
+	if t.main && t.wss != "" {
+		opts.Dir, opts.Own = t.wss, true
+	}
+	if err := portTaken(t, cmp.Or(o.http, savedHTTPPort(t.wss, d.stderr))); err != nil {
+		return fail(d, fmt.Errorf("%w; or start this one on other ports: -http <port> -udp <port>", err))
+	}
+	if t.up {
+		if err := makeWay(d, t); err != nil {
+			return fail(d, err)
+		}
+	}
+	if o.open {
+		opts.OnReady = func(port int) {
+			showPage(d, port, autostart.PageWait, "Opened the web page: ", "Open the web page: ")
+		}
+	}
+	if err := d.serve(ctx, opts, d.stderr); err != nil {
+		return fail(d, err)
+	}
+	return 0
+}
+
+// toStart finds the server that start means, with any other server on the
+// default port in other. A development build takes neither the computer's own
+// server nor a folder that no development build made, so that start stops
+// nothing of the user's.
+func toStart(d deps, dir string) (target, error) {
+	if d.version != devVersion {
+		t := locate(d, dir)
+		t.other = otherServer(d, t)
+		return t, nil
+	}
+	t := target{}
+	if dir != "" {
+		t.wss = wssDir(dir)
+		if err := checkDev(d.version, t.wss); err != nil {
+			return t, err
+		}
+		if r, ok := d.find(t.wss); ok {
+			t.up, t.port = true, r.port
+		}
+	}
+	t.other = otherServer(d, t)
+	return t, nil
+}
+
+// otherServer returns the server on the default port, unless it is t.
+func otherServer(d deps, t target) *running {
+	r, ok := d.find("")
+	if !ok || t.up && r.port == t.port || sameFolder(r.folder, t.wss) || sameFolder(r.wanted, t.wss) {
+		return nil
+	}
+	return &r
+}
+
+// portTaken refuses to start the server t with its page on port while another
+// server has its own there. That one is left alone: only the user knows which
+// of the two should run.
+func portTaken(t target, port int) error {
+	if t.other == nil || t.other.port != port {
+		return nil
+	}
+	if t.other.folder == "" {
+		return fmt.Errorf("another server has its web page on port %d; stop it there first", port)
+	}
+	return fmt.Errorf("another server, in %s, has its web page on port %d; stop it first: workspace-server stop -dir \"%s\"",
+		t.other.folder, port, t.other.folder)
+}
+
+// makeWay stops the running server t for the one that start runs.
+func makeWay(d deps, t target) error {
+	fmt.Fprintln(d.stdout, "Stopping the running server…")
+	if stopServer(d, t) {
+		return errors.New("the running server did not stop; close its window, or run \"workspace-server stop\", and try again")
+	}
+	return nil
+}
+
+// startInBackground registers this program file to start at login on a server
+// folder, runs it now (restarting a running server so that this file is the
+// one that runs), and lists it among the installed programs on Windows. The
+// folder is the one -dir names, where it makes a server when there is none, or
+// else the one the computer's own server has now; with neither, the page asks
+// for one.
+func startInBackground(d deps, o options) int {
 	// First: the installed server keeps running and autostart stays as it is.
 	if d.version == devVersion {
 		return fail(d, errDevStart)
@@ -154,40 +344,30 @@ func start(d deps, dir string) int {
 	if err != nil {
 		return fail(d, err)
 	}
-	t := locate(d, "")
-	wss := t.wss
-	if dir != "" {
-		if wss, err = d.prepareFolder(dir); err != nil {
-			return fail(d, err)
+	own, wss := locate(d, ""), ""
+	stop := []target{}
+	if own.up {
+		stop = append(stop, own) // the computer has one of these: it makes way
+	}
+	if o.dir == "" {
+		wss = own.wss
+	} else if wss, err = d.prepareFolder(o.dir); err != nil {
+		return fail(d, err)
+	}
+	if wss != "" {
+		if r, ok := d.find(wss); ok && !(own.up && r.port == own.port) {
+			stop = append(stop, target{wss: wss, up: true, port: r.port}) // start -dir on that folder
 		}
 	}
 	port := savedHTTPPort(wss, d.stderr)
-	if t.other != nil && t.other.port == port && !sameFolder(t.other.folder, wss) {
-		return fail(d, fmt.Errorf("another server, in %s, has its web page on port %d; stop it first: workspace-server stop -dir \"%s\"",
-			t.other.folder, port, t.other.folder))
-	}
-	stop := []target{}
-	if t.up {
-		stop = append(stop, t)
-	}
-	if wss != "" {
-		if side, ok := d.find(wss); ok && !(t.up && side.port == t.port) {
-			stop = append(stop, target{wss: wss, up: true, port: side.port}) // run -dir on that folder
+	if own.other != nil && !sameFolder(own.other.folder, wss) {
+		if err := portTaken(own, port); err != nil {
+			return fail(d, err)
 		}
 	}
-	for _, old := range stop {
-		fmt.Fprintln(d.stdout, "Stopping the running server…")
-		if err := d.requestStop(old.port); err != nil {
-			fmt.Fprintf(d.stderr, "workspace-server: %v\n", err)
-		}
-		if d.waitStopped(old.port, old.wss, stopWait) {
-			continue
-		}
-		if old.main {
-			d.osStop() // as stop does, for a server that does not answer
-		}
-		if !d.waitStopped(old.port, old.wss, stopWait) {
-			return fail(d, errors.New("the running server did not stop; close its window, or run \"workspace-server stop\", and try again"))
+	for _, t := range stop {
+		if err := makeWay(d, t); err != nil {
+			return fail(d, err)
 		}
 	}
 	if err := d.install(binary, wss, port); err != nil {
@@ -198,8 +378,10 @@ func start(d deps, dir string) int {
 	}
 	// Not only on port: a server whose folder does not open shows why on the
 	// default one.
+	up := false
 	for deadline := time.Now().Add(d.pageWait); ; time.Sleep(250 * time.Millisecond) {
-		if r, ok := d.find(wss); ok {
+		var r running
+		if r, up = d.find(wss); up {
 			port = r.port
 			break
 		}
@@ -207,7 +389,16 @@ func start(d deps, dir string) int {
 			break
 		}
 	}
-	showPage(d, port, 0, "Opened the web page: ", "Open the web page: ")
+	switch {
+	case o.open:
+		showPage(d, port, 0, "Opened the web page: ", "Open the web page: ")
+	case !up:
+		sayStarting(d, port)
+	case wss == "":
+		fmt.Fprintf(d.stdout, "Choose the server folder on the web page: %s\n", autostart.PageURL(port))
+	default:
+		fmt.Fprintf(d.stdout, "The web page: %s\n", autostart.PageURL(port))
+	}
 	return 0
 }
 
@@ -296,18 +487,22 @@ func readLine(ctx context.Context, in *bufio.Reader) (string, bool) {
 	}
 }
 
-func deleteCommand(ctx context.Context, d deps, o controlOptions) int {
+// pressEnter keeps a console window that closes with this program open until
+// the user has read it.
+func pressEnter(ctx context.Context, d deps, in *bufio.Reader) {
+	if ctx.Err() != nil {
+		return
+	}
+	fmt.Fprint(d.stdout, "Press Enter to close this window.")
+	readLine(ctx, in)
+}
+
+func deleteCommand(ctx context.Context, d deps, o options) int {
 	in := bufio.NewReader(d.stdin)
 	if o.pause {
 		// The Windows uninstaller's window closes when this exits; keep it
 		// open on every outcome, a refusal or a failure most of all.
-		defer func() {
-			if ctx.Err() != nil {
-				return
-			}
-			fmt.Fprint(d.stdout, "Press Enter to close this window.")
-			readLine(ctx, in)
-		}()
+		defer pressEnter(ctx, d, in)
 	}
 	t := locate(d, o.dir)
 	err := error(nil)
@@ -321,7 +516,7 @@ func deleteCommand(ctx context.Context, d deps, o controlOptions) int {
 		return fail(d, err)
 	}
 	if !o.yes && !d.isTerminal() {
-		fmt.Fprintln(d.stderr, "workspace-server: delete asks for confirmation; run it in a terminal, or add --yes")
+		fmt.Fprintln(d.stderr, "workspace-server: delete asks for confirmation; run it in a terminal, or add -yes")
 		return 2
 	}
 	exe := ""

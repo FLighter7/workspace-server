@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -90,7 +91,7 @@ func TestDevBuildDoesNotStart(t *testing.T) {
 	f.version = devVersion
 	f.up()
 	f.login()
-	if code := f.run("start"); code != 1 {
+	if code := f.run("start", "-background"); code != 1 {
 		t.Fatalf("exit code %d, want 1", code)
 	}
 	if got := f.got(); len(got) != 0 {
@@ -101,15 +102,48 @@ func TestDevBuildDoesNotStart(t *testing.T) {
 	}
 }
 
+// In the terminal it runs, and stops only what a development build made.
+func TestDevBuildStartsHere(t *testing.T) {
+	side := t.TempDir()
+	putServer(t, side, "AbCd", "Dev")
+	for name, tc := range map[string]struct {
+		setup func(f *fakeDeps)
+		args  []string
+		calls []string // none: refused
+	}{
+		"nothing runs":               {func(f *fakeDeps) { f.login() }, nil, []string{"serve"}},
+		"the installed server runs":  {func(f *fakeDeps) { f.up(); f.login() }, nil, nil},
+		"its folder named":           {func(f *fakeDeps) { f.up(); f.login() }, []string{"-dir", "own"}, nil},
+		"another folder, its ports":  {func(f *fakeDeps) { f.up() }, []string{"-dir", side, "-http", "5001"}, []string{"serve"}},
+		"another folder, its server": {func(f *fakeDeps) { f.side(wssDir(side), 5001) }, []string{"-dir", side}, []string{"requestStop 5001", "waitStopped", "serve"}},
+	} {
+		f := newFakeDeps(t)
+		f.version = devVersion
+		installedServer(t, filepath.Dir(f.wss))
+		tc.setup(f)
+		args := append([]string{"start"}, tc.args...)
+		if i := slices.Index(args, "own"); i > 0 {
+			args[i] = filepath.Dir(f.wss)
+		}
+		code := f.run(args...)
+		if got := f.got(); (code == 0) != (tc.calls != nil) || !slices.Equal(got, tc.calls) {
+			t.Errorf("%s: exit code %d, calls %v, stderr %q; want %v", name, code, got, f.errOut.String(), tc.calls)
+		}
+		if len(f.served) == 1 && f.served[0].Own {
+			t.Errorf("%s: a development build served the computer's own server", name)
+		}
+	}
+}
+
 func TestDevBuildDoesNotDeleteTheInstalledServer(t *testing.T) {
 	f := newFakeDeps(t)
 	f.version = devVersion
 	installedServer(t, filepath.Dir(f.wss))
 	for name, args := range map[string][]string{
-		"without -dir":        {"delete", "--yes"},
-		"by its folder":       {"delete", "--yes", "-dir", filepath.Dir(f.wss)},
-		"by its folder, up":   {"delete", "--yes", "-dir", filepath.Dir(f.wss)},
-		"a folder it is told": {"delete", "--yes", "-dir", f.wss},
+		"without -dir":        {"delete", "-yes"},
+		"by its folder":       {"delete", "-yes", "-dir", filepath.Dir(f.wss)},
+		"by its folder, up":   {"delete", "-yes", "-dir", filepath.Dir(f.wss)},
+		"a folder it is told": {"delete", "-yes", "-dir", f.wss},
 	} {
 		f.servers, f.entry = nil, nil
 		if strings.Contains(name, "up") {
@@ -131,7 +165,7 @@ func TestDevBuildDeletesASideServerAndStops(t *testing.T) {
 	f.version = devVersion
 	side := t.TempDir()
 	putServer(t, side, "AbCd", "Dev")
-	if code := f.run("delete", "--yes", "-dir", side); code != 0 {
+	if code := f.run("delete", "-yes", "-dir", side); code != 0 {
 		t.Fatalf("delete: exit code %d, stderr %q", code, f.errOut.String())
 	}
 	f.up()

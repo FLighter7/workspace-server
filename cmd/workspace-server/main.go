@@ -20,21 +20,18 @@ import (
 // version is overridden at build time with -ldflags "-X main.version=<v>".
 var version = "dev"
 
-const usage = `usage: workspace-server [-dir <dir>] [-udp-port <n>] [-http-port <n>]
-       workspace-server run [-dir <dir>] [-udp-port <n>] [-http-port <n>] [-background] [-login]
-       workspace-server start [-dir <dir>]
+const usage = `usage: workspace-server
+       workspace-server start [-dir <dir>] [-http <port>] [-udp <port>] [-open]
+       workspace-server start -background [-dir <dir>] [-open]
        workspace-server stop [-dir <dir>]
-       workspace-server delete [-dir <dir>] [--yes] [--pause]
+       workspace-server delete [-dir <dir>] [-yes]
        workspace-server version
 
 commands:
-  (none)   run the server here and open its web page, which asks for the
-           server folder unless the server starts at login; if a server
-           already runs, open its page (this is what opening the program
-           file does)
-  run      run the server here, without opening the page (for scripts)
-  start    run the server in the background, start it at every login, and
-           open its web page; a running server is restarted
+  (none)   run the server without a window and open its web page, as opening
+           the program file does; if a server already runs, open its page
+  start    run the server in this terminal, which ends with it; a server that
+           already runs on the folder is stopped first
   stop     stop the server; nothing is deleted, and it still starts at the
            next login if it did (the web page turns that on and off)
   delete   stop the server, stop starting it at login, and delete its folder
@@ -42,20 +39,21 @@ commands:
   version  print the version
 
 flags:
-  -dir <dir>        the server folder: everything of the server is in its
-                    WSSData folder. run and start make a new server where
-                    there is none. Without it, every command takes the server
-                    that starts at login or, for start, stop and delete, that
-                    runs; with none, the web page asks for the folder.
-  -udp-port <n>     the UDP port devices connect to, for this run only
-  -http-port <n>    the port of the web page on 127.0.0.1, for this run only
-  -background       release the console window at start (Windows; for
-                    autostart)
-  -login            the folder is the one of this computer's own server: wait
-                    for it when it cannot be opened, and never make a new one
-                    (for autostart)
-  --yes             delete without asking
-  --pause           wait for Enter at the end (for the Windows uninstaller)
+  -dir <dir>     the server folder: everything of the server is in its WSSData
+                 folder. start makes a new server where there is none. Without
+                 it, every command takes the server that runs or the one that
+                 starts at login; with neither, the web page asks for the
+                 folder. A server started with -dir is a separate one: it
+                 never starts at login, unless -background makes it the one
+                 that does.
+  -http <port>   the port of the web page on 127.0.0.1, for this run only
+  -udp <port>    the port devices connect to, for this run only
+  -open          open the web page in the browser
+  -background    run in the background, and start at every login
+  -yes           delete without asking
+
+The program also runs itself with start -login (at login), start -opened (when
+its file is opened) and delete -pause (from Windows' list of programs).
 `
 
 func main() {
@@ -91,7 +89,10 @@ type deps struct {
 	install   func(binary, dir string, httpPort int) error
 	uninstall func() (removed bool, err error)
 	osStop    func() // ends the server the system started; best effort
-	openPage  func(httpPort int, wait time.Duration) (answered, opened bool)
+	// launch runs the program file exe in the background as opening it does,
+	// and returns the port of its page once that answers; see launchOpened.
+	launch   func(exe string) (httpPort int, err error)
+	openPage func(httpPort int, wait time.Duration) (answered, opened bool)
 
 	registerEntry   func(exe, version string) error
 	unregisterEntry func() error
@@ -101,16 +102,14 @@ type deps struct {
 
 	binaryPath    func() (string, error)
 	detachConsole func()
+	hideConsole   func() (show func()) // see hideConsole
 
 	stdin          io.Reader
 	isTerminal     func() bool
 	stdout, stderr io.Writer
 
-	// retryFor is how long interactive mode waits for a server that holds
-	// the folder's lock to answer.
-	retryFor time.Duration
-	// pageWait is how long start waits for the page of the server it has
-	// just started.
+	// pageWait is how long start -background waits for the page of the server
+	// it has just started.
 	pageWait time.Duration
 }
 
@@ -126,6 +125,7 @@ func realDeps() deps {
 		install:         autostart.Install,
 		uninstall:       autostart.Uninstall,
 		osStop:          autostart.Stop,
+		launch:          launchOpened,
 		openPage:        autostart.OpenPage,
 		registerEntry:   program.Register,
 		unregisterEntry: program.Unregister,
@@ -134,11 +134,11 @@ func realDeps() deps {
 		removeServer:    removeServer,
 		binaryPath:      autostart.BinaryPath,
 		detachConsole:   detachConsole,
+		hideConsole:     hideConsole,
 		stdin:           os.Stdin,
 		isTerminal:      stdinIsTerminal,
 		stdout:          os.Stdout,
 		stderr:          os.Stderr,
-		retryFor:        3 * time.Second,
 		pageWait:        startPageWait,
 	}
 }
@@ -161,41 +161,8 @@ func run(ctx context.Context, args []string, d deps) int {
 		cmd, args = args[0], args[1:]
 	}
 	switch cmd {
-	case "", "run":
-		opts, err := parseRunFlags(args, d.stderr)
-		if errors.Is(err, flag.ErrHelp) {
-			return 0
-		}
-		if err != nil {
-			return 2
-		}
-		if opts.Background {
-			d.detachConsole()
-		}
-		if opts.Login {
-			opts.Dir = d.loginDir(opts.Dir)
-		}
-		if opts.Dir, err = absDir(opts.Dir); err != nil {
-			return fail(d, err)
-		}
-		// A development build has no entry of its own, and leaves the folder
-		// of the user's server alone.
-		if opts.Dir == "" && !opts.Login && d.version != devVersion {
-			if e, err := d.readEntry(); err != nil {
-				fmt.Fprintf(d.stderr, "workspace-server: warning: %v\n", err)
-			} else if e != nil && e.Dir != "" {
-				opts.Dir, opts.FromEntry = e.Dir, true
-			}
-		}
-		if cmd == "run" {
-			if err := d.serve(ctx, opts, d.stderr); err != nil {
-				return fail(d, err)
-			}
-			return 0
-		}
-		return interactive(ctx, d, opts)
-	case "start", "stop", "delete":
-		o, err := parseControlFlags(cmd, args, d.stderr)
+	case "", "start", "stop", "delete":
+		o, err := parseFlags(cmd, args, d.stderr)
 		if errors.Is(err, flag.ErrHelp) {
 			return 0
 		}
@@ -205,13 +172,21 @@ func run(ctx context.Context, args []string, d deps) int {
 		if o.dir, err = absDir(o.dir); err != nil {
 			return fail(d, err)
 		}
-		switch cmd {
-		case "start":
-			return start(d, o.dir)
-		case "stop":
+		switch {
+		case cmd == "":
+			return openProgram(ctx, d)
+		case cmd == "stop":
 			return stopCommand(d, o.dir)
+		case cmd == "delete":
+			return deleteCommand(ctx, d, o)
+		case o.login:
+			return serveAtLogin(ctx, d, o)
+		case o.opened:
+			return serveOpened(ctx, d)
+		case o.background:
+			return startInBackground(d, o)
 		}
-		return deleteCommand(ctx, d, o)
+		return startHere(ctx, d, o)
 	case "version":
 		fmt.Fprintf(d.stdout, "workspace-server %s\n", version)
 		return 0
@@ -227,56 +202,53 @@ func fail(d deps, err error) int {
 	return 1
 }
 
-// parseRunFlags parses the flags of run and of interactive mode. An empty
-// Dir means none was named. On an error it has printed the error
-// and the usage to stderr; on -h the usage alone, and the error is
-// flag.ErrHelp.
-func parseRunFlags(args []string, stderr io.Writer) (serverOptions, error) {
-	var opts serverOptions
-	fs := flag.NewFlagSet("run", flag.ContinueOnError)
-	fs.SetOutput(stderr)
-	fs.Usage = func() { fmt.Fprint(stderr, usage) }
-	fs.StringVar(&opts.Dir, "dir", "", "")
-	fs.IntVar(&opts.UDPPort, "udp-port", 0, "")
-	fs.IntVar(&opts.HTTPPort, "http-port", 0, "")
-	fs.BoolVar(&opts.Background, "background", false, "")
-	fs.BoolVar(&opts.Login, "login", false, "")
-	if err := fs.Parse(args); err != nil {
-		return serverOptions{}, err
-	}
-	if fs.NArg() > 0 {
-		err := fmt.Errorf("unexpected argument %q", fs.Arg(0))
-		fmt.Fprintf(stderr, "%v\n", err)
-		fs.Usage()
-		return serverOptions{}, err
-	}
-	return opts, nil
-}
-
-// controlOptions are the flags of start, stop and delete.
-type controlOptions struct {
+// options are the flags of a command; "" and 0 mean that one was not given.
+type options struct {
 	dir        string
+	http, udp  int
+	open       bool
+	background bool
+	login      bool // the system starts the server, at login
+	opened     bool // the program file was opened; see launchOpened
 	yes, pause bool
 }
 
-func parseControlFlags(cmd string, args []string, stderr io.Writer) (controlOptions, error) {
-	var o controlOptions
+// parseFlags parses the flags of cmd, of which the program without a command
+// takes none. On an error it has printed the error and the usage to stderr;
+// on -h the usage alone, and the error is flag.ErrHelp.
+func parseFlags(cmd string, args []string, stderr io.Writer) (options, error) {
+	var o options
 	fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	fs.Usage = func() { fmt.Fprint(stderr, usage) }
-	fs.StringVar(&o.dir, "dir", "", "")
-	if cmd == "delete" {
+	if cmd != "" {
+		fs.StringVar(&o.dir, "dir", "", "")
+	}
+	switch cmd {
+	case "start":
+		fs.IntVar(&o.http, "http", 0, "")
+		fs.IntVar(&o.udp, "udp", 0, "")
+		fs.BoolVar(&o.open, "open", false, "")
+		fs.BoolVar(&o.background, "background", false, "")
+		fs.BoolVar(&o.login, "login", false, "")
+		fs.BoolVar(&o.opened, "opened", false, "")
+	case "delete":
 		fs.BoolVar(&o.yes, "yes", false, "")
 		fs.BoolVar(&o.pause, "pause", false, "")
 	}
-	if err := fs.Parse(args); err != nil {
-		return controlOptions{}, err
+	err := fs.Parse(args) // prints its own errors
+	if err != nil {
+		return options{}, err
 	}
-	if fs.NArg() > 0 {
-		err := fmt.Errorf("unexpected argument %q", fs.Arg(0))
-		fmt.Fprintf(stderr, "%v\n", err)
-		fs.Usage()
-		return controlOptions{}, err
+	switch {
+	case fs.NArg() > 0:
+		err = fmt.Errorf("unexpected argument %q", fs.Arg(0))
+	case o.background && (o.http != 0 || o.udp != 0):
+		err = errors.New("-http and -udp are for one run, and -background is for every login: change the ports on the web page instead")
+	default:
+		return o, nil
 	}
-	return o, nil
+	fmt.Fprintf(stderr, "%v\n", err)
+	fs.Usage()
+	return options{}, err
 }

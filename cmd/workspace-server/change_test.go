@@ -235,7 +235,7 @@ func TestOpenAnotherServerAndReturn(t *testing.T) {
 	}
 }
 
-// -http-port keeps the page on its port, whatever the folder.
+// -http keeps the page on its port, whatever the folder.
 func TestAFixedPagePortStays(t *testing.T) {
 	a, b := t.TempDir(), t.TempDir()
 	udp, port := freePorts(t)
@@ -572,7 +572,7 @@ func TestByHandTheEntrysMissingFolderIsWaitedFor(t *testing.T) {
 	dir := filepath.Join(root, "disk", "ws")
 	udp, port := freePorts(t)
 	onDefaultPort(t, freeTCPPort(t, udp, port))
-	ts := startWith(t, serverOptions{Dir: dir, FromEntry: true}, defaultPagePort)
+	ts := startWith(t, serverOptions{Dir: dir, Own: true}, defaultPagePort)
 	waitsForItsFolder(t, ts, root, dir, udp, port)
 }
 
@@ -623,7 +623,7 @@ func TestAFolderJustLetGoOfOpensSoon(t *testing.T) {
 		t.Fatal(err)
 	}
 	time.AfterFunc(500*time.Millisecond, unlock)
-	ts := startWith(t, serverOptions{Dir: dir, FromEntry: true}, port)
+	ts := startWith(t, serverOptions{Dir: dir, Own: true}, port)
 	if st := ts.status(t); st.DataDir != wssDir(dir) {
 		t.Errorf("opened %q (%+v), want %s", st.DataDir, st.Wanted, wssDir(dir))
 	}

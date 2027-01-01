@@ -2,11 +2,13 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -65,6 +67,19 @@ func TestFindServer(t *testing.T) {
 	want := running{port: f.port, folder: wss, main: true}
 	if r, ok := findServer(wss); !ok || r != want {
 		t.Errorf("on the port of its settings: %+v %v, want %+v", r, ok, want)
+	}
+
+	// -http puts the page on a port that only the server knows, and notes.
+	noted := newFakeServer(t, web.Status{Program: "/opt/ws", DataDir: wss})
+	writeFileAll(t, inSettings(dir, "server.port"), strconv.Itoa(noted.port)+"\n")
+	if r, ok := findServer(wss); !ok || r.port != noted.port {
+		t.Errorf("on the noted port: %+v %v, want port %d", r, ok, noted.port)
+	}
+	for _, left := range []string{strconv.Itoa(freeTCPPort(t, f.port, noted.port)), "x", "", "70000"} {
+		writeFileAll(t, inSettings(dir, "server.port"), left)
+		if r, ok := findServer(wss); !ok || r != want {
+			t.Errorf("a note %q left by a crash: %+v %v, want %+v", left, r, ok, want)
+		}
 	}
 
 	// Another server on that port is not this folder's.
@@ -173,6 +188,30 @@ func TestWaitStoppedMissingFolderCreatesNothing(t *testing.T) {
 	}
 	if left := tree(t, dir); len(left) != 1 {
 		t.Errorf("waitStopped created %v", left)
+	}
+}
+
+// A server on a port that a flag gave it is found by its folder, also once the
+// page has moved it, and leaves no note behind.
+func TestCommandsFindAServerOnAFlagsPort(t *testing.T) {
+	dir := t.TempDir()
+	udp, port := freePorts(t)
+	onDefaultPort(t, freeTCPPort(t, udp, port))
+	writeConfig(t, dir, config.Config{Name: "Desk", UDPPort: udp, HTTPPort: freeTCPPort(t, udp, port, defaultPagePort)})
+	ts := startServer(t, dir, udp, port)
+	if r, ok := findServer(wssDir(dir)); !ok || r.port != port {
+		t.Fatalf("findServer = %+v %v, want port %d", r, ok, port)
+	}
+	moved := freeTCPPort(t, udp, port, defaultPagePort)
+	if code, body := ts.send(t, http.MethodPut, "/api/config", fmt.Sprintf(`{"httpPort":%d}`, moved)); code != http.StatusNoContent {
+		t.Fatalf("PUT /api/config = %d %s", code, body)
+	}
+	if got := notedPort(wssDir(dir)); got != moved {
+		t.Errorf("the note names port %d, want %d", got, moved)
+	}
+	ts.stop(t)
+	if exists(settingsPath(wssDir(dir), portFile)) {
+		t.Error("the note stays after the server has stopped")
 	}
 }
 

@@ -155,8 +155,8 @@ func TestParseRefusesWhatIsNoEntry(t *testing.T) {
 
 func TestSplitWindowsArgs(t *testing.T) {
 	for _, args := range [][]string{
-		{"run", "-login"},
-		{"run", "-dir", `C:\a b\`, "-background"},
+		{"start", "-login"},
+		{"start", "-dir", `C:\a b\`, "-login"},
 		{`a"b`, `\\`, `\"`, "", `c:\d\\e f`},
 	} {
 		quoted := make([]string, len(args))

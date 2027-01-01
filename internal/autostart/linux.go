@@ -45,7 +45,7 @@ func Install(binary, dir string, httpPort int) error {
 			return err
 		}
 	}
-	fmt.Fprintf(Out, "Wrote %s and started the server; it starts at login.\n", unit)
+	fmt.Fprintf(Out, "Wrote %s and started the server; it starts at login, until you turn that off on its web page.\n", unit)
 	return nil
 }
 

@@ -58,7 +58,7 @@ type Status struct {
 // Why a server never starts at login, Autostart.Unavailable.
 const (
 	AutostartDevelopment = "development" // a development build
-	AutostartNamed       = "named"       // its folder was named in the command (run -dir)
+	AutostartNamed       = "named"       // its folder was named in the command (start -dir)
 	AutostartSystem      = "system"      // the operating system is not supported
 )
 

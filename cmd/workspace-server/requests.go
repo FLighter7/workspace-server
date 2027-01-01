@@ -23,7 +23,7 @@ type requests struct {
 	logger *log.Logger
 	wss    string             // the open WSSData folder; "" without one
 	cancel context.CancelFunc // ends this spell
-	// fixedPort: -http-port keeps the page on one port, whatever the folder.
+	// fixedPort: -http keeps the page on one port, whatever the folder.
 	fixedPort bool
 	// freePort lets go of the port that sends the browser on (runner.stopRedirect).
 	freePort func()

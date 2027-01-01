@@ -110,15 +110,7 @@ export class Server {
 	async run(): Promise<void> {
 		this.process = spawn(
 			this.binary,
-			[
-				'run',
-				'-dir',
-				this.dir,
-				'-udp-port',
-				String(this.udpPort),
-				'-http-port',
-				String(this.httpPort),
-			],
+			['start', '-dir', this.dir, '-udp', String(this.udpPort), '-http', String(this.httpPort)],
 			{ stdio: 'ignore' },
 		);
 		const deadline = Date.now() + 30_000;
